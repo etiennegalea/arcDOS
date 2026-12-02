@@ -1,4 +1,5 @@
 name: arcdos-authentik
+# Shelved standalone service, not used by the current ArcDOS executable.
 
 x-authentik: &authentik
   image: ghcr.io/goauthentik/server:2026.8.5

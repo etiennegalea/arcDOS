@@ -1,0 +1,12 @@
+# Explicit opt-in for unauthenticated tests using a separate synthetic data root.
+# Merge AFTER compose.tunnel.yml. Do not use this overlay for production traffic.
+services:
+  server:
+    environment:
+      ARCDOS_AUTH_ENABLED: "false"
+    volumes:
+      - type: bind
+        source: "${ARCDOS_TEST_DATA_PATH:-/srv/arcdos/test-data}"
+        target: /data
+        bind:
+          create_host_path: false

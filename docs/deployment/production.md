@@ -1,5 +1,7 @@
 # Deploy on a Proxmox VM
 
+**Historical Traefik/Authentik deployment reference.** For the current server use the [Cloudflare Access guide](cloudflare-tunnel.md), including its explicit unauthenticated testing overlay. The retained production Compose file now validates Cloudflare tokens and has no Authentik secret mount. The OIDC environment and Authentik routing instructions below apply only to the former deployment and must not be used with the main executable.
+
 If ingress uses Cloudflare Tunnel, follow the [tunnel deployment guide](cloudflare-tunnel.md) instead of this guide's Traefik and inbound ACME setup.
 
 The production Compose stack runs ArcDOS and Traefik on a dedicated Linux VM. Authentik serves a separate HTTPS origin and can run on the same VM in its own Compose project. The optional ONNX worker runs on an internal network with access to its model files and its own credential. Traefik publishes the web ports. The [loopback development stack](README.md) uses a separate Compose project.

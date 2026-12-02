@@ -19,7 +19,7 @@ async function historicalJournal(page: Page) {
   let tailSent = false;
 
   await page.route('**/auth/session', (route) => route.fulfill({
-    json: { mode: 'oidc', user: { name: 'Test member', roles: ['drive-users'] }, csrf_token: 'synthetic-csrf' }
+    json: { mode: 'cloudflare', user: { name: 'Test member', roles: ['member'] } }
   }));
   await page.route('**/arcdos.files.v1.FileService/GetEntry', (route) => {
     folderReads++;

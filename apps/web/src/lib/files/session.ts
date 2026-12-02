@@ -4,9 +4,9 @@ export interface Account {
 }
 
 export type Session =
-  | { mode: 'disabled' }
+  | { mode: 'disabled'; filesEnabled: boolean }
   | { mode: 'development' }
-  | { mode: 'oidc'; user?: Account; csrfToken?: string };
+  | { mode: 'cloudflare'; user?: Account };
 
 function sessionRequest(signal: AbortSignal, timeout = 12_000): RequestInit {
   return {
@@ -14,38 +14,28 @@ function sessionRequest(signal: AbortSignal, timeout = 12_000): RequestInit {
     credentials: 'same-origin',
     mode: 'same-origin',
     redirect: 'error',
+    headers: { 'X-Requested-With': 'XMLHttpRequest' },
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)])
   };
 }
 
 export async function getSession(signal: AbortSignal): Promise<Session> {
   const response = await fetch('/auth/session', sessionRequest(signal));
+  if (response.status === 401) return { mode: 'cloudflare' };
   if (!response.ok) throw new Error('Could not check your session. Try again.');
   const data: unknown = await response.json();
   if (data && typeof data === 'object' && 'mode' in data) {
-    if (data.mode === 'disabled' || data.mode === 'development') return { mode: data.mode };
-    if (data.mode === 'oidc') {
+    if (data.mode === 'disabled') return { mode: 'disabled', filesEnabled: 'files_enabled' in data && data.files_enabled === true };
+    if (data.mode === 'development') return { mode: 'development' };
+    if (data.mode === 'cloudflare') {
       const user = 'user' in data ? data.user : undefined;
-      const csrfToken = 'csrf_token' in data ? data.csrf_token : undefined;
-      if (user == null && csrfToken == null) return { mode: 'oidc' };
+      if (user == null) return { mode: 'cloudflare' };
       if (user && typeof user === 'object' && 'name' in user && typeof user.name === 'string'
         && 'roles' in user && Array.isArray(user.roles)
-        && user.roles.every((role: unknown) => typeof role === 'string')
-        && typeof csrfToken === 'string' && csrfToken) {
-        return { mode: 'oidc', user: { name: user.name, roles: user.roles }, csrfToken };
+        && user.roles.every((role: unknown) => typeof role === 'string')) {
+        return { mode: 'cloudflare', user: { name: user.name, roles: user.roles } };
       }
     }
   }
   throw new Error('The server returned an invalid session. Try again.');
-}
-
-export async function endSession(csrfToken: string, signal: AbortSignal): Promise<void> {
-  const response = await fetch('/auth/logout', {
-    ...sessionRequest(signal, 25_000),
-    method: 'POST',
-    headers: { 'X-CSRF-Token': csrfToken }
-  });
-  if (response.status !== 204 && response.status !== 401) {
-    throw new Error('Could not sign out. Try again.');
-  }
 }

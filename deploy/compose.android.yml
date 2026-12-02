@@ -1,4 +1,5 @@
-# Merge after compose.production.yml to authorize the Android public client.
+# Shelved Authentik overlay. Unsupported by the current server executable.
+# Retained only as a reference for the earlier Android integration.
 services:
   server:
     environment:

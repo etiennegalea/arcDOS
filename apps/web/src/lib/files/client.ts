@@ -13,10 +13,11 @@ export interface FileClient {
 
 export type FileAuth =
   | { mode: 'development'; token: string }
-  | { mode: 'oidc'; csrfToken: string };
+  | { mode: 'cloudflare' }
+  | { mode: 'disabled' };
 
 export function createFileClient(origin: string, auth: FileAuth, onUnauthenticated: () => void): FileClient {
-  const credentials: RequestCredentials = auth.mode === 'oidc' ? 'same-origin' : 'omit';
+  const credentials: RequestCredentials = auth.mode === 'development' ? 'omit' : 'same-origin';
   const options: RequestInit = { credentials, mode: 'same-origin', cache: 'no-store', redirect: 'error' };
   const transport = createConnectTransport({
     baseUrl: origin,
@@ -36,8 +37,9 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
   function authenticate(headers: Headers, csrf: boolean) {
     headers.delete('Authorization');
     headers.delete('X-CSRF-Token');
+    headers.set('X-Requested-With', 'XMLHttpRequest');
     if (auth.mode === 'development') headers.set('Authorization', `Bearer ${auth.token}`);
-    else if (csrf) headers.set('X-CSRF-Token', auth.csrfToken);
+    else if (csrf) headers.set('X-ArcDOS-Request', '1');
   }
 
   async function fetchFile(path: string, init: RequestInit = {}) {

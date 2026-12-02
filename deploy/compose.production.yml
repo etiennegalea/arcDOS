@@ -22,19 +22,13 @@ services:
     environment:
       ARCDOS_DATA_DIR: /data
       ARCDOS_PUBLIC_ORIGIN: "https://${ARCDOS_HOSTNAME:?set ARCDOS_HOSTNAME}"
-      ARCDOS_OIDC_ISSUER: "${ARCDOS_OIDC_ISSUER:?set ARCDOS_OIDC_ISSUER}"
-      ARCDOS_OIDC_CLIENT_ID: "${ARCDOS_OIDC_CLIENT_ID:?set ARCDOS_OIDC_CLIENT_ID}"
-      ARCDOS_OIDC_CLIENT_SECRET_FILE: /run/arcdos-oidc-secret
+      ARCDOS_AUTH_ENABLED: "${ARCDOS_AUTH_ENABLED:-true}"
+      ARCDOS_CF_ACCESS_TEAM_DOMAIN: "${ARCDOS_CF_ACCESS_TEAM_DOMAIN:-}"
+      ARCDOS_CF_ACCESS_AUD: "${ARCDOS_CF_ACCESS_AUD:-}"
     volumes:
       - type: bind
         source: "${ARCDOS_DATA_PATH:-/srv/arcdos/data}"
         target: /data
-        bind:
-          create_host_path: false
-      - type: bind
-        source: "${ARCDOS_OIDC_SECRET_PATH:-/etc/arcdos/oidc-client-secret}"
-        target: /run/arcdos-oidc-secret
-        read_only: true
         bind:
           create_host_path: false
     networks: [proxy]

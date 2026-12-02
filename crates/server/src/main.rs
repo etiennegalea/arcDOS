@@ -55,8 +55,13 @@ fn rebuild_search() -> Result<(), Box<dyn Error + Send + Sync>> {
 }
 
 async fn configured_app(web: &Path) -> Result<axum::Router, Box<dyn Error + Send + Sync>> {
+    let flag = match env::var("ARCDOS_AUTH_ENABLED") {
+        Ok(value) => Some(value),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let enabled = authentication_enabled(flag.as_deref())?;
     const OIDC_SETTINGS: &[&str] = &[
-        "ARCDOS_PUBLIC_ORIGIN",
         "ARCDOS_OIDC_ISSUER",
         "ARCDOS_OIDC_CLIENT_ID",
         "ARCDOS_OIDC_CLIENT_SECRET_FILE",
@@ -65,35 +70,36 @@ async fn configured_app(web: &Path) -> Result<axum::Router, Box<dyn Error + Send
     ];
     let data = env::var_os("ARCDOS_DATA_DIR");
     let dev = env::var_os("ARCDOS_DEV_TOKEN_FILE");
-    let oidc = OIDC_SETTINGS.iter().any(|name| env::var_os(name).is_some());
-    match (data, dev, oidc) {
+    if OIDC_SETTINGS.iter().any(|name| env::var_os(name).is_some()) {
+        return Err(io::Error::other("Authentik is shelved; remove ARCDOS_OIDC_* and ARCDOS_ANDROID_* settings and configure Cloudflare Access instead").into());
+    }
+    match (data, dev, enabled) {
         (None, None, false) => Ok(arcdos_server::app(web)),
-        (Some(_), Some(_), true) => {
-            Err(io::Error::other("development access and Authentik are mutually exclusive").into())
-        }
+        (Some(_), Some(_), true) => Err(io::Error::other(
+            "development token and Cloudflare authentication are mutually exclusive",
+        )
+        .into()),
         #[cfg(target_os = "linux")]
         (Some(data), Some(token), false) => {
             arcdos_server::app_with_files(web, Path::new(&data), Path::new(&token))
         }
         #[cfg(target_os = "linux")]
         (Some(data), None, true) => {
-            arcdos_server::app_with_authentik(web, Path::new(&data), authentik_config()?).await
+            arcdos_server::app_with_cloudflare(web, Path::new(&data), cloudflare_config()?).await
         }
+        #[cfg(target_os = "linux")]
+        (Some(data), None, false) => arcdos_server::app_without_auth(web, Path::new(&data)),
         #[cfg(not(target_os = "linux"))]
-        (Some(_), Some(_), false) | (Some(_), None, true) => {
-            Err(io::Error::other("the file API requires Linux").into())
-        }
+        (Some(_), _, _) => Err(io::Error::other("the file API requires Linux").into()),
         _ => Err(io::Error::other(
-            "the file API requires ARCDOS_DATA_DIR and one complete access configuration",
+            "ARCDOS_DATA_DIR is required for file access and authentication",
         )
         .into()),
     }
 }
 
 #[cfg(target_os = "linux")]
-fn authentik_config() -> io::Result<arcdos_server::AuthentikConfig> {
-    use arcdos_auth::AndroidClientConfig;
-
+fn cloudflare_config() -> io::Result<arcdos_server::CloudflareConfig> {
     fn required(name: &str) -> io::Result<String> {
         env::var(name)
             .ok()
@@ -101,26 +107,21 @@ fn authentik_config() -> io::Result<arcdos_server::AuthentikConfig> {
             .ok_or_else(|| io::Error::other(format!("{name} must be set")))
     }
 
-    let android = if env::var_os("ARCDOS_ANDROID_ISSUER").is_some()
-        || env::var_os("ARCDOS_ANDROID_CLIENT_ID").is_some()
-    {
-        Some(AndroidClientConfig {
-            issuer: required("ARCDOS_ANDROID_ISSUER")?,
-            client_id: required("ARCDOS_ANDROID_CLIENT_ID")?,
-        })
-    } else {
-        None
-    };
-    Ok(arcdos_server::AuthentikConfig {
-        issuer: required("ARCDOS_OIDC_ISSUER")?,
+    Ok(arcdos_server::CloudflareConfig {
+        team_domain: required("ARCDOS_CF_ACCESS_TEAM_DOMAIN")?,
+        audience: required("ARCDOS_CF_ACCESS_AUD")?,
         public_origin: required("ARCDOS_PUBLIC_ORIGIN")?,
-        client_id: required("ARCDOS_OIDC_CLIENT_ID")?,
-        client_secret_file: env::var_os("ARCDOS_OIDC_CLIENT_SECRET_FILE")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .ok_or_else(|| io::Error::other("ARCDOS_OIDC_CLIENT_SECRET_FILE must be set"))?,
-        android,
     })
+}
+
+fn authentication_enabled(value: Option<&str>) -> io::Result<bool> {
+    match value {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        _ => Err(io::Error::other(
+            "ARCDOS_AUTH_ENABLED must be true or false",
+        )),
+    }
 }
 
 fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
@@ -144,5 +145,20 @@ fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
 async fn ctrl_c() {
     if let Err(error) = signal::ctrl_c().await {
         tracing::error!(%error, "Could not wait for Ctrl+C");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::authentication_enabled;
+
+    #[test]
+    fn authentication_flag_defaults_off_and_rejects_typos() {
+        assert!(!authentication_enabled(None).unwrap());
+        assert!(!authentication_enabled(Some("false")).unwrap());
+        assert!(authentication_enabled(Some("true")).unwrap());
+        for value in ["", "flase", "0", "1", "TRUE"] {
+            assert!(authentication_enabled(Some(value)).is_err());
+        }
     }
 }

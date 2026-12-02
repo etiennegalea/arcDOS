@@ -48,7 +48,7 @@ Keep the development token in page memory. A scoped service worker relays audio 
 
 ## ADR 007 · Keep Authentik tokens in the ArcDOS backend
 
-**Status** Accepted
+**Status** Shelved by ADR 014
 
 Use the confidential OAuth2/OIDC client in Axum for authorization code flow with S256 PKCE, single-use state, nonce, and RS256 ID token verification. Keep the provider access token in a private local SQLite session database and issue a Secure, HttpOnly, SameSite=Lax cookie containing an opaque session ID. Require exact same-origin and session CSRF verification on browser writes. The server enforces access on the entire file router, including direct streaming and change requests.
 
@@ -84,7 +84,7 @@ Use the generated Kotlin and Java Lite bindings against the existing file and ch
 
 ## ADR 012 · Run self-hosted Authentik in its own Compose project
 
-**Status** Accepted
+**Status** Shelved by ADR 014
 
 Start and administer Authentik independently so its administrator and OIDC provider can be configured before ArcDOS starts. Persist identity data in dedicated volumes. Publish the Authentik setup endpoint on loopback and optionally join Traefik to an ingress network shared with the Authentik server. Keep the worker and database off that ingress network. ArcDOS connects to the provider through its HTTPS issuer, which also supports an existing Authentik installation. [Authentik setup](../deployment/authentik.md) · [Production deployment](../deployment/production.md)
 
@@ -95,3 +95,13 @@ Start and administer Authentik independently so its administrator and OIDC provi
 For tunnel hosting, use a standalone Compose stack with the same ArcDOS mounts, Authentik settings, runtime restrictions, and limits as production, publishing only a loopback HTTP port. Run `cloudflared` as a service on the VM host and route the ArcDOS and Authentik hostnames to their separate loopback listeners. Cloudflare terminates public HTTPS, so this deployment omits Traefik and its inbound ACME challenge. Retain the existing production stack for direct HTTPS hosting.
 
 Keep Authentik as the application's identity and live authorization provider. Cloudflare Access may protect the drive hostname but cannot replace ArcDOS sessions or block server-to-provider OIDC requests behind interactive login. Application, storage, and inference boundaries remain unchanged. [Tunnel deployment](../deployment/cloudflare-tunnel.md) · [Cloudflare tunnel setup](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/)
+
+## ADR 014 · Use Cloudflare Access with an explicit disabled testing mode
+
+**Status** Accepted; supersedes the authentication portions of ADR 007, 012, and 013
+
+Use Cloudflare Access as the main application's only production identity provider. Verify the signed `Cf-Access-Jwt-Assertion` at the origin with RS256, the configured HTTPS team issuer and application audience, expiry, not-before time, subject, and email. Refresh bounded signing-key documents from that team origin and throttle refreshes for unknown key IDs. Do not trust unsigned identity headers or accept arbitrary key URLs from tokens. Keep the upstream private. Cloudflare owns browser sessions, reauthentication, and logout; origin JWT verification does not provide immediate independent revocation.
+
+Require exact Origin plus a custom application header on browser writes, with no cross-origin CORS grants. All allowed human identities share read/write access. Authentication is controlled by `ARCDOS_AUTH_ENABLED`; the native default is false for testing, and normal deployment Compose files default it to true. A separately selected testing overlay disables it and mounts distinct synthetic storage. Invalid enabled configuration fails startup without falling back. Preserve development bearer tokens for synthetic automation.
+
+Retain the former Authentik library code and tests behind a non-default Rust feature, but remove it from executable configuration, normal builds, browser login, and current deployment instructions. Android's older Authentik login is deferred rather than silently accepting it. [Cloudflare deployment](../deployment/cloudflare-tunnel.md) · [Cloudflare token verification](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)

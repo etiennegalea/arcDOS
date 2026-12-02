@@ -1,7 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
 import { createFileClient, fileError, requireEntry, rpcOptions, type FileAuth, type FileClient } from './client';
-import { endSession, getSession, type Session } from './session';
+import { getSession, type Session } from './session';
 
 export type Section = 'files' | 'recent' | 'favorites' | 'trash';
 export type Layout = 'list' | 'grid';
@@ -121,8 +121,10 @@ export class Drive {
       const session = await getSession(request.signal);
       if (request.signal.aborted) return;
       this.session = session;
-      if (session.mode === 'oidc' && session.csrfToken) {
-        this.#activate(this.#createClient({ mode: 'oidc', csrfToken: session.csrfToken }));
+      if (session.mode === 'cloudflare' && session.user) {
+        this.#activate(this.#createClient({ mode: 'cloudflare' }));
+      } else if (session.mode === 'disabled' && session.filesEnabled) {
+        this.#activate(this.#createClient({ mode: 'disabled' }));
       }
     } catch {
       if (!request.signal.aborted) this.authError = 'Could not check your session. Try again.';
@@ -156,36 +158,19 @@ export class Drive {
     }
   }
 
-  async signOut() {
+  signOut() {
     if (this.signingOut) return;
     const session = this.session;
-    if (session?.mode !== 'oidc' || !session.csrfToken) {
-      this.disconnect();
-      return;
-    }
-    this.#authRequest?.abort();
-    const request = new AbortController();
-    this.#authRequest = request;
-    this.signingOut = true;
-    this.authError = '';
-    try {
-      await endSession(session.csrfToken, request.signal);
-      if (request.signal.aborted) return;
-      this.disconnect();
-      this.session = { mode: 'oidc' };
-    } catch {
-      if (!request.signal.aborted) this.authError = 'Could not sign out. Try again.';
-    } finally {
-      if (!request.signal.aborted) this.signingOut = false;
-    }
+    this.disconnect();
+    if (session?.mode === 'cloudflare') window.location.assign('/cdn-cgi/access/logout');
   }
 
   #createClient(auth: FileAuth): FileClient {
     const client = createFileClient(window.location.origin, auth, () => {
       if (this.client !== client) return;
       this.disconnect();
-      if (auth.mode === 'oidc') {
-        this.session = { mode: 'oidc' };
+      if (auth.mode === 'cloudflare') {
+        this.session = { mode: 'cloudflare' };
         this.authError = 'Your session ended. Sign in to continue.';
       } else {
         this.authError = 'The development token was rejected. Check the token and try again.';

@@ -11,11 +11,15 @@ use tower_http::services::ServeDir;
 
 #[cfg(target_os = "linux")]
 mod auth;
+#[cfg(all(target_os = "linux", feature = "authentik"))]
+mod authentik;
 #[cfg(target_os = "linux")]
 mod files;
 
 #[cfg(target_os = "linux")]
-pub use auth::AuthentikConfig;
+pub use auth::CloudflareConfig;
+#[cfg(all(target_os = "linux", feature = "authentik"))]
+pub use authentik::AuthentikConfig;
 
 #[cfg(target_os = "linux")]
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -38,7 +42,7 @@ pub fn app_with_files(
 }
 
 /// Enable the Linux file API with Authentik as the identity provider.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "authentik"))]
 pub async fn app_with_authentik(
     web_dir: &Path,
     data_dir: &Path,
@@ -46,8 +50,34 @@ pub async fn app_with_authentik(
 ) -> Result<axum::Router, BoxError> {
     let provider = config.discover(web_dir, data_dir).await?;
     let files = files::router(web_dir, data_dir)?;
-    let access = auth::Access::oidc(provider, data_dir)?;
-    Ok(base_app(web_dir).merge(auth::router(files, access)))
+    let access = authentik::Access::oidc(provider, data_dir)?;
+    Ok(base_app(web_dir).merge(authentik::router(files, access)))
+}
+
+/// Enable file operations without identity checks for explicitly configured testing.
+#[cfg(target_os = "linux")]
+pub fn app_without_auth(web_dir: &Path, data_dir: &Path) -> Result<axum::Router, BoxError> {
+    tracing::warn!(
+        "Authentication is disabled: anyone who can reach ArcDOS can change shared files"
+    );
+    Ok(base_app(web_dir).merge(auth::router(
+        files::router(web_dir, data_dir)?,
+        auth::Access::Disabled,
+    )))
+}
+
+/// Enable file operations using Cloudflare Access signed application tokens.
+#[cfg(target_os = "linux")]
+pub async fn app_with_cloudflare(
+    web_dir: &Path,
+    data_dir: &Path,
+    config: CloudflareConfig,
+) -> Result<axum::Router, BoxError> {
+    let verifier = arcdos_auth::cloudflare::Verifier::discover(config).await?;
+    Ok(base_app(web_dir).merge(auth::router(
+        files::router(web_dir, data_dir)?,
+        auth::Access::Cloudflare(Arc::new(verifier)),
+    )))
 }
 
 /// Mount the Connect API and serve the static SvelteKit build from the same origin.

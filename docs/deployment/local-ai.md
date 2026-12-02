@@ -1,6 +1,6 @@
 # Local semantic search
 
-Enable semantic ranking on an existing Linux file server configured for [Authentik](authentik.md) or a [synthetic development instance](README.md#enable-the-linux-file-api). ArcDOS sends bounded UTF-8 chunks and search queries to a separate local CPU worker. The worker requires a shared bearer token and the deployment below gives it a private network and read-only access to model artifacts. Search stays usable during worker outages.
+Enable semantic ranking on an existing Linux file server configured for [Cloudflare Access or isolated testing](cloudflare-tunnel.md). ArcDOS sends bounded UTF-8 chunks and search queries to a separate local CPU worker. The worker requires a shared bearer token and the deployment below gives it a private network and read-only access to model artifacts. Search stays usable during worker outages.
 
 ## Prepare the worker
 

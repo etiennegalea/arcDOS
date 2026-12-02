@@ -14,6 +14,8 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
+Normal builds exclude Authentik. To check the shelved library integration explicitly, run `cargo test --locked -p arcdos-server --features authentik --test auth` and `cargo test --locked -p arcdos-auth --features authentik` on Linux. The main executable never selects that former login mode.
+
 For live UI changes, run `cargo run --locked --bin arcdos-server` and `npm --prefix apps/web run dev` in separate terminals. Open the URL printed by Vite. Its proxy forwards Connect requests to Axum.
 
 ## Regenerate Protobuf bindings
@@ -45,6 +47,8 @@ npm run test:e2e
 Playwright defaults to `http://127.0.0.1:8080`. Set `ARCDOS_E2E_URL` to test another instance. Set `ARCDOS_E2E_BROWSER_CHANNEL=msedge` to use an installed Microsoft Edge browser. On a fresh Linux CI host use `npx playwright install --with-deps chromium`.
 
 To run the file manager's live tests, enable the Linux file API on a disposable instance with synthetic storage and set `ARCDOS_E2E_DEV_TOKEN` to that instance's development token. The tests create, upload, move to trash, and restore their own fixtures. The health and isolated frontend tests also run against the status-only image.
+
+Alternatively, run the disposable server with `ARCDOS_AUTH_ENABLED=false` and set `ARCDOS_E2E_AUTH_DISABLED=true` for Playwright. This tests the real no-login workspace and file operations using synthetic storage. Never point these mutation tests at personal data.
 
 GitHub Actions validates schema format and compatibility, regenerates bindings, runs Rust and Svelte checks, builds the Linux image, and runs Playwright against it.
 

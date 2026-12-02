@@ -6,6 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+# Retain the former library integration for reference and regression tests only.
+authentik = ["arcdos-auth/authentik"]
+
 [dependencies]
 arcdos-protocol.workspace = true
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }

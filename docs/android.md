@@ -1,5 +1,7 @@
 # Android client
 
+**Authentication integration shelved.** This client still uses the former Authentik flow and cannot sign in to the main Cloudflare-only server. Native Cloudflare Access support is deferred. The retained build and test instructions below describe the earlier client.
+
 The first Android increment includes browser-based Authentik sign-in, device credential or biometric unlock, paginated browsing, folder creation, rename, trash, bounded UTF-8 previews, and downloads to the system file picker. File mutations use the server's existing revision preconditions.
 
 Choose **Upload file** to stage one document of up to 64 MiB. The app keeps the staged bytes, checksum, and server upload ID in private storage. After an interruption, unlock and choose **Resume** to continue from the server's committed offset. A destination conflict preserves the existing file and the staged upload. Discard the pending upload before choosing another destination.

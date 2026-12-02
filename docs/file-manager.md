@@ -1,6 +1,6 @@
 # File manager
 
-Open `/files/` and choose **Sign in with Authentik**. Members of `drive-users` or `drive-admins` can use the shared filesystem. Choose **Sign out** to end the ArcDOS session. For local development, enter the development token when prompted. The page keeps that token in memory and asks for it again after a reload. [Authentik setup](deployment/authentik.md) · [Development file API](deployment/README.md#enable-the-linux-file-api)
+Open `/files/`. With `ARCDOS_AUTH_ENABLED=false` and a data root configured, the workspace opens directly and displays **Authentication disabled**. With authentication enabled, Cloudflare Access handles login and all allowed users can read and modify shared files. **Sign out** opens Cloudflare's logout route. Use the [test and Cloudflare setup guide](deployment/cloudflare-tunnel.md). Development-token mode remains available for synthetic automation and keeps its token in page memory.
 
 ## Browse and organize
 

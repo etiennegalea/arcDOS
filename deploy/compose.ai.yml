@@ -1,4 +1,4 @@
-# Merge after compose.production.yml to enable optional local inference.
+# Merge after compose.production.yml or compose.tunnel.yml for optional inference.
 services:
   server:
     environment:

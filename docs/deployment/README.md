@@ -1,8 +1,8 @@
 # Deployment
 
-For an authorized instance with HTTPS on a Proxmox VM, use the [production guide](production.md). It covers Authentik, Traefik, optional inference, and [backup and restore](backup-restore.md).
+For a Proxmox VM, start with the [Cloudflare Access guide](cloudflare-tunnel.md). It covers testing with authentication disabled, signed Access-token validation, optional inference, and [backup and restore](backup-restore.md). Authentik is shelved.
 
-For hosting through Cloudflare Zero Trust Tunnel, use the [Proxmox and Cloudflare Tunnel guide](cloudflare-tunnel.md) and its standalone loopback-only Compose stack. It covers the two hostnames, Authentik bootstrap, optional Cloudflare Access, and transfer limits without requiring public Traefik ports.
+The tunnel stack binds to loopback. Add `deploy/compose.testing.yml` explicitly to disable authentication and use separate synthetic test storage. Remove that overlay to enable your configured Cloudflare authentication.
 
 The development image runs in Linux containers. Build and run it with Docker Compose from the repository root.
 
@@ -22,7 +22,7 @@ The image runs as UID and GID 10001 and checks the Connect health RPC. Compose r
 | `docker compose start` | Start a stopped container |
 | `docker compose down` | Stop and remove the container and its Compose network |
 
-The status service requires no volumes or secrets. To run the file manager behind HTTPS with account and group access, configure Authentik and mount the shared filesystem and confidential client secret. [Authentik setup](authentik.md)
+The status service requires no volumes or secrets. The file manager needs a writable Linux data root. Cloudflare authentication needs only the public origin, team domain, and audience; no client secret or identity-provider container is required. [Setup](cloudflare-tunnel.md)
 
 ## Enable the Linux file API
 

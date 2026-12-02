@@ -55,7 +55,7 @@
 
   const section = $derived(drive.location.section);
   const searchTerm = $derived(search.trim());
-  const account = $derived(drive.session?.mode === 'oidc' ? drive.session.user : undefined);
+  const account = $derived(drive.session?.mode === 'cloudflare' ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
     ? drive.folder?.name || 'My files'
     : sections.find((item) => item.id === section)?.label ?? 'My files');
@@ -396,8 +396,8 @@
           <h1 id="connect-title">Connect to your files</h1>
           {#if drive.checkingSession}
             <p role="status">Checking your session…</p>
-          {:else if drive.session?.mode === 'oidc'}
-            <p>Continue to Authentik to sign in to this workspace.</p>
+          {:else if drive.session?.mode === 'cloudflare'}
+            <p>Continue through Cloudflare Access to sign in to this workspace.</p>
           {:else if drive.session?.mode === 'development'}
             <p>Enter the development access token for this ArcDOS server.</p>
           {:else if drive.session?.mode === 'disabled'}
@@ -406,9 +406,9 @@
         </div>
         {#if drive.authError}<p class="drive-gate-error" role="alert">{drive.authError}</p>{/if}
         {#if !drive.checkingSession}
-          {#if drive.session?.mode === 'oidc'}
-            <form action="/auth/login" method="get" data-sveltekit-reload>
-              <button class="drive-primary" type="submit">Sign in with Authentik</button>
+          {#if drive.session?.mode === 'cloudflare'}
+            <form action="/files/" method="get" data-sveltekit-reload>
+              <button class="drive-primary" type="submit">Sign in with Cloudflare Access</button>
             </form>
           {:else if drive.session?.mode === 'development'}
             <form onsubmit={connect}>
@@ -441,14 +441,16 @@
       <div class="drive-sidebar-foot">
         {#if account}
           <span class="drive-account" title={account.name}><i></i> {account.name}</span>
-          <span>{account.roles.includes('drive-admins') ? 'Administrator' : 'Member'}</span>
+          <span>Cloudflare Access</span>
         {:else}
-          <span><i></i> Development session</span>
+          <span><i></i> {drive.session?.mode === 'disabled' ? 'Authentication disabled' : 'Development session'}</span>
         {/if}
         <a href={resolve('/')} data-sveltekit-reload>Server status</a>
-        <button type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
-          {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
-        </button>
+        {#if drive.session?.mode !== 'disabled'}
+          <button type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
+            {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
+          </button>
+        {/if}
       </div>
     </aside>
 
@@ -474,9 +476,11 @@
             maxlength="256" onkeydown={(event) => { if (event.key === 'Escape') search = ''; }} />
           <kbd>Ctrl K</kbd>
         </div>
-        <button class="drive-mobile-disconnect" type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
-          {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
-        </button>
+        {#if drive.session?.mode !== 'disabled'}
+          <button class="drive-mobile-disconnect" type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
+            {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
+          </button>
+        {/if}
       </header>
 
       <div class="drive-content">

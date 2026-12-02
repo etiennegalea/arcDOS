@@ -5,17 +5,16 @@ import {
   GetEntryResponseSchema, ListChangesResponseSchema, ListEntriesResponseSchema, UploadSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 
-const csrfToken = 'synthetic-csrf-value';
 const sessionCookie = 'arcdos_fixture_session=synthetic-session';
 const fileName = 'uploaded.txt';
-const login = 'Sign in with Authentik';
+const login = 'Sign in with Cloudflare Access';
 
 const wire = <Descriptor extends DescMessage>(schema: Descriptor, data?: MessageInitShape<Descriptor>) => ({
   contentType: 'application/proto',
   body: Buffer.from(toBinary(schema, create(schema, data)))
 });
 
-async function mockSignedIn(page: Page, baseURL: string) {
+async function mockSignedIn(page: Page, baseURL: string, mode: 'cloudflare' | 'disabled' = 'cloudflare') {
   let authenticated = true;
   let uploaded = false;
   let bulkRevoked = false;
@@ -30,14 +29,13 @@ async function mockSignedIn(page: Page, baseURL: string) {
     name: 'arcdos_fixture_session', value: 'synthetic-session', url: baseURL, httpOnly: true, sameSite: 'Lax'
   }]);
   await page.route('**/auth/session', (route) => route.fulfill({
-    json: authenticated
-      ? { mode: 'oidc', user: { name: 'Test Administrator', roles: ['drive-admins'] }, csrf_token: csrfToken }
-      : { mode: 'oidc', user: null, csrf_token: null }
+    json: mode === 'disabled' ? { mode, files_enabled: true } : authenticated
+      ? { mode, user: { name: 'Test Member', roles: ['member'] } }
+      : { mode }
   }));
-  await page.route('**/auth/logout', async (route) => {
-    calls.push({ operation: route.request().method() + ' logout', headers: await route.request().allHeaders() });
+  await page.route('**/cdn-cgi/access/logout', async (route) => {
     authenticated = false;
-    await route.fulfill({ status: 204 });
+    await route.fulfill({ body: '<!doctype html><title>Signed out of Access</title>', contentType: 'text/html' });
   });
   await page.route(/\/arcdos\.files\.v1\.(FileService|TransferService)\/[A-Za-z]+$/, async (route) => {
     const procedure = new URL(route.request().url()).pathname.split('/').at(-1);
@@ -85,25 +83,25 @@ async function mockSignedIn(page: Page, baseURL: string) {
   };
 }
 
-test('starts Authentik sign-in with a same-origin navigation', async ({ page }) => {
-  await page.route('**/auth/session', (route) => route.fulfill({ json: { mode: 'oidc' } }));
-  await page.route(/\/auth\/login\??$/, (route) => route.fulfill({
-    body: '<!doctype html><title>Synthetic provider redirect</title>', contentType: 'text/html'
-  }));
+test('starts Cloudflare sign-in with a full same-origin navigation', async ({ page }) => {
+  await page.route('**/auth/session', (route) => route.fulfill({ json: { mode: 'cloudflare' } }));
   await page.goto('/files/');
   await expect(page.getByLabel('Development token')).toHaveCount(0);
-  const request = page.waitForRequest(/\/auth\/login\??$/);
+  await page.route(/\/files\/\??$/, (route) => route.fulfill({
+    body: '<!doctype html><title>Synthetic Access redirect</title>', contentType: 'text/html'
+  }));
+  const request = page.waitForRequest(/\/files\/\??$/);
   await page.getByRole('button', { name: login }).click();
   expect((await request).method()).toBe('GET');
-  await expect(page).toHaveTitle('Synthetic provider redirect');
+  await expect(page).toHaveTitle('Synthetic Access redirect');
 });
 
-test('uses cookie and CSRF headers for mutations and signs out locally', async ({ page, baseURL }) => {
+test('uses Access cookies and same-origin request headers and signs out through Access', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   const { calls } = await mockSignedIn(page, baseURL);
   await page.goto('/files/');
-  await expect(page.getByText('Test Administrator')).toBeVisible();
-  await expect(page.getByText('Administrator', { exact: true })).toBeVisible();
+  await expect(page.getByText('Test Member', { exact: true })).toBeVisible();
+  await expect(page.getByText('Cloudflare Access', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: fileName, mimeType: 'text/plain', buffer: Buffer.from('abc')
@@ -113,14 +111,14 @@ test('uses cookie and CSRF headers for mutations and signs out locally', async (
   await expect(preview.getByLabel('File contents')).toHaveText('abc');
   await preview.getByRole('button', { name: 'Close preview' }).click();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(page.getByRole('button', { name: login })).toBeVisible();
-  await expect(page.getByText('Test Administrator')).toHaveCount(0);
-  expect(await page.evaluate((csrf) => {
-    return [localStorage, sessionStorage].every((storage) => !JSON.stringify(storage).includes(csrf));
-  }, csrfToken)).toBe(true);
-  for (const operation of ['POST ListEntries', 'POST BeginUpload', 'PATCH upload', 'POST CommitUpload', 'POST logout']) {
+  await expect(page).toHaveTitle('Signed out of Access');
+  expect(await page.evaluate(() => {
+    return [localStorage, sessionStorage].every((storage) => !JSON.stringify(storage).includes('synthetic-session'));
+  })).toBe(true);
+  for (const operation of ['POST ListEntries', 'POST BeginUpload', 'PATCH upload', 'POST CommitUpload']) {
     const request = calls.find((call) => call.operation === operation);
-    expect(request?.headers['x-csrf-token'], operation).toBe(csrfToken);
+    expect(request?.headers['x-arcdos-request'], operation).toBe('1');
+    expect(request?.headers['x-csrf-token'], operation).toBeUndefined();
     expect(request?.headers.cookie, operation).toContain(sessionCookie);
     expect(request?.headers.authorization, operation).toBeUndefined();
   }
@@ -165,4 +163,22 @@ test('keeps development access behind an explicit server mode', async ({ page })
   await page.getByRole('button', { name: 'Check session again' }).click();
   await expect(page.getByLabel('Development token')).toBeVisible();
   await expect(page.getByRole('button', { name: login })).toHaveCount(0);
+});
+
+test('opens the actual workspace directly when authentication is disabled', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockSignedIn(page, baseURL, 'disabled');
+  await page.goto('/files/');
+  await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
+  await expect(page.getByText('Authentication disabled', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: login })).toHaveCount(0);
+  await expect(page.getByLabel('Development token')).toHaveCount(0);
+  await expect(page.getByText('Authentik')).toHaveCount(0);
+});
+
+test('keeps the workspace closed when the file API itself is disabled', async ({ page }) => {
+  await page.route('**/auth/session', (route) => route.fulfill({ json: { mode: 'disabled' } }));
+  await page.goto('/files/');
+  await expect(page.getByText('The server has file access disabled.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Upload', exact: true })).toHaveCount(0);
 });

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const token = process.env.ARCDOS_E2E_DEV_TOKEN ?? '';
+const withoutAuth = process.env.ARCDOS_E2E_AUTH_DISABLED === 'true';
 const newName = () => `browser-${crypto.randomUUID().slice(0, 8)}`;
 
 async function connect(page: Page, fromStatus = false) {
@@ -10,8 +11,10 @@ async function connect(page: Page, fromStatus = false) {
   } else {
     await page.goto('/files/');
   }
-  await page.getByLabel('Development token').fill(token);
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  if (!withoutAuth) {
+    await page.getByLabel('Development token').fill(token);
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  }
   await expect(page.getByRole('heading', { name: 'My files', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'New folder' })).toBeEnabled();
 }
@@ -31,7 +34,7 @@ async function openFolder(page: Page, name: string) {
 }
 
 test.describe('file manager against synthetic storage', () => {
-  test.skip(!token, 'Set ARCDOS_E2E_DEV_TOKEN for an isolated file API test instance.');
+  test.skip(!token && !withoutAuth, 'Set ARCDOS_E2E_DEV_TOKEN or ARCDOS_E2E_AUTH_DISABLED=true for synthetic file API tests.');
 
   test('uploads, previews, downloads, copies, renames, trashes and restores files', async ({ page }) => {
     test.setTimeout(60_000);
@@ -97,14 +100,16 @@ test.describe('file manager against synthetic storage', () => {
     await page.getByRole('searchbox', { name: 'Filter files' }).fill('nothing matches this');
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    expect(await page.evaluate((secret) => JSON.stringify(localStorage).includes(secret), token)).toBe(false);
+    if (token) expect(await page.evaluate((secret) => JSON.stringify(localStorage).includes(secret), token)).toBe(false);
   });
 
   test('notifies when a second client changes the folder', async ({ page, request }) => {
     const watched = page.waitForResponse('**/arcdos.files.v1.FileService/ListChanges');
     await connect(page);
     await watched;
-    const headers = { Authorization: `Bearer ${token}`, 'Connect-Protocol-Version': '1' };
+    const headers: Record<string, string> = { 'Connect-Protocol-Version': '1' };
+    if (withoutAuth) headers['X-ArcDOS-Request'] = '1';
+    else headers.Authorization = `Bearer ${token}`;
     const root = await request.post('/arcdos.files.v1.FileService/GetEntry', { headers, data: {} });
     expect(root.ok()).toBe(true);
     const folder = newName();

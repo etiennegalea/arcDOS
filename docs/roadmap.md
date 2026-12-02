@@ -25,13 +25,14 @@ Exit when the essential operations pass backend-only tests for symlink races, Un
 UI should be similar to the FilDOS implementation.
 Exit when essential file operations work in desktop and mobile layouts and a 100,000-entry directory renders only the visible window and overscan.
 
-## M4 · Authentik
+## M4 · Authentication
 
-- Implement OIDC authorization code and PKCE, backend-managed web sessions, secure cookies, CSRF protection, and logout and revocation.
-- Authorize the shared filesystem by `drive-users` and `drive-admins` groups. Document Authentik MFA, TOTP, WebAuthn, and the separate Android public client.
+- Use Cloudflare Access for login, browser sessions, and logout; validate signed assertions at the server.
+- Keep authentication behind `ARCDOS_AUTH_ENABLED`, with an explicit disabled testing overlay and authenticated deployment defaults.
+- Shelf the former Authentik integration behind a non-default Rust feature. All allowed Access users share read/write file access.
 - Protect files, transfers, previews, subscriptions, and all other data endpoints.
 
-Exit when tests deny unauthenticated requests, revoked sessions, invalid tokens, missing groups, and CSRF attempts, including for direct file downloads.
+Exit when tests cover disabled testing mode, invalid/expired/wrong-audience assertions, signing-key rotation, and cross-origin writes, including direct file downloads. Cloudflare controls edge revocation; local token validation accepts an otherwise valid token until expiry.
 
 ## M5 · Metadata and search
 
@@ -54,13 +55,13 @@ Exit when local document search and chat work without paid APIs and file operati
 ## M7 · Docker and Proxmox
 
 - Package the server and worker with non-root users, restricted networks and mounts, limits, health checks, and controlled shutdown.
-- Document Authentik and Traefik setup, HTTPS, secret management, storage placement, backups, and restore.
+- Document Cloudflare Access and Tunnel setup, HTTPS, storage placement, backups, restore, and the isolated testing overlay.
 
 Exit when a clean VM can follow the deployment guide, serve authorized users, and restore a tested backup.
 
 ## M8 · Android and synchronization
 
-- Build the Kotlin and Compose app with browser-based Authentik login, Keystore, biometric unlock, file operations, and previews.
+- Adapt the retained Kotlin/Compose client to Cloudflare Access login. Its earlier Authentik integration is shelved; keep Keystore, biometric unlock, file operations, and previews for future integration.
 - Use Room and WorkManager for offline state, persistent transfer retries, and automatic camera backup through MediaStore.
 - Add sync cursors, revisions, checksums, tombstones, and preserved conflict copies before enabling bidirectional folders.
 

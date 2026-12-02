@@ -8,7 +8,6 @@ import {
   SearchFilesRequestSchema, SearchFilesResponseSchema, SetTagsRequestSchema, SetTagsResponseSchema
 } from '../src/lib/gen/arcdos/search/v1/search_pb';
 
-const csrf = 'synthetic-search-csrf';
 const searchRpc = '**/arcdos.search.v1.SearchService/SearchFiles';
 const tagsRpc = '**/arcdos.search.v1.SearchService/SetTags';
 const root = create(EntrySchema, { entryId: 'root', revision: 'root-r1', kind: EntryKind.DIRECTORY });
@@ -29,7 +28,7 @@ async function mockWorkspace(page: Page, baseURL: string) {
     name: 'arcdos_search_fixture', value: 'test-session', url: baseURL, httpOnly: true, sameSite: 'Lax'
   }]);
   await page.route('**/auth/session', (route) => route.fulfill({
-    json: { mode: 'oidc', user: { name: 'Test member', roles: ['drive-users'] }, csrf_token: csrf }
+    json: { mode: 'cloudflare', user: { name: 'Test member', roles: ['member'] } }
   }));
   await page.route('**/arcdos.files.v1.FileService/GetEntry', (route) => {
     const request = fromBinary(GetEntryRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
@@ -49,7 +48,8 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
     const request = fromBinary(SearchFilesRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
     const headers = await route.request().allHeaders();
     expect(headers.cookie).toContain('arcdos_search_fixture=test-session');
-    expect(headers['x-csrf-token']).toBe(csrf);
+    expect(headers['x-arcdos-request']).toBe('1');
+    expect(headers['x-csrf-token']).toBeUndefined();
     expect(headers.authorization).toBeUndefined();
     expect(request.query).toBe('field');
     await route.fulfill(wire(SearchFilesResponseSchema, {
@@ -63,7 +63,7 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
   await page.route(tagsRpc, async (route) => {
     const request = fromBinary(SetTagsRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
     expect(request).toMatchObject({ entryId: file.entryId, expectedRevision: file.revision, tags: ['review', '2026, Q4'] });
-    expect((await route.request().allHeaders())['x-csrf-token']).toBe(csrf);
+    expect((await route.request().allHeaders())['x-arcdos-request']).toBe('1');
     await route.fulfill(wire(SetTagsResponseSchema, { tags: request.tags }));
   });
 

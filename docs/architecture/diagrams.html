@@ -23,11 +23,10 @@
   <body>
     <header>
       <h1>ArcDOS architecture</h1>
-      <p>The implemented file manager and its optional services, followed by a Cloudflare Tunnel deployment for a Proxmox VM. The tunnel layout is an alternative to the existing Traefik deployment.</p>
+      <p>The file manager, optional inference worker, Cloudflare Access authentication, and a private Proxmox tunnel deployment. An explicit feature flag disables authentication for initial testing.</p>
       <nav aria-label="Related documentation">
         <a href="overview.md">Architecture overview</a>
         <a href="../deployment/cloudflare-tunnel.md">Tunnel installation</a>
-        <a href="../deployment/authentik.md">Authentik setup</a>
         <a href="../roadmap.md">Roadmap</a>
       </nav>
       <p id="render-status" role="status">Loading Mermaid 12.4.1 from jsDelivr. Internet access is needed to render; diagram source remains readable below if loading fails.</p>
@@ -48,19 +47,19 @@ flowchart TB
     Rust --> Server["crates/server: Axum"]
     Server -->|"Static HTML, JS, CSS"| Web
     Web -->|"Same-origin Connect RPC and HTTP transfers"| Server
-    Android -->|"Connect RPC and HTTP transfers"| Server
-    Server --> Auth["crates/auth: OIDC and sessions"]
-    Auth -->|"HTTPS: discovery, tokens, live UserInfo"| IdP["Authentik"]
+    Android -.->|"Cloudflare login integration deferred"| Server
+    Server --> Auth["crates/auth: Cloudflare Access JWT verification"]
+    Auth -->|"Cached signing keys over HTTPS"| IdP["Configured Cloudflare team endpoint"]
     Server --> FS["crates/filesystem: confined Linux file operations"]
     Server --> Transfers["crates/transfers: resumable uploads"]
     Server --> Vector["crates/vector: embeddings and retrieval"]
         </pre></div>
-        <p>The default root Compose stack serves status and health only. File operations require Linux, a writable data root, and either complete Authentik configuration or a private development token.</p>
+        <p>The root Compose stack serves status and health only. File operations require Linux and a writable data root. The testing overlay sets <code>ARCDOS_AUTH_ENABLED=false</code>; normal deployments enable Cloudflare authentication. Authentik is shelved behind a non-default Rust feature.</p>
       </section>
 
       <section aria-labelledby="storage">
         <h2 id="storage">2. Data, search, and optional inference</h2>
-        <p>The filesystem owns file contents. Private SQLite state tracks opaque IDs, revisions, changes, transfers, sessions, and derived search data. The optional worker receives text and has no access to the shared filesystem.</p>
+        <p>The filesystem owns file contents. Private SQLite state tracks opaque IDs, revisions, changes, transfers, and derived search data. Cloudflare owns login sessions. The optional worker receives text and has no access to the shared filesystem.</p>
         <div class="diagram"><pre class="mermaid">
 flowchart LR
     Request["Authenticated request"] --> API["Axum file and search API"]
@@ -86,63 +85,52 @@ flowchart LR
 
       <section aria-labelledby="login">
         <h2 id="login">3. Browser login and request authorization</h2>
-        <p>Cloudflare Access, if enabled, is an additional gate before this flow. It does not create an ArcDOS session. Both allowed groups can modify the shared drive.</p>
+        <p>Cloudflare Access handles login and browser cookies. ArcDOS validates signed assertions without a second login or local session database. All allowed users share read/write access.</p>
         <div class="diagram"><pre class="mermaid">
 sequenceDiagram
-    actor User
     participant Browser
+    participant Access as Cloudflare Access
     participant ArcDOS as ArcDOS / Axum
-    participant Authentik
-    participant State as Private SQLite sessions
-    User->>Browser: Open /files/ and select sign in
-    Browser->>ArcDOS: GET /auth/login
-    ArcDOS->>State: Save single-use state, nonce, PKCE verifier
-    ArcDOS-->>Browser: Redirect to Authentik with S256 challenge
-    Browser->>Authentik: Authorize with openid arcdos
-    Authentik->>User: Password and configured MFA
-    Authentik-->>Browser: Redirect to strict /auth/callback with code
-    Browser->>ArcDOS: Callback with code and state
-    ArcDOS->>State: Consume and verify pending login
-    ArcDOS->>Authentik: Exchange code with client secret and PKCE verifier
-    Authentik-->>ArcDOS: Tokens
-    ArcDOS->>ArcDOS: Verify signed ID token, issuer, audience and nonce
-    ArcDOS->>Authentik: Fetch current UserInfo and verify allowed group
-    ArcDOS->>State: Store backend credentials and opaque session
-    ArcDOS-->>Browser: Secure HttpOnly session cookie and redirect to /files/
-    Browser->>ArcDOS: File RPC or HTTP request with session cookie
-    Note over Browser,ArcDOS: Writes also require exact Origin and CSRF token
-    ArcDOS->>State: Verify session expiry and local revocation
-    ArcDOS->>Authentik: Recheck active account and live group claims
-    Authentik-->>ArcDOS: Authorized identity or denial
-    ArcDOS-->>Browser: Authorized result or error, never bypass on IdP outage
+    alt Authentication enabled
+        Browser->>Access: Open drive hostname
+        Access->>Browser: Login when no valid Access session
+        Browser->>Access: Complete configured login
+        Access-->>Browser: CF_Authorization cookie
+        Browser->>Access: File request with cookie
+        Access->>ArcDOS: Forward request with signed JWT assertion
+        ArcDOS->>Access: Fetch signing keys at startup and on refresh
+        Access-->>ArcDOS: Team signing keys
+        ArcDOS->>ArcDOS: Check RS256, issuer, audience, expiry, nbf, identity
+        Note over Browser,ArcDOS: Writes require exact Origin and custom request header
+        ArcDOS-->>Browser: File result or authorization error
+    else ARCDOS_AUTH_ENABLED=false in isolated testing
+        Browser->>ArcDOS: Open /files/ and use file API directly
+        ArcDOS-->>Browser: Workspace and file results without login
+    end
         </pre></div>
-        <p>Sessions expire at token expiry, 30 minutes idle, or eight hours total. Authentik discovery, token, signing-key, UserInfo, and revocation endpoints must be reachable by the server without an interactive Cloudflare Access login.</p>
+        <p>Cloudflare controls session duration and logout. ArcDOS caches keys for 15 minutes and throttles unknown-key refreshes to once per 30 seconds. Invalid tokens and failed stale-key refreshes never downgrade to open access.</p>
       </section>
 
       <section aria-labelledby="deployment">
         <h2 id="deployment">4. Proxmox and Cloudflare Tunnel</h2>
-        <p>This deployment uses <code>deploy/compose.tunnel.yml</code> for ArcDOS and the separate Authentik Compose project. The connector runs as a host service inside the Linux VM.</p>
+        <p>Use <code>deploy/compose.tunnel.yml</code> for authenticated deployment. Add <code>deploy/compose.testing.yml</code> explicitly for testing with authentication disabled and separate storage. The connector runs as a host service inside the Linux VM.</p>
         <div class="diagram"><pre class="mermaid">
 flowchart TB
-    Browser["Browser: drive.example.com / auth.example.com"] -->|"HTTPS"| Edge["Cloudflare edge TLS"]
-    Edge --> Access["Optional Access policy on drive hostname"]
+    Browser["Browser: drive.example.com"] -->|"HTTPS"| Edge["Cloudflare edge TLS"]
+    Edge --> Access["Access policy and signed application token"]
     subgraph Proxmox["Proxmox VE"]
       subgraph VM["Dedicated Linux QEMU VM"]
         Connector["Host cloudflared service"]
         Connector -->|"drive: HTTP 127.0.0.1:8081"| Server["ArcDOS container: 8080"]
-        Connector -->|"auth: HTTP 127.0.0.1:9000"| Auth["Authentik server container: 9000"]
-        Auth --> PG["PostgreSQL: private Docker network"]
-        AuthWorker["Authentik worker"] --> PG
         Server --> Disk["Data disk: /srv/arcdos/data"]
         Server -.->|"Optional internal inference network"| AI["ONNX worker: model mount only"]
       end
     end
     Connector -->|"Outbound encrypted tunnel connection"| Edge
     Access -.->|"Requests carried over established tunnel"| Connector
-    Server -->|"Outbound HTTPS to public auth issuer"| Edge
-    Edge -.->|"Auth route has no interactive Access gate"| Connector
+    Server -->|"Outbound HTTPS for cached signing keys"| Keys["Team cloudflareaccess.com signing keys"]
         </pre></div>
-        <p>No inbound web ports or Let's Encrypt HTTP challenge are needed. Back up the VM's system and data disks together and preserve Authentik data, secrets, and tunnel credentials. Cloudflare terminates public TLS and can process the proxied traffic.</p>
+        <p>No Authentik or PostgreSQL service, inbound web ports, or Let's Encrypt HTTP challenge is needed. Back up both VM disks, settings, and tunnel credentials. Cloudflare terminates public TLS and can process proxied traffic. The disabled test mode can run through an SSH forward before connecting the tunnel.</p>
       </section>
     </main>
     <script type="module">

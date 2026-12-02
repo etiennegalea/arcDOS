@@ -1,5 +1,7 @@
 # Authentik and ArcDOS
 
+**Shelved reference.** The server executable no longer selects Authentik and the standard image excludes its implementation. Use [Cloudflare Access or the unauthenticated testing overlay](cloudflare-tunnel.md). The non-default Rust `authentik` feature retains the former library integration and regression tests; the instructions below describe the former deployment.
+
 ArcDOS uses Authentik as its OpenID Connect provider. In this example the browser reaches ArcDOS at `https://drive.example.com` and Authentik at `https://auth.example.com`. Use your own hostnames. Configure HTTPS for both services and route the complete ArcDOS origin through the reverse proxy to the ArcDOS server. Keep the upstream port private, preserve the request paths, and keep the callback query parameters out of access logs. ArcDOS must reach the Authentik hostname over HTTPS with a publicly trusted certificate.
 
 ## Install and start Authentik with Compose

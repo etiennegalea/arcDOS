@@ -1,4 +1,4 @@
-# Merge after compose.production.yml to route to the local Authentik project.
+# Shelved reference for the former Authentik deployment.
 services:
   proxy:
     environment:
