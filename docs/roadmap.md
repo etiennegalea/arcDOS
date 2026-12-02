@@ -64,6 +64,7 @@ Exit when keyword search works independently of AI and indexes recover after cra
 - [x] Review FilDOS implementation and licensing for extraction, retrieval, and inference components.
 - [x] Implement a bounded CPU ONNX embedding worker and private Compose network with a separate credential, read-only model artifacts, resource limits, and no shared-files mount.
 - [x] Store versioned embeddings, combine semantic and keyword results, recheck current file revisions, and fall back to keyword search when inference is busy or unavailable.
+- [x] Filter weak semantic neighbors before rank fusion using a minimum cosine similarity of 0.30. Cover unrelated positive-similarity queries, semantic paraphrases, keyword retention, and empty results in RPC regressions.
 - [x] Provide a rerunnable model/credential preparation helper and verify the pinned model in an isolated Docker smoke test: semantic-only retrieval, keyword fallback and downloads during worker outage, and recovery after worker restart.
 - [ ] Record the pinned model/tokenizer checksum verification and deployment settings on the Proxmox VM. The worker is running through `deploy/compose.ai.yml` alongside the existing Cloudflare tunnel stack.
 - [ ] Validate an authorized semantic-only match from a synthetic text document, restart recovery, and keyword search plus file transfers while the worker is stopped. Record CPU/RAM use and query latency on the actual VM.

@@ -68,7 +68,7 @@ Keep extraction bounded and independent of inference. Read supported UTF-8 files
 
 Run ONNX inference in a separate, resource-limited process. The worker accepts bounded text batches over an authenticated private HTTP connection and receives no file paths or storage access. ArcDOS reads text from its existing derived search catalog, stores versioned embeddings in private state, and revalidates semantic results against live file revisions. The worker receives only a query or text chunks.
 
-Enabling the worker adds semantic candidates to the existing Connect search and combines the keyword and semantic orderings with reciprocal rank fusion. A short inference budget and a keyword fallback keep search usable during worker restarts or failures. Background indexing never waits for inference while holding the file store lock. [Local AI setup](../deployment/local-ai.md) · [Reqwest client configuration](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html)
+Enabling the worker adds semantic candidates to the existing Connect search and combines the keyword and semantic orderings with reciprocal rank fusion. Require cosine similarity of at least 0.30 before fusion so weak nearest neighbors do not become matches merely because they rank first in a small corpus. The cutoff is calibrated for the pinned MiniLM model and does not apply to keyword candidates. A short inference budget and a keyword fallback keep search usable during worker restarts or failures. Background indexing never waits for inference while holding the file store lock. [Local AI setup](../deployment/local-ai.md) · [Reqwest client configuration](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html)
 
 ## ADR 010 · Terminate production HTTPS in Traefik
 

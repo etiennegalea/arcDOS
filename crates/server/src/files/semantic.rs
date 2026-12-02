@@ -20,6 +20,10 @@ use super::ai_client::{AiClient, AiError, EmbeddingModel, Embeddings};
 const PAGE: usize = 64;
 const CHUNK_CHARS: usize = 1024;
 const MAX_CHUNKS: usize = 8;
+// Nearest-neighbor ranking alone also returns unrelated documents. Apply an
+// absolute relevance floor before rank fusion, including for a one-file corpus.
+// Calibrated against the pinned MiniLM model; this is not a probability.
+const MIN_SIMILARITY: f32 = 0.30;
 const MODEL_VERSION: &str = "text-prefix-8x1024-content-v2";
 const SNAPSHOT_BUDGET: usize = 32 * 1024 * 1024;
 const CHUNK_METADATA_BYTES: usize = 512;
@@ -106,7 +110,7 @@ impl SemanticIndex {
                 .index
                 .search(&embeddings.vectors[0], limit.clamp(1, 100))?
                 .into_iter()
-                .take_while(|hit| hit.distance < 1.0)
+                .take_while(|hit| hit.distance <= 1.0 - MIN_SIMILARITY)
                 .filter_map(|hit| {
                     let source = hit.source;
                     let (revision, content_hash) = source_identity(&source.revision)?;
