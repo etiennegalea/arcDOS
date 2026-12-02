@@ -10,6 +10,20 @@ Keep the current server data directory and `/etc/arcdos/tunnel.env`. Models live
 
 Prepare the pinned model and tokenizer with `curl` available in the VM:
 
+From the updated repository root, the preparation helper downloads and checks the pinned artifacts, sets permissions for UID 10001, and creates the worker credential without overwriting an existing one:
+
+```sh
+sudo bash scripts/prepare-semantic-search.sh
+```
+
+The helper does not start or restart the app. It can be rerun after an interrupted download and reuses checksum-verified artifacts. If you use custom paths, pass the same `ARCDOS_AI_MODEL_DIR` and `ARCDOS_AI_TOKEN_PATH` values to the helper and Compose. After it succeeds, continue to [Start the worker with Compose](#start-the-worker-with-compose).
+
+If the VM checkout does not yet include the helper, copy it from the updated workstation checkout with `scp scripts/prepare-semantic-search.sh egalea@your-vm:arcdos-prepare-semantic-search.sh`, then run `sudo bash ~/arcdos-prepare-semantic-search.sh` in the VM. SSH passwords stay in your terminal, not in configuration files or chat.
+
+### Manual preparation alternative
+
+Skip this subsection when the helper succeeded.
+
 ```sh
 sudo install -d -o 10001 -g 10001 -m 0750 /srv/arcdos/models/minilm/onnx
 sudo curl --fail --location --retry 3 \
@@ -31,6 +45,8 @@ sudo sh -ec 'umask 077; set -C; openssl rand -hex 32 > /etc/arcdos/ai-token'
 sudo chown 10001:10001 /etc/arcdos/ai-token
 sudo chmod 0400 /etc/arcdos/ai-token
 ```
+
+### Start the worker with Compose
 
 From the repository root, use the same Compose files for every subsequent stack operation:
 
@@ -54,6 +70,8 @@ Compose attaches the server to the private worker network automatically. No manu
 3. Run `arcdos stop ai-worker`, search for `orchard`, and verify that the fixture still appears and can be downloaded. File browsing, writes, and keyword search must continue during the outage.
 4. Run `arcdos start ai-worker`. Verify worker health and that semantic matches return after indexing resumes. Recreate/restart the stack once to check that stored embeddings recover without losing file IDs or tags.
 5. Record a small document/query set, expected matches, search latency, and observed CPU/RAM use. A healthy process alone does not demonstrate useful retrieval quality.
+
+An isolated local Docker smoke test using the pinned real model ranked the orchard fixture first for `growing food`, preserved keyword search and downloads while the worker was stopped, and recovered semantic retrieval after worker restart. This validates the packaged baseline; acceptance on the target Proxmox VM and a representative document corpus is still required.
 
 Current limits: text extraction covers supported UTF-8 files up to 256 KiB; semantic indexing takes at most eight 1,024-character chunks from each file's beginning and truncates each chunk at 256 tokens. The semantic snapshot has a 32 MiB memory budget; larger snapshots fall back to keyword results. PDF/DOCX content extraction, OCR, full-document coverage, and chat are deferred. [Search behavior](../api/search-v1.md) · [M6.1 acceptance](../roadmap.md#m61--local-semantic-search)
 
