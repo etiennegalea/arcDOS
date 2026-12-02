@@ -15,7 +15,12 @@ use arcdos_filesystem::{Kind, Root, omitted_entry};
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::Mutex;
 
-use super::{Result, index::Document, store::Store};
+use super::{
+    Result,
+    extract_client::{self, ExtractClient},
+    index::Document,
+    store::Store,
+};
 
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(120);
 const IDLE_TICK: Duration = Duration::from_millis(250);
@@ -30,7 +35,11 @@ pub(super) struct Observer {
 }
 
 impl Observer {
-    pub fn start(path: PathBuf, store: Arc<Mutex<Store>>) -> io::Result<Self> {
+    pub fn start(
+        path: PathBuf,
+        store: Arc<Mutex<Store>>,
+        extractor: Option<ExtractClient>,
+    ) -> io::Result<Self> {
         let (wake, events) = mpsc::sync_channel(EVENT_BUFFER);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
@@ -45,7 +54,7 @@ impl Observer {
                 }
             };
             let root = store.blocking_lock().files_root();
-            Worker { path, store, root, events, stop: worker_stop, overflow }.run();
+            Worker { path, store, root, events, stop: worker_stop, overflow, extractor }.run();
         })?;
         Ok(Self {
             stop,
@@ -95,10 +104,22 @@ struct Worker {
     events: Receiver<Vec<PathBuf>>,
     stop: Arc<AtomicBool>,
     overflow: Arc<AtomicBool>,
+    extractor: Option<ExtractClient>,
 }
 
 impl Worker {
     fn run(&self) {
+        if self.extractor.is_some() {
+            tracing::info!(
+                version = extract_client::VERSION,
+                "Document content extraction enabled"
+            );
+        }
+        if self.extractor.is_some()
+            && let Err(error) = self.with_store(Store::schedule_extraction)
+        {
+            tracing::warn!(%error, "document extraction backfill could not be scheduled");
+        }
         let mut next_scan = Instant::now();
         let mut pending = Vec::new();
         while !self.stopping() {
@@ -221,8 +242,19 @@ impl Worker {
             if self.stopping() {
                 break;
             }
-            let document = Document::read(&self.root, &job).ok().flatten();
+            let binary = self.extractor.is_some() && extract_client::format(&job.path).is_some();
+            if binary && !documents.is_empty() {
+                self.with_store(|store| store.write_index_batch(std::mem::take(&mut documents)))?;
+            }
+            let document = Document::read(&self.root, &job, self.extractor.as_ref())
+                .ok()
+                .flatten();
             documents.push((job, document));
+            // Return to watcher/reconciliation work after each potentially slow parser call.
+            if binary {
+                self.with_store(|store| store.write_index_batch(documents))?;
+                return Ok(true);
+            }
         }
         if !documents.is_empty() {
             self.with_store(|store| store.write_index_batch(documents))?;

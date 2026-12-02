@@ -183,7 +183,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 2 {
+        if version > 3 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -194,6 +194,9 @@ impl Catalog {
         }
         if version < 2 {
             conn.execute_batch(index::SCHEMA_V2)?;
+        }
+        if version < 3 {
+            conn.execute_batch(index::SCHEMA_V3)?;
         }
         Ok(Self(conn))
     }
@@ -445,6 +448,45 @@ fn decode_record(row: &Row<'_>) -> rusqlite::Result<Result<Record>> {
 mod tests {
     use super::*;
     use arcdos_filesystem::Root;
+
+    #[test]
+    fn extraction_migration_preserves_existing_keyword_content_tags_and_ids() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = directory.path().join("metadata.db");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute_batch(index::SCHEMA_V2).unwrap();
+        conn.execute_batch(
+            "INSERT INTO entries (id, area, path, identity) VALUES ('legacy', 0, 'report.pdf', '{}');
+             INSERT INTO search_state (document_id, entry_id, revision, indexed_revision, indexed_path)
+               VALUES (7, 'legacy', 'revision', 'revision', 'report.pdf');
+             INSERT INTO file_search (rowid, name, path, tags, content, metadata)
+               VALUES (7, 'report.pdf', 'report.pdf', 'archive', 'cedarharbor', 'file pdf');
+             INSERT INTO file_tags VALUES ('legacy', 'archive');",
+        ).unwrap();
+        drop(conn);
+
+        let catalog = Catalog::open(&db).unwrap();
+        let conn = catalog.connection();
+        assert_eq!(index::tags(conn, "legacy").unwrap(), ["archive"]);
+        assert_eq!(
+            index::candidates(conn, "cedarharbor", 1).unwrap()[0].id,
+            "legacy"
+        );
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM extracted_passages", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        index::schedule_extraction(conn).unwrap();
+        assert_eq!(index::jobs(conn, 1).unwrap()[0].id, "legacy");
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+                .unwrap(),
+            3
+        );
+    }
 
     #[test]
     fn migration_preserves_entry_ids_and_journal_then_enqueues_existing_files() {

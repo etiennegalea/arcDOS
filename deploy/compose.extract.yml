@@ -1,0 +1,68 @@
+# Merge after compose.production.yml or compose.tunnel.yml for optional document extraction.
+# Can be combined with compose.ai.yml, or used alone for keyword search.
+services:
+  server:
+    environment:
+      ARCDOS_EXTRACT_WORKER_URL: http://extract-worker:8082
+      ARCDOS_EXTRACT_TOKEN_FILE: /run/arcdos-ai-token
+    volumes:
+      - type: bind
+        source: "${ARCDOS_AI_TOKEN_PATH:-/etc/arcdos/ai-token}"
+        target: /run/arcdos-ai-token
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [proxy, extraction]
+
+  extract-worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.extract-worker
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+    environment:
+      ARCDOS_EXTRACT_BIND_HOST: 0.0.0.0
+      ARCDOS_EXTRACT_BIND_PORT: "8082"
+      ARCDOS_EXTRACT_TOKEN_FILE: /run/arcdos-ai-token
+    volumes:
+      - type: bind
+        source: "${ARCDOS_AI_TOKEN_PATH:-/etc/arcdos/ai-token}"
+        target: /run/arcdos-ai-token
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [extraction]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -B
+        - -c
+        - |
+          from contextlib import closing
+          from http.client import HTTPConnection
+          from extractor.server import load_token
+          with closing(HTTPConnection("127.0.0.1", 8082, timeout=2)) as client:
+              client.request("GET", "/healthz", headers={"Authorization": "Bearer " + load_token()})
+              with client.getresponse() as response:
+                  raise SystemExit(response.status != 200)
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+    cpus: 1
+    mem_limit: 768m
+    pids_limit: 64
+    stop_grace_period: 25s
+
+networks:
+  extraction:
+    internal: true

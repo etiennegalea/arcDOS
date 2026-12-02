@@ -56,6 +56,8 @@ GitHub Actions validates schema format and compatibility, regenerates bindings, 
 
 Run the worker protocol tests with `python -B -m unittest worker.test_server`. These tests use synthetic inputs and run without model files. See [local AI setup](deployment/local-ai.md) to build and run the ONNX worker.
 
+For document extraction changes, install the pinned parser dependencies with `python -m pip install --only-binary=:all: -r extractor/requirements.lock` and run `python -B -m unittest discover -s extractor -t . -v` on Linux with Python 3.14.2. These tests generate synthetic PDF/DOCX/XLSX fixtures and check parser limits, authentication, process timeouts, and recovery. Build `deploy/Dockerfile.extract-worker` and validate the optional Compose overlay. See [document extraction setup](deployment/document-extraction.md).
+
 ## Android client
 
 After generating the bindings, run `apps/android/gradlew -p apps/android :app:testDebugUnitTest :app:assembleDebug` with JDK 21 and Android SDK Platform 36. See [Android setup](android.md) for Authentik configuration and device checks.

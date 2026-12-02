@@ -50,7 +50,7 @@ Create a **self-hosted Access application** covering the entire drive hostname, 
 
 Copy the application audience (AUD) tag and your team's HTTPS origin. ArcDOS verifies `Cf-Access-Jwt-Assertion` using RS256, a matching signing key, exact issuer, application audience, expiry, not-before time, subject, and email. Unsigned identity headers and cookies alone are insufficient at the origin. Service tokens without a human subject/email are unsupported. Signing keys come only from the configured team endpoint, are cached for 15 minutes, and refresh for unknown key IDs at most once per 30 seconds. Stale-key refresh failures deny access. [Token verification](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)
 
-Create `/etc/arcdos/tunnel.env`:
+Create or update the ignored `.env` file in the repository root:
 
 ```dotenv
 ARCDOS_AUTH_ENABLED=true
@@ -70,7 +70,7 @@ sudo docker compose -f deploy/compose.tunnel.yml -f deploy/compose.testing.yml s
 sudo install -d -o 10001 -g 10001 -m 0750 /srv/arcdos/data
 
 arcdos() {
-  sudo docker compose --env-file /etc/arcdos/tunnel.env \
+  sudo docker compose --env-file .env \
     -f deploy/compose.tunnel.yml "$@"
 }
 arcdos config --quiet

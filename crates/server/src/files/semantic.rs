@@ -6,6 +6,7 @@ use std::{
 };
 
 use arcdos_vector::{Chunk, EmbeddingStore, ExactIndex, Model, Snapshot};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -19,7 +20,7 @@ use super::ai_client::{AiClient, AiError, EmbeddingModel, Embeddings};
 const PAGE: usize = 64;
 const CHUNK_CHARS: usize = 1024;
 const MAX_CHUNKS: usize = 8;
-const MODEL_VERSION: &str = "text-prefix-8x1024-v1";
+const MODEL_VERSION: &str = "text-prefix-8x1024-content-v2";
 const SNAPSHOT_BUDGET: usize = 32 * 1024 * 1024;
 const CHUNK_METADATA_BYTES: usize = 512;
 const MODEL_POLL: Duration = Duration::from_secs(15);
@@ -56,6 +57,7 @@ struct Published {
 pub(super) struct Candidate {
     pub id: String,
     pub revision: String,
+    pub content_hash: Vec<u8>,
 }
 
 pub(super) struct SemanticIndex {
@@ -107,9 +109,11 @@ impl SemanticIndex {
                 .take_while(|hit| hit.distance < 1.0)
                 .filter_map(|hit| {
                     let source = hit.source;
+                    let (revision, content_hash) = source_identity(&source.revision)?;
                     seen.insert(source.file_id.clone()).then_some(Candidate {
                         id: source.file_id,
-                        revision: source.revision,
+                        revision: revision.to_owned(),
+                        content_hash,
                     })
                 })
                 .collect())
@@ -228,7 +232,21 @@ async fn publish(db: &Arc<Mutex<IndexDb>>, current: &Current) -> Result<()> {
 struct Job {
     id: String,
     revision: String,
+    content_hash: Vec<u8>,
     texts: Vec<String>,
+}
+
+// Derived text can change after an extractor upgrade without changing the source
+// file. Keep that identity private to embeddings; file API hits retain the live
+// filesystem revision used by the normal authorization/revision checks.
+fn derived_revision(revision: &str, content_hash: &[u8]) -> String {
+    format!("{revision}:{}", URL_SAFE_NO_PAD.encode(content_hash))
+}
+
+fn source_identity(revision: &str) -> Option<(&str, Vec<u8>)> {
+    let (source, encoded_hash) = revision.split_once(':')?;
+    let content_hash = URL_SAFE_NO_PAD.decode(encoded_hash).ok()?;
+    (content_hash.len() == 32).then_some((source, content_hash))
 }
 
 struct IndexDb {
@@ -265,7 +283,8 @@ impl IndexDb {
         let mut page = self.catalog.prepare_cached(
             "SELECT s.entry_id, s.revision,
                     (e.area=0 AND e.path=s.indexed_path AND s.indexed_revision=s.revision
-                     AND s.content_sha256 IS NOT NULL) IS TRUE
+                     AND s.content_sha256 IS NOT NULL) IS TRUE,
+                    s.content_sha256
              FROM search_state s JOIN entries e ON e.id=s.entry_id
              WHERE s.entry_id>?1 ORDER BY s.entry_id LIMIT ?2",
         )?;
@@ -278,11 +297,16 @@ impl IndexDb {
                 continue;
             }
             let revision: String = row.get(1)?;
+            let content_hash: Vec<u8> = row.get(3)?;
+            if content_hash.len() != 32 {
+                return Err(SemanticError::Unavailable);
+            }
+            let derived = derived_revision(&revision, &content_hash);
             if self
                 .embeddings
                 .file_revision(&self.model, &self.after)?
                 .as_deref()
-                == Some(revision.as_str())
+                == Some(derived.as_str())
             {
                 continue;
             }
@@ -291,10 +315,15 @@ impl IndexDb {
                 .prepare_cached(
                     "SELECT substr(f.content, 1, ?3)
                  FROM search_state s JOIN file_search f ON f.rowid=s.document_id
-                 WHERE s.entry_id=?1 AND s.indexed_revision=?2",
+                 WHERE s.entry_id=?1 AND s.indexed_revision=?2 AND s.content_sha256=?4",
                 )?
                 .query_row(
-                    params![self.after, revision, (CHUNK_CHARS * MAX_CHUNKS) as i64],
+                    params![
+                        self.after,
+                        revision,
+                        (CHUNK_CHARS * MAX_CHUNKS) as i64,
+                        content_hash
+                    ],
                     |row| row.get(0),
                 )
                 .optional()?;
@@ -305,6 +334,7 @@ impl IndexDb {
                     Some(Job {
                         id: self.after.clone(),
                         revision,
+                        content_hash,
                         texts,
                     }),
                     pruned,
@@ -325,10 +355,12 @@ impl IndexDb {
                 "SELECT EXISTS (
                 SELECT 1 FROM search_state s JOIN entries e ON e.id=s.entry_id
                 WHERE s.entry_id=?1 AND e.area=0 AND e.path=s.indexed_path
-                  AND s.revision=?2 AND s.indexed_revision=?2 AND s.content_sha256 IS NOT NULL
+                  AND s.revision=?2 AND s.indexed_revision=?2 AND s.content_sha256=?3
             )",
             )?
-            .query_row(params![job.id, job.revision], |row| row.get(0))?;
+            .query_row(params![job.id, job.revision, job.content_hash], |row| {
+                row.get(0)
+            })?;
         if !current {
             return Ok(false);
         }
@@ -343,8 +375,12 @@ impl IndexDb {
                 embedding: vector,
             })
             .collect();
-        self.embeddings
-            .replace_file(&self.model, &job.id, &job.revision, &chunks)?;
+        self.embeddings.replace_file(
+            &self.model,
+            &job.id,
+            &derived_revision(&job.revision, &job.content_hash),
+            &chunks,
+        )?;
         Ok(true)
     }
 
@@ -426,7 +462,9 @@ mod tests {
         let index_document = || {
             store.observe_path("notes.txt").unwrap();
             let job = store.index_jobs(1).unwrap().pop().unwrap();
-            let text = Document::read(&store.files_root(), &job).unwrap().unwrap();
+            let text = Document::read(&store.files_root(), &job, None)
+                .unwrap()
+                .unwrap();
             store.write_index_batch(vec![(job, Some(text))]).unwrap();
         };
         index_document();
@@ -455,11 +493,15 @@ mod tests {
             .pop()
             .unwrap();
         assert_eq!(hit.source.file_id, id);
-        assert_eq!(hit.source.revision, first_revision);
+        assert_eq!(
+            source_identity(&hit.source.revision).unwrap().0,
+            first_revision
+        );
         let hits = store
             .semantic_hits(vec![Candidate {
                 id: id.clone(),
                 revision: first_revision.clone(),
+                content_hash: Sha256::digest(b"orchard").to_vec(),
             }])
             .unwrap();
         assert_eq!(hits[0].path, "notes.txt");
@@ -474,7 +516,8 @@ mod tests {
             store
                 .semantic_hits(vec![Candidate {
                     id: id.clone(),
-                    revision: first_revision
+                    revision: first_revision,
+                    content_hash: Sha256::digest(b"orchard").to_vec(),
                 }])
                 .unwrap()
                 .is_empty()
@@ -487,6 +530,110 @@ mod tests {
         store.observe_path("notes.txt").unwrap();
         assert!(db.next().unwrap().1);
         assert!(db.embeddings.file_ids_after("", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn reindexes_changed_extraction_and_rejects_stale_vectors_without_source_changes() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path()).unwrap();
+        let state = data.path().join("state");
+        fs::write(
+            data.path().join("files/report.pdf"),
+            "synthetic parser fixture",
+        )
+        .unwrap();
+        store.observe_path("report.pdf").unwrap();
+        let job = store.index_jobs(1).unwrap().pop().unwrap();
+        let id = job.id.clone();
+        let revision = job.revision.clone();
+        let document = Document::read(&store.files_root(), &job, None)
+            .unwrap()
+            .unwrap();
+        store
+            .write_index_batch(vec![(job, Some(document))])
+            .unwrap();
+
+        // Simulate extractor upgrades publishing new derived text while leaving
+        // the source PDF, opaque ID, and filesystem revision untouched.
+        let mut catalog = Connection::open(state.join("metadata.db")).unwrap();
+        let mut publish_text = |text: &str| {
+            let tx = catalog.transaction().unwrap();
+            tx.execute(
+                "UPDATE file_search SET content=?2
+                 WHERE rowid=(SELECT document_id FROM search_state WHERE entry_id=?1)",
+                params![id, text],
+            )
+            .unwrap();
+            tx.execute(
+                "UPDATE search_state SET content_sha256=?2 WHERE entry_id=?1",
+                params![id, &Sha256::digest(text.as_bytes())[..]],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        };
+        publish_text("original extracted orchard");
+        let mut db = IndexDb::open(&state, "test-model".to_owned(), 2).unwrap();
+        let first = db.next().unwrap().0.unwrap();
+        assert_eq!(first.revision, revision);
+        assert!(db.save(first, vec![vec![1.0, 0.0]]).unwrap());
+        let old_snapshot = db.snapshot().unwrap().unwrap();
+        let old_hit = old_snapshot
+            .index
+            .search(&[1.0, 0.0], 1)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let (old_revision, old_hash) = source_identity(&old_hit.source.revision).unwrap();
+        assert_eq!(old_revision, revision);
+
+        publish_text("replacement extracted harbor");
+        // A previously published snapshot cannot pass file-hit validation after
+        // the derived content changes, even though its source revision is live.
+        assert!(
+            store
+                .semantic_hits(vec![Candidate {
+                    id: id.clone(),
+                    revision: old_revision.to_owned(),
+                    content_hash: old_hash,
+                }])
+                .unwrap()
+                .is_empty()
+        );
+        db.after.clear();
+        let replacement = db.next().unwrap().0.unwrap();
+        assert_eq!(replacement.texts, ["replacement extracted harbor"]);
+        assert_eq!(replacement.revision, revision);
+
+        publish_text("newest extracted meadow");
+        // An embedding operation started before another extraction completed
+        // cannot commit vectors for the old text under the same file revision.
+        assert!(!db.save(replacement, vec![vec![0.0, 1.0]]).unwrap());
+        db.after.clear();
+        let latest = db.next().unwrap().0.unwrap();
+        assert_eq!(latest.texts, ["newest extracted meadow"]);
+        assert!(db.save(latest, vec![vec![0.0, 1.0]]).unwrap());
+        let hit = db
+            .snapshot()
+            .unwrap()
+            .unwrap()
+            .index
+            .search(&[0.0, 1.0], 1)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let (source, content_hash) = source_identity(&hit.source.revision).unwrap();
+        let hits = store
+            .semantic_hits(vec![Candidate {
+                id,
+                revision: source.to_owned(),
+                content_hash,
+            }])
+            .unwrap();
+        assert_eq!(hits[0].entry.revision, revision);
+
+        drop(db);
+        let mut resumed = IndexDb::open(&state, "test-model".to_owned(), 2).unwrap();
+        assert!(resumed.next().unwrap().0.is_none());
     }
 
     #[test]

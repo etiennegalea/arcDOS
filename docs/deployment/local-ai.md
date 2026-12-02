@@ -6,7 +6,7 @@ This is the M6.1 semantic-search deployment. The small embedding model converts 
 
 ## Deploy with the existing Cloudflare Compose stack
 
-Keep the current server data directory and `/etc/arcdos/tunnel.env`. Models live separately under `/srv/arcdos/models/minilm`; they do not belong in the repository or shared files. The directory can use the VM's existing local disk. The worker's current Compose limits are two CPUs and 768 MiB RAM; check actual usage with `docker stats` after enabling it.
+Run deployment commands from the repository root and keep the current server settings in the ignored root `.env` file. Models live separately under `/srv/arcdos/models/minilm`; they do not belong in the repository or shared files. The directory can use the VM's existing local disk. The worker's current Compose limits are two CPUs and 768 MiB RAM; check actual usage with `docker stats` after enabling it.
 
 Prepare the pinned model and tokenizer with `curl` available in the VM:
 
@@ -52,7 +52,7 @@ From the repository root, use the same Compose files for every subsequent stack 
 
 ```sh
 arcdos() {
-  sudo docker compose --env-file /etc/arcdos/tunnel.env \
+  sudo docker compose --env-file .env \
     -f deploy/compose.tunnel.yml -f deploy/compose.ai.yml "$@"
 }
 arcdos config --quiet
@@ -73,7 +73,7 @@ Compose attaches the server to the private worker network automatically. No manu
 
 An isolated local Docker smoke test using the pinned real model ranked the orchard fixture first for `growing food`, preserved keyword search and downloads while the worker was stopped, and recovered semantic retrieval after worker restart. This validates the packaged baseline; acceptance on the target Proxmox VM and a representative document corpus is still required.
 
-Current limits: text extraction covers supported UTF-8 files up to 256 KiB; semantic indexing takes at most eight 1,024-character chunks from each file's beginning and truncates each chunk at 256 tokens. The semantic snapshot has a 32 MiB memory budget; larger snapshots fall back to keyword results. PDF/DOCX content extraction, OCR, full-document coverage, and chat are deferred. [Search behavior](../api/search-v1.md) · [M6.1 acceptance](../roadmap.md#m61--local-semantic-search)
+Current limits: native text indexing covers supported UTF-8 files up to 256 KiB. The optional [document extraction overlay](document-extraction.md) adds PDF, DOCX, and XLSX content. Semantic indexing takes at most eight 1,024-character chunks from each file's beginning and truncates each chunk at 256 tokens. The semantic snapshot has a 32 MiB memory budget; larger snapshots fall back to keyword results. OCR, full-document semantic coverage, media analysis, and chat are deferred. [Search behavior](../api/search-v1.md) · [M6.1 acceptance](../roadmap.md#m61--local-semantic-search)
 
 To disable semantic search later, stop the worker, remove the AI overlay from the function, and run the base stack with `up --detach --remove-orphans`. Keep the model/token files private for reuse. Removing the overlay returns the server to keyword-only search and does not remove shared files.
 

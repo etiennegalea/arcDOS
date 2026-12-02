@@ -247,9 +247,25 @@ impl Store {
     }
 
     pub fn semantic_hits(&self, candidates: Vec<Candidate>) -> Result<Vec<SearchHit>> {
+        let mut current_content = self.catalog.connection().prepare_cached(
+            "SELECT EXISTS (
+                SELECT 1 FROM search_state WHERE entry_id=?1 AND revision=?2
+                AND indexed_revision=?2 AND indexed_path=?3 AND content_sha256=?4
+            )",
+        )?;
         let mut hits = Vec::new();
         for candidate in candidates {
-            if let Some(entry) = self.current_search_entry(&candidate.id, &candidate.revision)? {
+            if let Some(entry) = self.current_search_entry(&candidate.id, &candidate.revision)?
+                && current_content.query_row(
+                    rusqlite::params![
+                        candidate.id,
+                        candidate.revision,
+                        entry.location.path,
+                        candidate.content_hash
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
                 hits.push(self.search_hit(entry)?);
             }
         }
@@ -338,6 +354,10 @@ impl Store {
         index::jobs(self.catalog.connection(), limit)
     }
 
+    pub fn schedule_extraction(&self) -> Result<()> {
+        index::schedule_extraction(self.catalog.connection())
+    }
+
     pub fn write_index_batch(&self, documents: Vec<(Job, Option<Document>)>) -> Result<()> {
         let mut ready = Vec::with_capacity(documents.len());
         let mut retry = Vec::new();
@@ -348,6 +368,13 @@ impl Store {
                     .metadata(&job.path)
                     .is_ok_and(|entry| revision(&job.id, &entry) == job.revision)
             {
+                if document.retry {
+                    retry.push(Job {
+                        id: job.id.clone(),
+                        path: job.path.clone(),
+                        revision: job.revision.clone(),
+                    });
+                }
                 ready.push((job, document));
             } else {
                 retry.push(job);
@@ -842,7 +869,7 @@ mod tests {
                 .unwrap()
                 .into_iter()
                 .map(|job| {
-                    let document = Document::read(&store.files_root(), &job).unwrap();
+                    let document = Document::read(&store.files_root(), &job, None).unwrap();
                     (job, document)
                 })
                 .collect()

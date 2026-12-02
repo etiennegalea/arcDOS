@@ -1,5 +1,6 @@
 mod ai_client;
 mod catalog;
+mod extract_client;
 mod http;
 mod index;
 mod observer;
@@ -152,7 +153,12 @@ fn router_with_worker(
     }
     let store = Arc::new(Mutex::new(Store::open(&data_root)?));
     let uploads = Uploads::open(&data_root.join("state/transfers"))?;
-    let observer = observer::Observer::start(data_root.join("files"), store.clone())?;
+    let extractor =
+        extract_client::ExtractClient::configured(web_dir, data).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Document extraction disabled");
+            None
+        });
+    let observer = observer::Observer::start(data_root.join("files"), store.clone(), extractor)?;
     let api = Arc::new(FileApi {
         store,
         uploads,

@@ -13,6 +13,7 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use super::{
     Error, Result,
     catalog::{Area, Location},
+    extract_client::{self, ExtractClient, Passage},
     store::revision,
 };
 
@@ -73,6 +74,26 @@ PRAGMA user_version=2;
 COMMIT;
 ";
 
+pub(super) const SCHEMA_V3: &str = r"
+BEGIN IMMEDIATE;
+ALTER TABLE search_state ADD COLUMN extraction_version TEXT;
+CREATE TABLE extracted_passages (
+    document_id INTEGER NOT NULL REFERENCES search_state(document_id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    location TEXT NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (document_id, ordinal)
+) WITHOUT ROWID;
+CREATE TRIGGER search_trash_passages AFTER UPDATE OF area ON entries
+WHEN new.area <> 0 BEGIN
+    DELETE FROM extracted_passages WHERE document_id = (
+        SELECT document_id FROM search_state WHERE entry_id=new.id
+    );
+END;
+PRAGMA user_version=3;
+COMMIT;
+";
+
 pub(super) struct Job {
     pub id: String,
     pub path: String,
@@ -84,10 +105,13 @@ pub(super) struct Document {
     content: String,
     metadata: String,
     content_hash: Option<[u8; 32]>,
+    passages: Vec<Passage>,
+    extraction_version: Option<&'static str>,
+    pub retry: bool,
 }
 
 impl Document {
-    pub fn read(root: &Root, job: &Job) -> Result<Option<Self>> {
+    pub fn read(root: &Root, job: &Job, extractor: Option<&ExtractClient>) -> Result<Option<Self>> {
         let before = root.metadata(&job.path)?;
         if revision(&job.id, &before) != job.revision {
             return Ok(None);
@@ -100,6 +124,9 @@ impl Document {
             .unwrap_or("");
         let mut content = String::new();
         let mut content_hash = None;
+        let mut passages = Vec::new();
+        let mut extraction_version = None;
+        let mut retry = false;
         let kind = match before.kind {
             Kind::Directory => "folder directory",
             Kind::File => {
@@ -131,6 +158,65 @@ impl Document {
                         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
                         Err(error) => return Err(error.into()),
                     }
+                } else if let Some(extractor) = extractor
+                    && let Some(format) = extract_client::format(&name)
+                {
+                    extraction_version = Some(extract_client::VERSION);
+                    let file = (before.size <= extract_client::INPUT_LIMIT)
+                        .then(|| root.open_file(&job.path))
+                        .transpose();
+                    let file = match file {
+                        Ok(file) => file,
+                        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                            extraction_version = None;
+                            retry = true;
+                            None
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
+                    if let Some(mut file) = file {
+                        if Entry::from_file(&file)? != before {
+                            return Ok(None);
+                        }
+                        let mut bytes = Vec::new();
+                        (&mut file)
+                            .take(extract_client::INPUT_LIMIT + 1)
+                            .read_to_end(&mut bytes)?;
+                        if Entry::from_file(&file)? != before || bytes.len() as u64 != before.size {
+                            return Ok(None);
+                        }
+                        match extractor.extract(format, bytes) {
+                            Ok(Some(extracted)) => {
+                                passages = extracted.passages;
+                                content = passages
+                                    .iter()
+                                    .map(|p| p.text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                content = nfc(&content).into_owned();
+                                // Separator overhead is bounded too. Keep every stored passage consistent
+                                // with the indexed content rather than silently truncating a document.
+                                if content.len() > TEXT_LIMIT as usize {
+                                    content.clear();
+                                    passages.clear();
+                                } else {
+                                    if !content.is_empty() {
+                                        content_hash =
+                                            Some(Sha256::digest(content.as_bytes()).into());
+                                    }
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                tracing::debug!(%error, "document extraction will retry");
+                                extraction_version = None;
+                                retry = true;
+                            }
+                        }
+                        if Entry::from_file(&file)? != before {
+                            return Ok(None);
+                        }
+                    }
                 }
                 "file"
             }
@@ -141,8 +227,23 @@ impl Document {
             content,
             metadata,
             content_hash,
+            passages,
+            extraction_version,
+            retry,
         }))
     }
+}
+
+pub(super) fn schedule_extraction(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "INSERT INTO index_jobs (entry_id)
+         SELECT e.id FROM entries e JOIN search_state s ON s.entry_id=e.id
+         WHERE e.area=0 AND (s.extraction_version IS NULL OR s.extraction_version<>?1)
+           AND (lower(e.path) GLOB '*.pdf' OR lower(e.path) GLOB '*.docx' OR lower(e.path) GLOB '*.xlsx')
+         ON CONFLICT(entry_id) DO NOTHING",
+        [extract_client::VERSION],
+    )?;
+    Ok(())
 }
 
 fn text_extension(extension: &str) -> bool {
@@ -240,7 +341,7 @@ pub(super) fn write_batch(conn: &Connection, documents: &[(Job, Document)]) -> R
     let tx = conn.unchecked_transaction()?;
     {
         let mut find_document = tx.prepare_cached(
-            "SELECT s.document_id FROM search_state s JOIN entries e ON e.id=s.entry_id
+            "SELECT s.document_id, s.indexed_revision=?3 AND s.indexed_path=?2 FROM search_state s JOIN entries e ON e.id=s.entry_id
              WHERE s.entry_id=?1 AND e.area=0 AND e.path=?2 AND s.revision=?3",
         )?;
         let mut replace_document = tx.prepare_cached(
@@ -248,15 +349,26 @@ pub(super) fn write_batch(conn: &Connection, documents: &[(Job, Document)]) -> R
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
         let mut mark_indexed = tx.prepare_cached(
-            "UPDATE search_state SET indexed_revision=?2, indexed_path=?3, content_sha256=?4
+            "UPDATE search_state SET indexed_revision=?2, indexed_path=?3, content_sha256=?4, extraction_version=?5
              WHERE document_id=?1",
         )?;
         let mut remove_job = tx.prepare_cached("DELETE FROM index_jobs WHERE entry_id=?1")?;
+        let mut remove_passages =
+            tx.prepare_cached("DELETE FROM extracted_passages WHERE document_id=?1")?;
+        let mut insert_passage =
+            tx.prepare_cached("INSERT INTO extracted_passages VALUES (?1, ?2, ?3, ?4)")?;
         for (job, document) in documents {
-            let rowid: Option<i64> = find_document
-                .query_row(params![job.id, job.path, job.revision], |row| row.get(0))
+            let current: Option<(i64, Option<bool>)> = find_document
+                .query_row(params![job.id, job.path, job.revision], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
                 .optional()?;
-            let Some(rowid) = rowid else { continue };
+            let Some((rowid, indexed)) = current else {
+                continue;
+            };
+            if document.retry && indexed == Some(true) {
+                continue;
+            }
             let tags = tags(&tx, &job.id)?.join(" ");
             replace_document.execute(params![
                 rowid,
@@ -270,9 +382,21 @@ pub(super) fn write_batch(conn: &Connection, documents: &[(Job, Document)]) -> R
                 rowid,
                 job.revision,
                 job.path,
-                document.content_hash.as_ref().map(|hash| hash.as_slice())
+                document.content_hash.as_ref().map(|hash| hash.as_slice()),
+                document.extraction_version
             ])?;
-            remove_job.execute([&job.id])?;
+            remove_passages.execute([rowid])?;
+            for (ordinal, passage) in document.passages.iter().enumerate() {
+                insert_passage.execute(params![
+                    rowid,
+                    ordinal as i64,
+                    passage.location,
+                    passage.text
+                ])?;
+            }
+            if !document.retry {
+                remove_job.execute([&job.id])?;
+            }
         }
     }
     tx.commit()?;
@@ -384,7 +508,8 @@ pub(super) fn rebuild(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "BEGIN IMMEDIATE;
          DELETE FROM file_search;
-         UPDATE search_state SET indexed_revision=NULL, indexed_path=NULL, content_sha256=NULL;
+         DELETE FROM extracted_passages;
+         UPDATE search_state SET indexed_revision=NULL, indexed_path=NULL, content_sha256=NULL, extraction_version=NULL;
          INSERT INTO index_jobs (entry_id) SELECT id FROM entries WHERE area=0 AND path<>''
          ON CONFLICT(entry_id) DO UPDATE SET ready_at=0, attempts=0;
          COMMIT;",
@@ -405,6 +530,10 @@ fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
+
+#[cfg(test)]
+#[path = "extract_tests.rs"]
+mod extract_tests;
 
 #[cfg(test)]
 mod tests {

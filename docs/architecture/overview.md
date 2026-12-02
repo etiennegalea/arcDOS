@@ -25,6 +25,10 @@ M5 extends the private SQLite catalog with observed revisions, file tags, durabl
 
 M6 starts with an optional local ONNX worker on a private network. It embeds bounded batches of indexed text without access to the shared filesystem. The server fuses keyword and semantic results after validating their file revisions, and falls back to keyword results when the worker is unavailable. [FilDOS implementation and licensing review](fildos-review.md) · [Local AI setup](../deployment/local-ai.md)
 
+M6.2 adds a separate optional document-extraction worker for PDF, DOCX, and XLSX. The server opens supported files through the confined root, sends at most 16 MiB of raw file bytes over authenticated private HTTP, and checks the current source revision before committing derived text and passage locations. The worker has no shared-files mount or model dependency. Parsers run in resource-limited child processes with a timeout of at most 20 seconds; returned UTF-8 text is capped at 256 KiB, with at most 4,096 passages and a 1 MiB response. Failed extraction leaves metadata search and file operations available. Keyword search can use extracted text without the ONNX worker. Public Connect search still returns files, while page, paragraph, and sheet/cell locations remain private derived data. [Document extraction setup](../deployment/document-extraction.md) · [Extraction boundary decision](decisions.md#adr-015--isolate-document-parsers-from-file-storage-and-embedding-inference)
+
+Document extraction does not expand the current semantic coverage: embeddings still use at most the first eight 1,024-character chunks, with tokenizer truncation. Scanned PDFs need a separate OCR increment, and images/video are not indexed in M6.2.
+
 Future inference can propose file changes for user approval. The server owns validation, execution, and auditing.
 
 The retained M8 Android app uses generated Connect bindings and a Room change journal. Its former Authentik login is shelved and cannot authenticate against the main Cloudflare-only server. Native Cloudflare Access login is deferred. [Android status](../android.md)

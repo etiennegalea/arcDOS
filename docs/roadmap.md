@@ -2,7 +2,7 @@
 
 ## Current focus
 
-Cloudflare Access is the implemented authentication path. Authentik is shelved, and the existing Android login needs a replacement before it can connect to the main server. The next focus is M6.1: deploy and validate the existing local semantic-search worker on the Proxmox VM. This scope uses local document/query embeddings; it does not include an LLM, text generation, or chat. Richer extraction, document chat, and AI-proposed changes remain deferred.
+Cloudflare Access is the implemented authentication path. Authentik is shelved, and the existing Android login needs a replacement before it can connect to the main server. The local semantic-search worker is running on the Proxmox VM. The current focus is M6.2: add bounded content extraction for PDF, DOCX, and XLSX files, then validate it alongside the existing search worker. This scope uses local extraction and document/query embeddings. It does not include an LLM, text generation, or chat. OCR, image/video indexing, document chat, and AI-proposed changes remain deferred.
 
 The status notes below distinguish implementation from deployment acceptance. Each deployment still needs its own authentication, resource, and recovery checks.
 
@@ -57,7 +57,7 @@ Exit when keyword search works independently of AI and indexes recover after cra
 
 ## M6 · Local AI
 
-**Status:** M6.1 is the active scope. Its semantic-search implementation exists; deploying and evaluating it on the target VM is the next step. The worker computes local embeddings for similarity search. An LLM service, llama.cpp deployment, and generated answers are not required for this increment. Later increments below are deferred and are not part of the current deployment task.
+**Status:** M6.1 provides local semantic search, and its worker is running on the target VM. M6.2 document extraction is implemented and passes automated checks. The embedding worker computes vectors for similarity search; the extraction worker reads supported document formats without a model. An LLM service, llama.cpp deployment, and generated answers are outside the current scope. Deployment acceptance and resource measurements still need to be recorded for each increment.
 
 ### M6.1 · Local semantic search
 
@@ -65,19 +65,27 @@ Exit when keyword search works independently of AI and indexes recover after cra
 - [x] Implement a bounded CPU ONNX embedding worker and private Compose network with a separate credential, read-only model artifacts, resource limits, and no shared-files mount.
 - [x] Store versioned embeddings, combine semantic and keyword results, recheck current file revisions, and fall back to keyword search when inference is busy or unavailable.
 - [x] Provide a rerunnable model/credential preparation helper and verify the pinned model in an isolated Docker smoke test: semantic-only retrieval, keyword fallback and downloads during worker outage, and recovery after worker restart.
-- [ ] Prepare the pinned model and tokenizer on the Proxmox VM, verify checksums, and enable the worker through `deploy/compose.ai.yml` alongside the existing Cloudflare tunnel stack.
+- [ ] Record the pinned model/tokenizer checksum verification and deployment settings on the Proxmox VM. The worker is running through `deploy/compose.ai.yml` alongside the existing Cloudflare tunnel stack.
 - [ ] Validate an authorized semantic-only match from a synthetic text document, restart recovery, and keyword search plus file transfers while the worker is stopped. Record CPU/RAM use and query latency on the actual VM.
 
-Current scope: supported UTF-8 text files up to 256 KiB. Semantic indexing covers at most the first eight 1,024-character chunks per file, with 256-token truncation per chunk. Retrieval uses an exact in-memory index with a 32 MiB snapshot budget; larger snapshots fall back to keyword results. PDF/DOCX extraction, OCR, full-document coverage, and multilingual model evaluation are not covered by this baseline.
+M6.1 baseline: supported UTF-8 text files up to 256 KiB. Semantic indexing covers at most the first eight 1,024-character chunks per file, with 256-token truncation per chunk. Retrieval uses an exact in-memory index with a 32 MiB snapshot budget; larger snapshots fall back to keyword results. M6.2 adds document extraction below without increasing that semantic coverage. OCR, full-document semantic coverage, and multilingual model evaluation remain deferred.
 
 Exit this increment when the target VM serves useful semantic matches and file operations plus keyword search remain available during worker restarts and outages. [Worker setup and validation](deployment/local-ai.md) · [Search limits](api/search-v1.md) · [FilDOS review](architecture/fildos-review.md)
 
-### M6.2 · Document extraction and retrieval coverage (deferred)
+### M6.2 · Document extraction and retrieval coverage
 
-- Add bounded PDF and DOCX text extraction, preserve source locations for citations, and validate source revisions before publishing extracted content.
-- Extend chunk coverage and index capacity based on a representative corpus and measured memory/latency. Evaluate language coverage before changing the embedding model.
+**Status:** Implemented with automated Rust integration and parser/protocol coverage. Deployment acceptance on the target VM remains outstanding.
 
-Exit when representative text documents, PDFs, and DOCX files produce searchable passages with current source references, and failed or oversized extraction cannot block file operations.
+- [x] Add an optional private extraction worker for PDF, DOCX, and XLSX, independent of the embedding worker and without a shared-files mount. Keyword content search works without model artifacts.
+- [x] Bound input to 16 MiB, extracted UTF-8 text to 256 KiB, passage count to 4,096, and the response to 1 MiB. Run parsers in resource-limited child processes with a timeout of at most 20 seconds.
+- [x] Preserve page, paragraph, and sheet/cell locations in private derived state. Recheck source revisions before publishing content or returning hits, and validate derived content hashes for semantic results. The public search API continues to return files.
+- [x] Reindex existing supported documents when extraction is enabled or its version changes, preserving file IDs and tags. Keep native UTF-8 indexing unchanged.
+- [x] Exercise malformed, oversized, encrypted, and empty documents, worker outages, source changes during extraction, and recovery using synthetic fixtures. A scanned PDF without a text layer may have no extracted content; OCR is deferred.
+- [ ] Enable the extraction overlay on the target VM and record the synthetic acceptance checks and resource use from the deployment guide.
+
+XLSX uses cached cell values and does not execute formulas or macros. Legacy XLS, images, and video are outside this increment. The existing semantic prefix limit still applies to extracted text. Extending chunk coverage, index capacity, or language support needs representative measurements before changing the embedding baseline.
+
+Exit when representative text documents, PDFs, DOCX files, and XLSX workbooks produce searchable content tied to current source revisions; keyword content search works without the AI overlay; and failed or oversized extraction cannot block file operations. [Document extraction setup and validation](deployment/document-extraction.md) · [Search limits](api/search-v1.md)
 
 ### M6.3 · Local document chat (deferred)
 
@@ -91,14 +99,14 @@ Exit when a user can ask questions about their indexed documents, open supportin
 - Represent AI-proposed file changes as data. Require explicit user confirmation before server-side validation, execution, and auditing.
 - Add OCR and photo indexing, a separate face subsystem, and file relationship visualization in later increments with their own acceptance checks.
 
-The current deployment target is the M6.1 exit criterion above: useful local semantic search, independent keyword search, and uninterrupted file operations during worker outages. Future chat and mutation increments require a separate scope decision before implementation.
+The current deployment target adds M6.2 document content search to the M6.1 baseline: useful local semantic search, independent keyword search, and uninterrupted file operations during worker outages. Future chat and mutation increments require a separate scope decision before implementation.
 
 ## M7 · Docker and Proxmox
 
 - Package the server and worker with non-root users, restricted networks and mounts, limits, health checks, and controlled shutdown.
 - Document Cloudflare Access and Tunnel setup, HTTPS, storage placement, backups, restore, and the isolated testing overlay.
 
-A directory on the VM's existing local Linux disk is supported; a separate virtual data disk is optional. Keep `files/` and `state/` together and include the disk containing them in the VM backup. Add the AI Compose overlay to the same tunnel stack when starting M6.1; do not reintroduce Authentik or publish the worker port.
+A directory on the VM's existing local Linux disk is supported; a separate virtual data disk is optional. Keep `files/` and `state/` together and include the disk containing them in the VM backup. Add the AI and document-extraction Compose overlays to the same tunnel stack as needed. Do not reintroduce Authentik or publish worker ports.
 
 Exit when a clean VM can follow the deployment guide, serve authorized users, and restore a tested backup.
 

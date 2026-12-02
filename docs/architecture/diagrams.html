@@ -23,7 +23,7 @@
   <body>
     <header>
       <h1>ArcDOS architecture</h1>
-      <p>The file manager, optional inference worker, Cloudflare Access authentication, and a private Proxmox tunnel deployment. An explicit feature flag disables authentication for initial testing.</p>
+      <p>The file manager, optional document extraction and embedding workers, Cloudflare Access authentication, and a private Proxmox tunnel deployment. An explicit feature flag disables authentication for initial testing.</p>
       <nav aria-label="Related documentation">
         <a href="overview.md">Architecture overview</a>
         <a href="../deployment/cloudflare-tunnel.md">Tunnel installation</a>
@@ -58,8 +58,8 @@ flowchart TB
       </section>
 
       <section aria-labelledby="storage">
-        <h2 id="storage">2. Data, search, and optional inference</h2>
-        <p>The filesystem owns file contents. Private SQLite state tracks opaque IDs, revisions, changes, transfers, and derived search data. Cloudflare owns login sessions. The optional worker receives text and has no access to the shared filesystem.</p>
+        <h2 id="storage">2. Data, search, and optional workers</h2>
+        <p>The filesystem owns file contents. Private SQLite state tracks opaque IDs, revisions, changes, transfers, and derived search data. The parser receives bounded file bytes and the embedding worker receives text. Neither worker has access to the shared filesystem.</p>
         <div class="diagram"><pre class="mermaid">
 flowchart LR
     Request["Authenticated request"] --> API["Axum file and search API"]
@@ -70,9 +70,13 @@ flowchart LR
     Uploads["Resumable HTTP uploads"] --> Staging["Private staged chunks and checksums"]
     Staging -->|"Validated atomic commit on the same mount"| Files
     Files --> Watch["Filesystem watcher and periodic reconciliation"]
-    Watch --> Jobs["Durable indexing jobs and bounded UTF-8 extraction"]
+    Watch --> Jobs["Durable indexing jobs and bounded UTF-8 reads"]
+    Jobs -.->|"Private authenticated file bytes"| Parser["Isolated PDF / DOCX / XLSX parser"]
+    Parser -.->|"Bounded text and source locations"| Revision["Recheck source revision"]
+    Revision --> Passages["Private extracted passages"]
+    Revision --> FTS
     Jobs --> FTS["SQLite FTS5 keyword index"]
-    Jobs -.->|"Optional bounded text batches"| Worker["Private ONNX embedding worker"]
+    FTS -.->|"Optional first eight text chunks"| Worker["Private ONNX embedding worker"]
     Worker -.-> Embeddings["Versioned embedding database and vector index"]
     FTS --> Search["Keyword or hybrid ranking"]
     Embeddings -.-> Search
@@ -80,7 +84,7 @@ flowchart LR
     Validate --> API
     Worker --- Models["Read-only model artifacts and separate credential"]
         </pre></div>
-        <p>Keep <code>/data/files</code> and <code>/data/state</code> on one Linux filesystem. AI failure falls back to keyword search. Chat, OCR, face analysis, and AI-proposed file changes remain roadmap work.</p>
+        <p>Keep <code>/data/files</code> and <code>/data/state</code> on one Linux filesystem. Extraction works for keyword search without a model. Worker failures retain file operations and metadata search. Chat, OCR, media analysis, and AI-proposed file changes remain roadmap work. <a href="../deployment/document-extraction.md">Document extraction setup</a></p>
       </section>
 
       <section aria-labelledby="login">
@@ -124,6 +128,7 @@ flowchart TB
         Connector -->|"drive: HTTP 127.0.0.1:8081"| Server["ArcDOS container: 8080"]
         Server --> Disk["Data disk: /srv/arcdos/data"]
         Server -.->|"Optional internal inference network"| AI["ONNX worker: model mount only"]
+        Server -.->|"Optional internal extraction network"| Extract["Document parser: credential mount only"]
       end
     end
     Connector -->|"Outbound encrypted tunnel connection"| Edge
