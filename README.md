@@ -35,3 +35,7 @@ The `crates/server` crate implements the service and serves the built frontend i
 The default instance serves the status page and public health check. Enable the Linux file API with Authentik to let authorized users access the shared filesystem. For local development, use a private instance with synthetic data and a development token. [Authentik setup](docs/deployment/authentik.md) · [Local file API setup](docs/deployment/README.md#enable-the-linux-file-api) · [File manager guide](docs/file-manager.md) · [Roadmap](docs/roadmap.md)
 
 ArcDOS is licensed under [MIT](LICENSE).
+
+## Architecture and tunnel hosting
+
+See the [HTML Mermaid architecture diagrams](docs/architecture/diagrams.html) and the [Proxmox installation guide for Cloudflare Tunnel](docs/deployment/cloudflare-tunnel.md). The tunnel stack keeps upstream ports on loopback and uses Authentik for application sign-in; Cloudflare Access can add an optional edge policy.

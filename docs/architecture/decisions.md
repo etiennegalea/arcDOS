@@ -87,3 +87,11 @@ Use the generated Kotlin and Java Lite bindings against the existing file and ch
 **Status** Accepted
 
 Start and administer Authentik independently so its administrator and OIDC provider can be configured before ArcDOS starts. Persist identity data in dedicated volumes. Publish the Authentik setup endpoint on loopback and optionally join Traefik to an ingress network shared with the Authentik server. Keep the worker and database off that ingress network. ArcDOS connects to the provider through its HTTPS issuer, which also supports an existing Authentik installation. [Authentik setup](../deployment/authentik.md) · [Production deployment](../deployment/production.md)
+
+## ADR 013 · Offer Cloudflare Tunnel as an alternative ingress
+
+**Status** Accepted
+
+For tunnel hosting, use a standalone Compose stack with the same ArcDOS mounts, Authentik settings, runtime restrictions, and limits as production, publishing only a loopback HTTP port. Run `cloudflared` as a service on the VM host and route the ArcDOS and Authentik hostnames to their separate loopback listeners. Cloudflare terminates public HTTPS, so this deployment omits Traefik and its inbound ACME challenge. Retain the existing production stack for direct HTTPS hosting.
+
+Keep Authentik as the application's identity and live authorization provider. Cloudflare Access may protect the drive hostname but cannot replace ArcDOS sessions or block server-to-provider OIDC requests behind interactive login. Application, storage, and inference boundaries remain unchanged. [Tunnel deployment](../deployment/cloudflare-tunnel.md) · [Cloudflare tunnel setup](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/)

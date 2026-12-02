@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ArcDOS architecture diagrams</title>
+    <style>
+      :root { color-scheme: light; font-family: system-ui, sans-serif; color: #172b3a; background: #f3f6f8; }
+      body { max-width: 1200px; margin: auto; padding: 2rem 1rem; line-height: 1.6; }
+      h1, h2 { line-height: 1.25; }
+      a { color: #075a9c; }
+      nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+      section { margin-top: 2rem; padding: 1.25rem; background: white; border: 1px solid #ccd8e0; border-radius: .5rem; }
+      .diagram { overflow-x: auto; }
+      .mermaid { margin: 0; }
+      .mermaid:not([data-processed]) { white-space: pre-wrap; }
+      .mermaid svg { display: block; margin: auto; }
+      code { overflow-wrap: anywhere; }
+      #render-status { font-size: .9rem; }
+      @media print { body { background: white; padding: 0; } section { break-inside: avoid; } nav { display: none; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>ArcDOS architecture</h1>
+      <p>The implemented file manager and its optional services, followed by a Cloudflare Tunnel deployment for a Proxmox VM. The tunnel layout is an alternative to the existing Traefik deployment.</p>
+      <nav aria-label="Related documentation">
+        <a href="overview.md">Architecture overview</a>
+        <a href="../deployment/cloudflare-tunnel.md">Tunnel installation</a>
+        <a href="../deployment/authentik.md">Authentik setup</a>
+        <a href="../roadmap.md">Roadmap</a>
+      </nav>
+      <p id="render-status" role="status">Loading Mermaid 12.4.1 from jsDelivr. Internet access is needed to render; diagram source remains readable below if loading fails.</p>
+    </header>
+
+    <main>
+      <section aria-labelledby="components">
+        <h2 id="components">1. Application and protocol</h2>
+        <p>One Rust/Axum process serves the static SvelteKit application, Connect RPC, authentication routes, and bounded HTTP file streams. Protobuf is the source of truth for the three typed clients.</p>
+        <div class="diagram"><pre class="mermaid">
+flowchart TB
+    Proto["proto/: Protobuf schemas"] --> Codegen["Buf and pinned generators"]
+    Codegen --> Rust["crates/protocol: Rust bindings"]
+    Codegen --> TS["Web TypeScript bindings"]
+    Codegen --> Kotlin["Android Kotlin / Java Lite bindings"]
+    TS --> Web["apps/web: static SvelteKit workspace"]
+    Kotlin --> Android["apps/android: Kotlin / Compose client"]
+    Rust --> Server["crates/server: Axum"]
+    Server -->|"Static HTML, JS, CSS"| Web
+    Web -->|"Same-origin Connect RPC and HTTP transfers"| Server
+    Android -->|"Connect RPC and HTTP transfers"| Server
+    Server --> Auth["crates/auth: OIDC and sessions"]
+    Auth -->|"HTTPS: discovery, tokens, live UserInfo"| IdP["Authentik"]
+    Server --> FS["crates/filesystem: confined Linux file operations"]
+    Server --> Transfers["crates/transfers: resumable uploads"]
+    Server --> Vector["crates/vector: embeddings and retrieval"]
+        </pre></div>
+        <p>The default root Compose stack serves status and health only. File operations require Linux, a writable data root, and either complete Authentik configuration or a private development token.</p>
+      </section>
+
+      <section aria-labelledby="storage">
+        <h2 id="storage">2. Data, search, and optional inference</h2>
+        <p>The filesystem owns file contents. Private SQLite state tracks opaque IDs, revisions, changes, transfers, sessions, and derived search data. The optional worker receives text and has no access to the shared filesystem.</p>
+        <div class="diagram"><pre class="mermaid">
+flowchart LR
+    Request["Authenticated request"] --> API["Axum file and search API"]
+    API --> Store["Serialized catalog mutations and revision checks"]
+    Store --> FS["Confined Linux directory handles"]
+    FS --> Files["/data/files: live shared files"]
+    Store --> State["/data/state: catalog, journals, trash and staging"]
+    Uploads["Resumable HTTP uploads"] --> Staging["Private staged chunks and checksums"]
+    Staging -->|"Validated atomic commit on the same mount"| Files
+    Files --> Watch["Filesystem watcher and periodic reconciliation"]
+    Watch --> Jobs["Durable indexing jobs and bounded UTF-8 extraction"]
+    Jobs --> FTS["SQLite FTS5 keyword index"]
+    Jobs -.->|"Optional bounded text batches"| Worker["Private ONNX embedding worker"]
+    Worker -.-> Embeddings["Versioned embedding database and vector index"]
+    FTS --> Search["Keyword or hybrid ranking"]
+    Embeddings -.-> Search
+    Search --> Validate["Recheck live file IDs and revisions"]
+    Validate --> API
+    Worker --- Models["Read-only model artifacts and separate credential"]
+        </pre></div>
+        <p>Keep <code>/data/files</code> and <code>/data/state</code> on one Linux filesystem. AI failure falls back to keyword search. Chat, OCR, face analysis, and AI-proposed file changes remain roadmap work.</p>
+      </section>
+
+      <section aria-labelledby="login">
+        <h2 id="login">3. Browser login and request authorization</h2>
+        <p>Cloudflare Access, if enabled, is an additional gate before this flow. It does not create an ArcDOS session. Both allowed groups can modify the shared drive.</p>
+        <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+    actor User
+    participant Browser
+    participant ArcDOS as ArcDOS / Axum
+    participant Authentik
+    participant State as Private SQLite sessions
+    User->>Browser: Open /files/ and select sign in
+    Browser->>ArcDOS: GET /auth/login
+    ArcDOS->>State: Save single-use state, nonce, PKCE verifier
+    ArcDOS-->>Browser: Redirect to Authentik with S256 challenge
+    Browser->>Authentik: Authorize with openid arcdos
+    Authentik->>User: Password and configured MFA
+    Authentik-->>Browser: Redirect to strict /auth/callback with code
+    Browser->>ArcDOS: Callback with code and state
+    ArcDOS->>State: Consume and verify pending login
+    ArcDOS->>Authentik: Exchange code with client secret and PKCE verifier
+    Authentik-->>ArcDOS: Tokens
+    ArcDOS->>ArcDOS: Verify signed ID token, issuer, audience and nonce
+    ArcDOS->>Authentik: Fetch current UserInfo and verify allowed group
+    ArcDOS->>State: Store backend credentials and opaque session
+    ArcDOS-->>Browser: Secure HttpOnly session cookie and redirect to /files/
+    Browser->>ArcDOS: File RPC or HTTP request with session cookie
+    Note over Browser,ArcDOS: Writes also require exact Origin and CSRF token
+    ArcDOS->>State: Verify session expiry and local revocation
+    ArcDOS->>Authentik: Recheck active account and live group claims
+    Authentik-->>ArcDOS: Authorized identity or denial
+    ArcDOS-->>Browser: Authorized result or error, never bypass on IdP outage
+        </pre></div>
+        <p>Sessions expire at token expiry, 30 minutes idle, or eight hours total. Authentik discovery, token, signing-key, UserInfo, and revocation endpoints must be reachable by the server without an interactive Cloudflare Access login.</p>
+      </section>
+
+      <section aria-labelledby="deployment">
+        <h2 id="deployment">4. Proxmox and Cloudflare Tunnel</h2>
+        <p>This deployment uses <code>deploy/compose.tunnel.yml</code> for ArcDOS and the separate Authentik Compose project. The connector runs as a host service inside the Linux VM.</p>
+        <div class="diagram"><pre class="mermaid">
+flowchart TB
+    Browser["Browser: drive.example.com / auth.example.com"] -->|"HTTPS"| Edge["Cloudflare edge TLS"]
+    Edge --> Access["Optional Access policy on drive hostname"]
+    subgraph Proxmox["Proxmox VE"]
+      subgraph VM["Dedicated Linux QEMU VM"]
+        Connector["Host cloudflared service"]
+        Connector -->|"drive: HTTP 127.0.0.1:8081"| Server["ArcDOS container: 8080"]
+        Connector -->|"auth: HTTP 127.0.0.1:9000"| Auth["Authentik server container: 9000"]
+        Auth --> PG["PostgreSQL: private Docker network"]
+        AuthWorker["Authentik worker"] --> PG
+        Server --> Disk["Data disk: /srv/arcdos/data"]
+        Server -.->|"Optional internal inference network"| AI["ONNX worker: model mount only"]
+      end
+    end
+    Connector -->|"Outbound encrypted tunnel connection"| Edge
+    Access -.->|"Requests carried over established tunnel"| Connector
+    Server -->|"Outbound HTTPS to public auth issuer"| Edge
+    Edge -.->|"Auth route has no interactive Access gate"| Connector
+        </pre></div>
+        <p>No inbound web ports or Let's Encrypt HTTP challenge are needed. Back up the VM's system and data disks together and preserve Authentik data, secrets, and tunnel credentials. Cloudflare terminates public TLS and can process the proxied traffic.</p>
+      </section>
+    </main>
+    <script type="module">
+      const status = document.getElementById('render-status');
+      const sources = [...document.querySelectorAll('.mermaid')].map(element => ({ element, text: element.textContent }));
+      try {
+        const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.esm.min.mjs');
+        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral' });
+        await mermaid.run({ querySelector: '.mermaid' });
+        status.textContent = 'Four diagrams rendered with Mermaid 12.4.1. Scroll wide diagrams horizontally on smaller screens.';
+      } catch (error) {
+        for (const { element, text } of sources) {
+          element.removeAttribute('data-processed');
+          element.textContent = text;
+        }
+        status.textContent = 'Diagrams could not render. Check CDN access; the Mermaid source below is still available.';
+        console.error(error);
+      }
+    </script>
+  </body>
+</html>

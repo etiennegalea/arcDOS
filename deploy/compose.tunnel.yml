@@ -1,0 +1,47 @@
+# Standalone alternative to compose.production.yml for cloudflared on the VM host.
+name: arcdos-tunnel
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    environment:
+      ARCDOS_DATA_DIR: /data
+      ARCDOS_PUBLIC_ORIGIN: "https://${ARCDOS_HOSTNAME:?set ARCDOS_HOSTNAME}"
+      ARCDOS_OIDC_ISSUER: "${ARCDOS_OIDC_ISSUER:?set ARCDOS_OIDC_ISSUER}"
+      ARCDOS_OIDC_CLIENT_ID: "${ARCDOS_OIDC_CLIENT_ID:?set ARCDOS_OIDC_CLIENT_ID}"
+      ARCDOS_OIDC_CLIENT_SECRET_FILE: /run/arcdos-oidc-secret
+    ports:
+      - "127.0.0.1:${ARCDOS_HOST_PORT:-8081}:8080"
+    volumes:
+      - type: bind
+        source: "${ARCDOS_DATA_PATH:-/srv/arcdos/data}"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ARCDOS_OIDC_SECRET_PATH:-/etc/arcdos/oidc-client-secret}"
+        target: /run/arcdos-oidc-secret
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [proxy]
+    cpus: 2
+    mem_limit: 1g
+    pids_limit: 256
+    stop_grace_period: 90s
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  proxy:

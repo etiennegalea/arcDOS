@@ -84,6 +84,9 @@ jobs:
           ARCDOS_ANDROID_CLIENT_ID: fixture-android
         run: |
           docker compose -f deploy/compose.authentik.yml config --quiet
+          docker compose -f deploy/compose.tunnel.yml config --quiet
+          docker compose -f deploy/compose.tunnel.yml -f deploy/compose.ai.yml \
+            -f deploy/compose.android.yml config --quiet
           docker compose -f deploy/compose.production.yml -f deploy/compose.authentik-proxy.yml \
             -f deploy/compose.ai.yml -f deploy/compose.android.yml config --quiet
       - name: Start the container

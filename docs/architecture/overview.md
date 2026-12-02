@@ -28,3 +28,7 @@ M6 starts with an optional local ONNX worker on a private network. It embeds bou
 Future inference can propose file changes for user approval. The server owns validation, execution, and auditing.
 
 The initial M8 Android app uses the generated Connect client and the same HTTP download route as the browser. It uses Authentik's native public client and stores a per-session change cursor and tombstones in Room. [Android setup](../android.md)
+
+## Architecture diagrams
+
+Open the [HTML Mermaid diagrams](diagrams.html) in a browser for the application components, storage and search paths, browser authentication sequence, and a Proxmox deployment behind Cloudflare Tunnel. The page loads pinned Mermaid 12.4.1 from a CDN and retains readable diagram source if it cannot load. The [tunnel deployment guide](../deployment/cloudflare-tunnel.md) describes the alternative ingress setup without changing application authentication or storage boundaries.

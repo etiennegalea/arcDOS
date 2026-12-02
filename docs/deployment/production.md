@@ -1,5 +1,7 @@
 # Deploy on a Proxmox VM
 
+If ingress uses Cloudflare Tunnel, follow the [tunnel deployment guide](cloudflare-tunnel.md) instead of this guide's Traefik and inbound ACME setup.
+
 The production Compose stack runs ArcDOS and Traefik on a dedicated Linux VM. Authentik serves a separate HTTPS origin and can run on the same VM in its own Compose project. The optional ONNX worker runs on an internal network with access to its model files and its own credential. Traefik publishes the web ports. The [loopback development stack](README.md) uses a separate Compose project.
 
 ## Prepare the VM
