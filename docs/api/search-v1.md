@@ -1,6 +1,6 @@
 # Keyword search and indexing
 
-Use the generated `arcdos.search.v1.SearchService` client. Search and tag requests use the same server authorization and browser CSRF checks as the file API. [Authentication conventions](conventions.md#authentication)
+Use the generated `arcdos.search.v1.SearchService` client. Search and tag requests use the same Cloudflare authorization, exact-Origin checks, and custom browser request header as the file API. [Authentication conventions](conventions.md#authentication)
 
 - `SearchFiles` accepts up to 256 characters and 12 terms. Search matches Unicode-normalized terms across filenames, root-relative paths, tags, file type, extension, and extracted text. Terms with two or more characters match prefixes. Punctuation separates terms, and every term must match. The default result limit is 40 and the maximum is 100. `has_more` means additional current matches were found.
 - Each hit contains the normal file `Entry` with its opaque ID and revision, its display path, and its current tags. Search covers live files and folders. Trashed entries and obsolete revisions are omitted.

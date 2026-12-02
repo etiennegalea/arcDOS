@@ -2,19 +2,75 @@
 
 Enable semantic ranking on an existing Linux file server configured for [Cloudflare Access or isolated testing](cloudflare-tunnel.md). ArcDOS sends bounded UTF-8 chunks and search queries to a separate local CPU worker. The worker requires a shared bearer token and the deployment below gives it a private network and read-only access to model artifacts. Search stays usable during worker outages.
 
+This is the M6.1 semantic-search deployment. The small embedding model converts documents and queries into vectors; it does not generate answers or run a chat model. No LLM service or GPU passthrough is required by this worker. Keyword search remains available independently.
+
+## Deploy with the existing Cloudflare Compose stack
+
+Keep the current server data directory and `/etc/arcdos/tunnel.env`. Models live separately under `/srv/arcdos/models/minilm`; they do not belong in the repository or shared files. The directory can use the VM's existing local disk. The worker's current Compose limits are two CPUs and 768 MiB RAM; check actual usage with `docker stats` after enabling it.
+
+Prepare the pinned model and tokenizer with `curl` available in the VM:
+
+```sh
+sudo install -d -o 10001 -g 10001 -m 0750 /srv/arcdos/models/minilm/onnx
+sudo curl --fail --location --retry 3 \
+  --output /srv/arcdos/models/minilm/onnx/model.onnx \
+  https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model.onnx
+sudo curl --fail --location --retry 3 \
+  --output /srv/arcdos/models/minilm/tokenizer.json \
+  https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/tokenizer.json
+sudo chown -R 10001:10001 /srv/arcdos/models/minilm
+```
+
+Verify both SHA-256 checksums in [Prepare the worker](#prepare-the-worker) before starting it. The model revision and expected hashes are pinned; downloading a different export can change inputs, outputs, or the embedding space.
+
+Create the shared worker credential once. The command refuses to overwrite an existing token:
+
+```sh
+sudo install -d -m 0755 /etc/arcdos
+sudo sh -ec 'umask 077; set -C; openssl rand -hex 32 > /etc/arcdos/ai-token'
+sudo chown 10001:10001 /etc/arcdos/ai-token
+sudo chmod 0400 /etc/arcdos/ai-token
+```
+
+From the repository root, use the same Compose files for every subsequent stack operation:
+
+```sh
+arcdos() {
+  sudo docker compose --env-file /etc/arcdos/tunnel.env \
+    -f deploy/compose.tunnel.yml -f deploy/compose.ai.yml "$@"
+}
+arcdos config --quiet
+arcdos up --build --detach --wait --wait-timeout 180
+arcdos ps
+arcdos logs --tail 100 server ai-worker
+```
+
+Compose attaches the server to the private worker network automatically. No manual `docker network connect`, public worker port, extra Cloudflare hostname, or Authentik service is needed. The worker loads local artifacts and has no shared-files mount. Keep the Cloudflare authentication settings enabled.
+
+### Validate M6.1
+
+1. Through the authenticated web UI, upload a small UTF-8 `orchard-notes.txt` containing: `Apple trees grow in the orchard. The branches produce ripe fruit in autumn.` Give background indexing time to catch up.
+2. Search for `growing food`. Neither search term appears in the fixture, so a returned fixture is evidence of a semantic match. Ranking quality is model-dependent; use several representative documents and queries when assessing usefulness. Existing keyword and semantic candidates appear together in the normal search results.
+3. Run `arcdos stop ai-worker`, search for `orchard`, and verify that the fixture still appears and can be downloaded. File browsing, writes, and keyword search must continue during the outage.
+4. Run `arcdos start ai-worker`. Verify worker health and that semantic matches return after indexing resumes. Recreate/restart the stack once to check that stored embeddings recover without losing file IDs or tags.
+5. Record a small document/query set, expected matches, search latency, and observed CPU/RAM use. A healthy process alone does not demonstrate useful retrieval quality.
+
+Current limits: text extraction covers supported UTF-8 files up to 256 KiB; semantic indexing takes at most eight 1,024-character chunks from each file's beginning and truncates each chunk at 256 tokens. The semantic snapshot has a 32 MiB memory budget; larger snapshots fall back to keyword results. PDF/DOCX content extraction, OCR, full-document coverage, and chat are deferred. [Search behavior](../api/search-v1.md) · [M6.1 acceptance](../roadmap.md#m61--local-semantic-search)
+
+To disable semantic search later, stop the worker, remove the AI overlay from the function, and run the base stack with `up --detach --remove-orphans`. Keep the model/token files private for reuse. Removing the overlay returns the server to keyword-only search and does not remove shared files.
+
 ## Prepare the worker
 
 Place `onnx/model.onnx` and `tokenizer.json` from the pinned all-MiniLM-L6-v2 release in `/srv/arcdos/models/minilm`. The model is Apache-2.0 licensed. Acquire and verify the model files before deployment. Give UID 10001 read access to both files. The worker loads these local artifacts at startup. [Pinned model artifacts and license](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41) · [ONNX Runtime Python API](https://onnxruntime.ai/docs/api/python/api_summary.html)
 
 ```sh
-cd /srv/arcdos/models/minilm
-sha256sum --check <<'EOF'
-6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452  onnx/model.onnx
-be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037  tokenizer.json
+sudo sha256sum --check <<'EOF'
+6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452  /srv/arcdos/models/minilm/onnx/model.onnx
+be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037  /srv/arcdos/models/minilm/tokenizer.json
 EOF
 ```
 
-From the repository root, generate a worker credential separately from the Authentik and development credentials. Store it outside the shared data and static web directories.
+For a manual Docker deployment, generate a worker credential separately from any development credential. Skip these manual container/network commands when using the Compose setup above. Store the credential outside shared data and static web directories.
 
 ```sh
 sudo install -d -m 0755 /etc/arcdos

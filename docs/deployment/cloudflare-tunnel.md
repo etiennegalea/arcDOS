@@ -6,7 +6,7 @@ ArcDOS uses Cloudflare Access directly. Authentik, PostgreSQL, OIDC client secre
 
 Create an x86-64 Debian VM in Proxmox, enable the QEMU guest agent and time synchronization, and install [Docker Engine and Compose v2](https://docs.docker.com/engine/install/debian/). Four vCPUs and 8 GiB RAM are a starting allocation for local image builds, not a measured runtime minimum. Run Docker inside the guest.
 
-Mount a separate local ext4 disk at `/srv/arcdos` by UUID. ArcDOS needs Linux 5.6 or newer, confined file operations, and atomic renames. Keep each data root's `files/` and `state/` on the same filesystem without nested mounts. Configure `RequiresMountsFor=/srv/arcdos` in a Docker systemd drop-in and reload systemd so Docker waits for the mount.
+Use `/srv/arcdos` as a directory on the VM's existing local Linux disk, or optionally mount a separate ext4 data disk there by UUID. ArcDOS needs Linux 5.6 or newer, confined file operations, and atomic renames. Keep each data root's `files/` and `state/` on the same filesystem without nested mounts. If using a separate mount, configure `RequiresMountsFor=/srv/arcdos` in a Docker systemd drop-in and reload systemd so Docker waits for it. Include whichever disk holds the data in VM backups.
 
 ```sh
 git clone https://github.com/etiennegalea/arcDOS.git
@@ -21,8 +21,7 @@ Record the Git revision you deploy. The Dockerfile builds the frontend and backe
 The runtime feature key is **`ARCDOS_AUTH_ENABLED=false`**. With a data root configured, `/files/` opens directly without a token prompt or identity provider. The explicit testing overlay disables authentication and mounts separate synthetic storage. The production and tunnel Compose defaults keep authentication enabled. The root Compose file remains status-only.
 
 ```sh
-mountpoint -q /srv/arcdos &&
-  sudo install -d -o 10001 -g 10001 -m 0750 /srv/arcdos/test-data
+sudo install -d -o 10001 -g 10001 -m 0750 /srv/arcdos/test-data
 sudo docker compose -f deploy/compose.tunnel.yml -f deploy/compose.testing.yml \
   up --build --detach --wait --wait-timeout 180
 ```
@@ -68,8 +67,7 @@ Stop testing with the same Compose files, prepare a real data root, and launch w
 
 ```sh
 sudo docker compose -f deploy/compose.tunnel.yml -f deploy/compose.testing.yml stop
-mountpoint -q /srv/arcdos &&
-  sudo install -d -o 10001 -g 10001 -m 0750 /srv/arcdos/data
+sudo install -d -o 10001 -g 10001 -m 0750 /srv/arcdos/data
 
 arcdos() {
   sudo docker compose --env-file /etc/arcdos/tunnel.env \
@@ -93,6 +91,6 @@ You may stop the former Authentik project with its original Compose file and env
 
 Require HTTPS and bypass Cloudflare caching for the drive hostname. Keep protected responses' `Cache-Control: no-store`. The browser uploads in 8 MiB requests; the server caps chunks at 16 MiB. Check the zone's per-request upload limit and test large/slow transfers for edge timeouts. Downloads above 64 MiB currently require a browser with `showSaveFilePicker`. [Request limits](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/) · [Timeouts](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/)
 
-To enable optional inference later, prepare the model and distinct credential in [local AI setup](local-ai.md), then append `-f deploy/compose.ai.yml` to the tunnel Compose command. The worker receives no shared-files mount. The current Android app still uses the shelved Authentik flow and cannot authenticate to the Cloudflare-only server; native Access login support is deferred.
+To enable local semantic search for M6.1, follow the [Compose worker setup](local-ai.md#deploy-with-the-existing-cloudflare-compose-stack), then include `-f deploy/compose.ai.yml` in the tunnel Compose command. The embedding worker receives no shared-files mount and does not provide chat or generated answers. The current Android app still uses the shelved Authentik flow and cannot authenticate to the Cloudflare-only server; native Access login support is deferred.
 
-Take [cold VM backups](backup-restore.md) with both disks, keeping `files/` and `state/` together. Preserve settings, tunnel credentials, and the deployed Git revision. Use the same Compose files for maintenance. See [development checks](../development.md) for builds and tests.
+Take [cold VM backups](backup-restore.md) including the system disk and any additional disk holding ArcDOS data, keeping `files/` and `state/` together. Preserve settings, tunnel credentials, and the deployed Git revision. Use the same Compose files for maintenance. See [development checks](../development.md) for builds and tests.

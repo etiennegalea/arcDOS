@@ -1,6 +1,6 @@
 # File API
 
-The Linux file API requires `ARCDOS_DATA_DIR` and an access configuration. Authentication covers file metadata, changes, transfers, and direct download or preview requests, including ranges and `HEAD`. [Authentication conventions](conventions.md#authentication) · [Authentik setup](../deployment/authentik.md)
+The Linux file API requires `ARCDOS_DATA_DIR`. With authentication enabled, Cloudflare Access assertion verification covers file metadata, changes, transfers, and direct download or preview requests, including ranges and `HEAD`. Explicitly disabled authentication is available for isolated testing. [Authentication conventions](conventions.md#authentication) · [Cloudflare setup](../deployment/cloudflare-tunnel.md)
 
 Use the generated clients for `arcdos.files.v1.FileService` and `arcdos.files.v1.TransferService`. Both services accept unary binary Protobuf or ProtoJSON. With ProtoJSON, send `Content-Type: application/json` and `Connect-Protocol-Version: 1`.
 

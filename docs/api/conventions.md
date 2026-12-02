@@ -12,11 +12,13 @@ Use dedicated HTTP endpoints for bulk uploads and downloads. Use documented rang
 
 The health RPC and static pages are public. File RPCs and HTTP file endpoints require authorization, including downloads, media ranges, previews, and the change journal.
 
-- In Authentik mode, a browser starts sign-in at `GET /auth/login`. The OIDC callback establishes a server-side session with an HttpOnly cookie. Read `GET /auth/session` for the current identity and CSRF token. Browser requests using unsafe HTTP methods require the exact same-origin `Origin` and the `X-CSRF-Token` header. This includes all Connect `POST` calls and `POST /auth/logout`.
-- When Android bearer support is configured, the native client sends `Authorization: Bearer <access-token>`. ArcDOS checks the token against the configured public client and checks the user's current group membership in Authentik.
+- With `ARCDOS_AUTH_ENABLED=true`, Cloudflare Access supplies a signed `Cf-Access-Jwt-Assertion` on every protected request. ArcDOS verifies the signature, configured team issuer and application audience, expiry, not-before time, subject, and email. Browser cookies are managed by Cloudflare; unsigned identity headers do not authorize a request.
+- Browser writes require the exact same-origin `Origin` and `X-ArcDOS-Request: 1`, including all Connect `POST` calls and upload `PATCH` requests. Read `GET /auth/session` for the mode and current identity. Sign out through `/cdn-cgi/access/logout`; there is no main-app OIDC callback or local login session.
+- With `ARCDOS_AUTH_ENABLED=false` and a data root configured, requests do not require identity. Use this mode only for isolated testing; writes still require `X-ArcDOS-Request: 1` and reject cross-site fetch metadata.
+- Authentik and the former Android bearer flow are shelved. They are not selected by the current server executable.
 - For loopback development with a development token, send `Authorization: Bearer <token>` with each protected request.
 
-[Authentik configuration and session revocation](../deployment/authentik.md)
+[Cloudflare configuration and testing mode](../deployment/cloudflare-tunnel.md)
 
 ## Resource conventions
 
