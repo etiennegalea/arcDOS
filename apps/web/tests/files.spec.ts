@@ -61,7 +61,7 @@ test.describe('file manager against synthetic storage', () => {
     expect(download.suggestedFilename()).toBe('hello.txt');
     await preview.getByRole('button', { name: 'Close preview' }).click();
 
-    const workspace = page.getByRole('navigation', { name: 'Workspace' });
+    const workspace = page.getByRole('navigation', { name: 'Workspace', exact: true });
     await page.getByRole('button', { name: 'Favorite hello.txt', exact: true }).click();
     await workspace.getByRole('button', { name: 'Favorites' }).click();
     await expect(page.getByRole('button', { name: 'hello.txt', exact: true })).toBeVisible();
