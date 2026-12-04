@@ -81,7 +81,7 @@ impl Fixture {
 
     fn hit_count(&self, query: &str) -> usize {
         self.store
-            .search(&search_expression(query).unwrap(), 10)
+            .search(&search_expression(query).unwrap(), &Default::default(), 10)
             .unwrap()
             .0
             .len()

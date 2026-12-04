@@ -4,7 +4,7 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { Entry } from "../../files/v1/files_pb";
+import type { Entry, EntryKind } from "../../files/v1/files_pb";
 import { file_arcdos_files_v1_files } from "../../files/v1/files_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file arcdos/search/v1/search.proto.
  */
 export const file_arcdos_search_v1_search: GenFile = /*@__PURE__*/
-  fileDesc("Ch1hcmNkb3Mvc2VhcmNoL3YxL3NlYXJjaC5wcm90bxIQYXJjZG9zLnNlYXJjaC52MSJmChJTZWFyY2hGaWxlc1JlcXVlc3QSDQoFcXVlcnkYASABKAkSDQoFbGltaXQYAiABKA0SHQoQc2VtYW50aWNfZW5hYmxlZBgDIAEoCEgAiAEBQhMKEV9zZW1hbnRpY19lbmFibGVkIk4KCVNlYXJjaEhpdBIlCgVlbnRyeRgBIAEoCzIWLmFyY2Rvcy5maWxlcy52MS5FbnRyeRIMCgRwYXRoGAIgASgJEgwKBHRhZ3MYAyADKAkiUgoTU2VhcmNoRmlsZXNSZXNwb25zZRIpCgRoaXRzGAEgAygLMhsuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hIaXQSEAoIaGFzX21vcmUYAiABKAgiGgoYR2V0SW5kZXhpbmdTdGF0dXNSZXF1ZXN0Ip0BChlHZXRJbmRleGluZ1N0YXR1c1Jlc3BvbnNlEhAKCHNjYW5uaW5nGAEgASgIEhUKDXBlbmRpbmdfaXRlbXMYAiABKAQSFwoPY29tcGxldGVkX2l0ZW1zGAMgASgEEhMKC3RvdGFsX2l0ZW1zGAQgASgEEhcKD3NlbWFudGljX2FjdGl2ZRgFIAEoCBIQCghyZXRyeWluZxgGIAEoCCJLCg5TZXRUYWdzUmVxdWVzdBIQCghlbnRyeV9pZBgBIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgCIAEoCRIMCgR0YWdzGAMgAygJIh8KD1NldFRhZ3NSZXNwb25zZRIMCgR0YWdzGAEgAygJMq8CCg1TZWFyY2hTZXJ2aWNlElwKC1NlYXJjaEZpbGVzEiQuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWxlc1JlcXVlc3QaJS5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEZpbGVzUmVzcG9uc2UiABJuChFHZXRJbmRleGluZ1N0YXR1cxIqLmFyY2Rvcy5zZWFyY2gudjEuR2V0SW5kZXhpbmdTdGF0dXNSZXF1ZXN0GisuYXJjZG9zLnNlYXJjaC52MS5HZXRJbmRleGluZ1N0YXR1c1Jlc3BvbnNlIgASUAoHU2V0VGFncxIgLmFyY2Rvcy5zZWFyY2gudjEuU2V0VGFnc1JlcXVlc3QaIS5hcmNkb3Muc2VhcmNoLnYxLlNldFRhZ3NSZXNwb25zZSIAQhcKE2lvLmFyY2Rvcy5zZWFyY2gudjFQAWIGcHJvdG8z", [file_arcdos_files_v1_files]);
+  fileDesc("Ch1hcmNkb3Mvc2VhcmNoL3YxL3NlYXJjaC5wcm90bxIQYXJjZG9zLnNlYXJjaC52MSKYAQoSU2VhcmNoRmlsZXNSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEg0KBWxpbWl0GAIgASgNEh0KEHNlbWFudGljX2VuYWJsZWQYAyABKAhIAIgBARIwCgdmaWx0ZXJzGAQgASgLMh8uYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWx0ZXJzQhMKEV9zZW1hbnRpY19lbmFibGVkIu4BCg1TZWFyY2hGaWx0ZXJzEhEKCWZvbGRlcl9pZBgBIAEoCRIoCgRraW5kGAIgASgOMhouYXJjZG9zLmZpbGVzLnYxLkVudHJ5S2luZBISCgpleHRlbnNpb25zGAMgAygJEgwKBHRhZ3MYBCADKAkSIgoVbW9kaWZpZWRfZnJvbV9zZWNvbmRzGAUgASgDSACIAQESJAoXbW9kaWZpZWRfYmVmb3JlX3NlY29uZHMYBiABKANIAYgBAUIYChZfbW9kaWZpZWRfZnJvbV9zZWNvbmRzQhoKGF9tb2RpZmllZF9iZWZvcmVfc2Vjb25kcyKEAQoJU2VhcmNoSGl0EiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5EgwKBHBhdGgYAiABKAkSDAoEdGFncxgDIAMoCRIeChFzZW1hbnRpY19kaXN0YW5jZRgEIAEoAkgAiAEBQhQKEl9zZW1hbnRpY19kaXN0YW5jZSJGCgpTZWFyY2hMaW5rEhEKCXNvdXJjZV9pZBgBIAEoCRIRCgl0YXJnZXRfaWQYAiABKAkSEgoKc2ltaWxhcml0eRgDIAEoAiJ/ChNTZWFyY2hGaWxlc1Jlc3BvbnNlEikKBGhpdHMYASADKAsyGy5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEhpdBIQCghoYXNfbW9yZRgCIAEoCBIrCgVsaW5rcxgDIAMoCzIcLmFyY2Rvcy5zZWFyY2gudjEuU2VhcmNoTGluayIaChhHZXRJbmRleGluZ1N0YXR1c1JlcXVlc3QinQEKGUdldEluZGV4aW5nU3RhdHVzUmVzcG9uc2USEAoIc2Nhbm5pbmcYASABKAgSFQoNcGVuZGluZ19pdGVtcxgCIAEoBBIXCg9jb21wbGV0ZWRfaXRlbXMYAyABKAQSEwoLdG90YWxfaXRlbXMYBCABKAQSFwoPc2VtYW50aWNfYWN0aXZlGAUgASgIEhAKCHJldHJ5aW5nGAYgASgIIksKDlNldFRhZ3NSZXF1ZXN0EhAKCGVudHJ5X2lkGAEgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgJEgwKBHRhZ3MYAyADKAkiHwoPU2V0VGFnc1Jlc3BvbnNlEgwKBHRhZ3MYASADKAkyrwIKDVNlYXJjaFNlcnZpY2USXAoLU2VhcmNoRmlsZXMSJC5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEZpbGVzUmVxdWVzdBolLmFyY2Rvcy5zZWFyY2gudjEuU2VhcmNoRmlsZXNSZXNwb25zZSIAEm4KEUdldEluZGV4aW5nU3RhdHVzEiouYXJjZG9zLnNlYXJjaC52MS5HZXRJbmRleGluZ1N0YXR1c1JlcXVlc3QaKy5hcmNkb3Muc2VhcmNoLnYxLkdldEluZGV4aW5nU3RhdHVzUmVzcG9uc2UiABJQCgdTZXRUYWdzEiAuYXJjZG9zLnNlYXJjaC52MS5TZXRUYWdzUmVxdWVzdBohLmFyY2Rvcy5zZWFyY2gudjEuU2V0VGFnc1Jlc3BvbnNlIgBCFwoTaW8uYXJjZG9zLnNlYXJjaC52MVABYgZwcm90bzM", [file_arcdos_files_v1_files]);
 
 /**
  * @generated from message arcdos.search.v1.SearchFilesRequest
@@ -38,6 +38,13 @@ export type SearchFilesRequest = Message<"arcdos.search.v1.SearchFilesRequest"> 
    * @generated from field: optional bool semantic_enabled = 3;
    */
   semanticEnabled?: boolean | undefined;
+
+  /**
+   * Metadata constraints, which can also be used without keywords.
+   *
+   * @generated from field: arcdos.search.v1.SearchFilters filters = 4;
+   */
+  filters?: SearchFilters | undefined;
 };
 
 /**
@@ -46,6 +53,58 @@ export type SearchFilesRequest = Message<"arcdos.search.v1.SearchFilesRequest"> 
  */
 export const SearchFilesRequestSchema: GenMessage<SearchFilesRequest> = /*@__PURE__*/
   messageDesc(file_arcdos_search_v1_search, 0);
+
+/**
+ * @generated from message arcdos.search.v1.SearchFilters
+ */
+export type SearchFilters = Message<"arcdos.search.v1.SearchFilters"> & {
+  /**
+   * Optional opaque folder ID. Search all descendants of this folder.
+   *
+   * @generated from field: string folder_id = 1;
+   */
+  folderId: string;
+
+  /**
+   * Use UNSPECIFIED to include files and directories.
+   *
+   * @generated from field: arcdos.files.v1.EntryKind kind = 2;
+   */
+  kind: EntryKind;
+
+  /**
+   * Match any of these file extensions. Use ASCII letters or numbers without a dot.
+   *
+   * @generated from field: repeated string extensions = 3;
+   */
+  extensions: string[];
+
+  /**
+   * Match every supplied tag by its exact label.
+   *
+   * @generated from field: repeated string tags = 4;
+   */
+  tags: string[];
+
+  /**
+   * Inclusive lower bound and exclusive upper bound on modification time.
+   *
+   * @generated from field: optional int64 modified_from_seconds = 5;
+   */
+  modifiedFromSeconds?: bigint | undefined;
+
+  /**
+   * @generated from field: optional int64 modified_before_seconds = 6;
+   */
+  modifiedBeforeSeconds?: bigint | undefined;
+};
+
+/**
+ * Describes the message arcdos.search.v1.SearchFilters.
+ * Use `create(SearchFiltersSchema)` to create a new message.
+ */
+export const SearchFiltersSchema: GenMessage<SearchFilters> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 1);
 
 /**
  * @generated from message arcdos.search.v1.SearchHit
@@ -71,6 +130,13 @@ export type SearchHit = Message<"arcdos.search.v1.SearchHit"> & {
    * @generated from field: repeated string tags = 3;
    */
   tags: string[];
+
+  /**
+   * Cosine distance from the query in this hit's embedding space. Unset for keyword-only hits.
+   *
+   * @generated from field: optional float semantic_distance = 4;
+   */
+  semanticDistance?: number | undefined;
 };
 
 /**
@@ -78,7 +144,38 @@ export type SearchHit = Message<"arcdos.search.v1.SearchHit"> & {
  * Use `create(SearchHitSchema)` to create a new message.
  */
 export const SearchHitSchema: GenMessage<SearchHit> = /*@__PURE__*/
-  messageDesc(file_arcdos_search_v1_search, 1);
+  messageDesc(file_arcdos_search_v1_search, 2);
+
+/**
+ * @generated from message arcdos.search.v1.SearchLink
+ */
+export type SearchLink = Message<"arcdos.search.v1.SearchLink"> & {
+  /**
+   * Opaque entry IDs of two returned hits in the same embedding space.
+   *
+   * @generated from field: string source_id = 1;
+   */
+  sourceId: string;
+
+  /**
+   * @generated from field: string target_id = 2;
+   */
+  targetId: string;
+
+  /**
+   * Cosine similarity between the hits' representative embeddings.
+   *
+   * @generated from field: float similarity = 3;
+   */
+  similarity: number;
+};
+
+/**
+ * Describes the message arcdos.search.v1.SearchLink.
+ * Use `create(SearchLinkSchema)` to create a new message.
+ */
+export const SearchLinkSchema: GenMessage<SearchLink> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 3);
 
 /**
  * @generated from message arcdos.search.v1.SearchFilesResponse
@@ -97,6 +194,13 @@ export type SearchFilesResponse = Message<"arcdos.search.v1.SearchFilesResponse"
    * @generated from field: bool has_more = 2;
    */
   hasMore: boolean;
+
+  /**
+   * Strongest embedding relationships among returned hits.
+   *
+   * @generated from field: repeated arcdos.search.v1.SearchLink links = 3;
+   */
+  links: SearchLink[];
 };
 
 /**
@@ -104,7 +208,7 @@ export type SearchFilesResponse = Message<"arcdos.search.v1.SearchFilesResponse"
  * Use `create(SearchFilesResponseSchema)` to create a new message.
  */
 export const SearchFilesResponseSchema: GenMessage<SearchFilesResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_search_v1_search, 2);
+  messageDesc(file_arcdos_search_v1_search, 4);
 
 /**
  * @generated from message arcdos.search.v1.GetIndexingStatusRequest
@@ -117,7 +221,7 @@ export type GetIndexingStatusRequest = Message<"arcdos.search.v1.GetIndexingStat
  * Use `create(GetIndexingStatusRequestSchema)` to create a new message.
  */
 export const GetIndexingStatusRequestSchema: GenMessage<GetIndexingStatusRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_search_v1_search, 3);
+  messageDesc(file_arcdos_search_v1_search, 5);
 
 /**
  * Cached progress for observed live items; polling does not scan storage.
@@ -173,7 +277,7 @@ export type GetIndexingStatusResponse = Message<"arcdos.search.v1.GetIndexingSta
  * Use `create(GetIndexingStatusResponseSchema)` to create a new message.
  */
 export const GetIndexingStatusResponseSchema: GenMessage<GetIndexingStatusResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_search_v1_search, 4);
+  messageDesc(file_arcdos_search_v1_search, 6);
 
 /**
  * @generated from message arcdos.search.v1.SetTagsRequest
@@ -206,7 +310,7 @@ export type SetTagsRequest = Message<"arcdos.search.v1.SetTagsRequest"> & {
  * Use `create(SetTagsRequestSchema)` to create a new message.
  */
 export const SetTagsRequestSchema: GenMessage<SetTagsRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_search_v1_search, 5);
+  messageDesc(file_arcdos_search_v1_search, 7);
 
 /**
  * @generated from message arcdos.search.v1.SetTagsResponse
@@ -225,7 +329,7 @@ export type SetTagsResponse = Message<"arcdos.search.v1.SetTagsResponse"> & {
  * Use `create(SetTagsResponseSchema)` to create a new message.
  */
 export const SetTagsResponseSchema: GenMessage<SetTagsResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_search_v1_search, 6);
+  messageDesc(file_arcdos_search_v1_search, 8);
 
 /**
  * SearchService queries and tags entries on the shared filesystem.

@@ -54,6 +54,15 @@ prepare_artifact() {
 prepare_artifact onnx/model.onnx "$model_hash"
 prepare_artifact tokenizer.json "$tokenizer_hash"
 
+if [[ ${ARCDOS_AI_IMAGE_SEARCH:-false} == true ]]; then
+  model_dir=$model_dir/clip
+  model_base=https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/07f731b0c5a8788359c7d34d35f248f341159dbb
+  install -d -o 10001 -g 10001 -m 0750 -- "$model_dir" "$model_dir/onnx"
+  prepare_artifact onnx/text_model_quantized.onnx 73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a
+  prepare_artifact onnx/vision_model_quantized.onnx 583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299
+  prepare_artifact tokenizer.json f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd
+fi
+
 if [[ -e $token_path || -L $token_path ]]; then
   if [[ ! -f $token_path || -L $token_path ]]; then
     printf 'Existing worker credential must be a regular file, not a symlink.\n' >&2

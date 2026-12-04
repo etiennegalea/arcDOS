@@ -1,0 +1,464 @@
+<script lang="ts">
+  import type { MessageInitShape } from '@bufbuild/protobuf';
+  import { onMount, tick, untrack } from 'svelte';
+  import { SvelteDate } from 'svelte/reactivity';
+  import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
+  import type { SearchFiltersSchema, SearchHit, SearchLink } from '../gen/arcdos/search/v1/search_pb';
+  import { fileError, rpcOptions, type FileClient } from './client';
+  import Icon from './Icon.svelte';
+  import SearchGraph from './SearchGraph.svelte';
+
+  let { client, folderId, semanticEnabled = $bindable(true), onOpen, onClose }: {
+    client: FileClient;
+    folderId: string;
+    semanticEnabled?: boolean;
+    onOpen: (entry: Entry) => void;
+    onClose: () => void;
+  } = $props();
+
+  const categories = [
+    { id: 'all', label: 'All types', extensions: [] },
+    { id: 'folders', label: 'Folders', extensions: [] },
+    { id: 'files', label: 'Files', extensions: [] },
+    { id: 'documents', label: 'Docs', extensions: 'pdf doc docx odt rtf txt md xls xlsx ods csv tsv ppt pptx odp'.split(' ') },
+    { id: 'images', label: 'Images', extensions: 'avif bmp gif heic ico jpeg jpg png svg tif tiff webp'.split(' ') },
+    { id: 'audio', label: 'Audio', extensions: 'aac aiff flac m4a mp3 oga ogg opus wav'.split(' ') },
+    { id: 'video', label: 'Video', extensions: 'avi m4v mkv mov mp4 mpeg mpg ogv webm'.split(' ') },
+    { id: 'code', label: 'Code', extensions: 'c cpp cs css go h html java js json jsx kotlin kt mjs php py rb rs sh sql svelte swift toml ts tsx xml yaml yml'.split(' ') }
+  ] as const;
+
+  let modal: HTMLDialogElement;
+  let searchInput: HTMLInputElement;
+  let results: HTMLOListElement | undefined = $state();
+  let query = $state('');
+  let withinFolder = $state(false);
+  let category = $state<(typeof categories)[number]>(categories[0]);
+  let exactTags = $state('');
+  let customExtensions = $state('');
+  let modifiedFrom = $state('');
+  let modifiedThrough = $state('');
+  let searchVersion = $state(0);
+  let hits = $state.raw<SearchHit[]>([]);
+  let links = $state.raw<SearchLink[]>([]);
+  let hasMore = $state(false);
+  let searching = $state(false);
+  let error = $state('');
+  let editing = $state.raw<SearchHit | null>(null);
+  let tagInput = $state('');
+  let tagInputElement = $state<HTMLTextAreaElement>();
+  let saving = $state(false);
+  let tagError = $state('');
+  let tagRequest: AbortController | undefined;
+  let tagButton: HTMLButtonElement | undefined;
+
+  const term = $derived(query.trim());
+  const tags = $derived(tagLines(exactTags));
+  const requestedExtensions = $derived(category.id === 'folders' ? [] : [...new Set(
+    customExtensions.toLowerCase().split(/[\s,]+/).filter(Boolean).map((value) => value.replace(/^\./, ''))
+  )]);
+  const extensions = $derived(category.extensions.length
+    ? category.extensions.filter((value) => !requestedExtensions.length || requestedExtensions.includes(value))
+    : requestedExtensions);
+  const filterError = $derived.by(() => {
+    if (tags.length > 24 || tags.some((tag) => [...tag].length > 48)) return 'Use up to 24 tags of 48 characters each.';
+    if (requestedExtensions.length > 40 || requestedExtensions.some((value) => !/^[a-z0-9]{1,24}$/.test(value))) {
+      return 'Use up to 40 extensions made of letters or numbers.';
+    }
+    if (requestedExtensions.length && !extensions.length) return 'These extensions are outside the selected file type.';
+    if (modifiedFrom && modifiedThrough && modifiedFrom > modifiedThrough) return 'The start date must be on or before the end date.';
+    return '';
+  });
+  const filtered = $derived(Boolean(withinFolder || category.id !== 'all' || tags.length || requestedExtensions.length || modifiedFrom || modifiedThrough));
+  const customFilterCount = $derived(Number(tags.length > 0) + Number(requestedExtensions.length > 0) + Number(Boolean(modifiedFrom || modifiedThrough)));
+
+  onMount(() => {
+    modal.showModal();
+    searchInput.focus();
+    return () => modal.close();
+  });
+
+  $effect(() => {
+    void searchVersion;
+    const activeClient = client;
+    const activeQuery = term;
+    const useSemantic = semanticEnabled;
+    const activeFilters: MessageInitShape<typeof SearchFiltersSchema> | undefined = filtered ? {
+      folderId: withinFolder ? folderId : '',
+      kind: category.id === 'folders' ? EntryKind.DIRECTORY : category.id === 'all' ? EntryKind.UNSPECIFIED : EntryKind.FILE,
+      extensions,
+      tags,
+      modifiedFromSeconds: dateBoundary(modifiedFrom),
+      modifiedBeforeSeconds: dateBoundary(modifiedThrough, 1)
+    } : undefined;
+    const ready = Boolean((activeQuery || activeFilters) && !filterError);
+    hits = [];
+    links = [];
+    hasMore = false;
+    searching = ready;
+    error = '';
+    editing = null;
+    saving = false;
+    if (!ready) return;
+    const request = new AbortController();
+    const timer = window.setTimeout(() => {
+      void load(activeClient, activeQuery, useSemantic, activeFilters, request.signal);
+    }, 225);
+    return () => {
+      window.clearTimeout(timer);
+      request.abort();
+      tagRequest?.abort();
+    };
+  });
+
+  function tagLines(value: string) {
+    return [...new Set(value.split('\n').map((tag) => tag.trim()).filter(Boolean))];
+  }
+
+  function dateBoundary(value: string, days = 0): bigint | undefined {
+    if (!value) return undefined;
+    return untrack(() => {
+      const date = new SvelteDate(`${value}T00:00:00`);
+      if (!Number.isFinite(date.getTime())) return undefined;
+      date.setDate(date.getDate() + days);
+      return BigInt(date.getTime() / 1000);
+    });
+  }
+
+  function clearSearch() {
+    query = exactTags = customExtensions = modifiedFrom = modifiedThrough = '';
+    withinFolder = false;
+    category = categories[0];
+    searchInput.focus();
+  }
+
+  function navigateResults(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeSearch();
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const buttons = [...(results?.querySelectorAll<HTMLButtonElement>('.hit-open') ?? [])];
+    if (!buttons.length) return;
+    const target = event.target;
+    const index = buttons.findIndex((button) => button === target);
+    if (target !== searchInput && index < 0) return;
+    if (index < 0 && event.key === 'ArrowUp') return;
+    event.preventDefault();
+    const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+    if (next < 0) searchInput.focus();
+    else buttons[next]?.focus();
+  }
+
+  function closeSearch() {
+    modal.close();
+    onClose();
+  }
+
+  function openHit(entry: Entry) {
+    modal.close();
+    onOpen(entry);
+  }
+
+  async function load(activeClient: FileClient, term: string, useSemantic: boolean, filters: MessageInitShape<typeof SearchFiltersSchema> | undefined, signal: AbortSignal) {
+    try {
+      const response = await activeClient.search.searchFiles({ query: term, semanticEnabled: useSemantic, filters }, rpcOptions(signal));
+      if (signal.aborted) return;
+      hits = response.hits.filter((hit) => hit.entry?.entryId && !hit.entry.trashed);
+      links = response.links;
+      hasMore = response.hasMore;
+    } catch (failure) {
+      if (!signal.aborted) error = fileError(failure);
+    } finally {
+      if (!signal.aborted) searching = false;
+    }
+  }
+
+  async function editTags(hit: SearchHit, button: HTMLButtonElement) {
+    editing = hit;
+    tagButton = button;
+    tagInput = hit.tags.join('\n');
+    tagError = '';
+    await tick();
+    tagInputElement?.focus();
+  }
+
+  async function closeEditor() {
+    editing = null;
+    await tick();
+    tagButton?.focus();
+  }
+
+  async function saveTags(event: SubmitEvent) {
+    event.preventDefault();
+    const entry = editing?.entry;
+    if (!entry || saving) return;
+    const nextTags = tagLines(tagInput);
+    if (nextTags.length > 24 || nextTags.some((tag) => [...tag].length > 48)) {
+      tagError = 'Use up to 24 tags of 48 characters each.';
+      return;
+    }
+
+    const request = new AbortController();
+    tagRequest = request;
+    saving = true;
+    tagError = '';
+    try {
+      const response = await client.search.setTags({
+        entryId: entry.entryId, expectedRevision: entry.revision, tags: nextTags
+      }, rpcOptions(request.signal));
+      if (request.signal.aborted) return;
+      await closeEditor();
+      if (tags.every((tag) => response.tags.includes(tag))) {
+        hits = hits.map((hit) => hit.entry?.entryId === entry.entryId ? { ...hit, tags: response.tags } : hit);
+      } else {
+        searchInput.focus();
+        searchVersion += 1;
+      }
+    } catch (failure) {
+      if (!request.signal.aborted) tagError = fileError(failure);
+    } finally {
+      if (!request.signal.aborted) saving = false;
+    }
+  }
+</script>
+
+<dialog class="drive-search-dialog" bind:this={modal} aria-labelledby="search-title" oncancel={closeSearch}
+  onkeydown={navigateResults}>
+  <div class="search-shell">
+    <header class="search-controls">
+      <div class="search-heading">
+        <h2 id="search-title">Search workspace</h2>
+        <button class="search-close" type="button" aria-label="Close search" onclick={closeSearch}><Icon name="close" /></button>
+      </div>
+      <div class="search-query">
+        <Icon name="search" size={19} />
+        <input type="search" bind:this={searchInput} bind:value={query} aria-label="Search files"
+          placeholder="Search files and folders" maxlength="256" />
+        <button type="button" class="drive-semantic-toggle" aria-label="Semantic search"
+          aria-pressed={semanticEnabled}
+          title={semanticEnabled ? 'Semantic search on. Switch to keyword-only search.' : 'Semantic search off. Include related concepts.'}
+          onclick={() => { semanticEnabled = !semanticEnabled; }}>
+          <Icon name="sparkles" size={17} />
+        </button>
+      </div>
+      {#if folderId}
+        <div class="search-options" role="group" aria-label="Search scope">
+          <button type="button" aria-pressed={!withinFolder} onclick={() => { withinFolder = false; }}>Everywhere</button>
+          <button type="button" aria-pressed={withinFolder} onclick={() => { withinFolder = true; }}>This folder</button>
+        </div>
+      {/if}
+      <div class="search-options" role="group" aria-label="File type">
+        {#each categories as option (option.id)}
+          <button class="type-{option.id}" type="button" aria-pressed={category.id === option.id}
+            onclick={() => { category = option; }}>{option.label}</button>
+        {/each}
+      </div>
+      <div class="search-filter-row">
+        <details>
+          <summary><Icon name="filter" size={14} /> Filters{customFilterCount ? ` (${customFilterCount})` : ''}</summary>
+          <div class="search-custom">
+            <label>
+              <span>Exact tags <small>(one per line)</small></span>
+              <textarea rows="2" maxlength="1200" bind:value={exactTags}></textarea>
+            </label>
+            {#if category.id !== 'folders'}
+              <label>
+                File extensions
+                <input type="text" placeholder="pdf, docx" maxlength="300" bind:value={customExtensions} />
+              </label>
+            {/if}
+            <label>Modified from <input type="date" bind:value={modifiedFrom} /></label>
+            <label>Modified through <input type="date" bind:value={modifiedThrough} /></label>
+          </div>
+        </details>
+        {#if filtered || term}
+          <button class="search-clear" type="button" onclick={clearSearch}>Clear search</button>
+        {/if}
+      </div>
+    </header>
+
+    <div class="search-body" aria-busy={searching}>
+      <h3>Search results</h3>
+      {#if filterError}
+        <p class="drive-gate-error" role="alert">{filterError}</p>
+      {:else if searching}
+        <p role="status">Searching shared files…</p>
+      {:else if error}
+        <p class="drive-gate-error" role="alert">{error}</p>
+      {:else if !term && !filtered}
+        <p>Enter a search term or choose a filter.</p>
+      {:else if !hits.length}
+        <p role="status">No matching files or folders.</p>
+      {:else}
+        <p role="status">{hits.length} {hits.length === 1 ? 'match' : 'matches'}{hasMore ? ' shown. Refine your search to find more.' : ''}</p>
+        <SearchGraph {hits} {links} query={term} onOpen={openHit} />
+        <ol aria-label="Search matches" bind:this={results}>
+        {#each hits as hit (hit.entry?.entryId)}
+          {#if hit.entry}
+            {@const entry = hit.entry}
+            <li>
+              <div class="hit">
+                <button class="hit-open" type="button" onclick={() => openHit(entry)}>
+                  <Icon name={entry.kind === EntryKind.DIRECTORY ? 'folder' : 'file'} size={18} />
+                  <strong>{entry.name}</strong>
+                </button>
+                <span class="hit-path">{hit.path}</span>
+                {#if hit.tags.length}<span class="hit-tags"><strong>Tags</strong> {hit.tags.join(' · ')}</span>{/if}
+                <button class="hit-edit" type="button" aria-label={`Edit tags for ${entry.name}`}
+                  aria-expanded={editing?.entry?.entryId === entry.entryId} disabled={saving}
+                  onclick={(event) => editTags(hit, event.currentTarget)}>Edit tags</button>
+              </div>
+              {#if editing?.entry?.entryId === entry.entryId}
+                <form onsubmit={saveTags}>
+                  <label for="search-tags">Tags for {entry.name}</label>
+                  <textarea id="search-tags" rows="3" maxlength="2400" bind:this={tagInputElement}
+                    bind:value={tagInput} disabled={saving} aria-describedby="search-tags-help"></textarea>
+                  <small id="search-tags-help">Enter one tag per line. Clear all lines to remove every tag.</small>
+                  {#if tagError}<p class="drive-gate-error" role="alert">{tagError}</p>{/if}
+                  <div class="drive-dialog-actions">
+                    <button type="button" onclick={closeEditor} disabled={saving}>Cancel</button>
+                    <button type="submit" class="drive-primary" disabled={saving}>{saving ? 'Saving…' : 'Save tags'}</button>
+                  </div>
+                </form>
+              {/if}
+            </li>
+          {/if}
+        {/each}
+        </ol>
+      {/if}
+    </div>
+    <footer class="search-footer">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span>
+      <span><kbd>Enter</kbd> Preview</span>
+      <span><kbd>Esc</kbd> Close</span>
+    </footer>
+  </div>
+</dialog>
+
+<style>
+  .search-shell { display: flex; flex-direction: column; min-height: 100%; max-height: 100%; }
+  .search-controls { display: grid; flex: none; gap: 0.62rem; padding: 1rem 1rem 0.65rem; border-bottom: 1px solid var(--drive-border); }
+  .search-heading, .search-query { display: flex; align-items: center; gap: 0.65rem; }
+  .search-heading { justify-content: space-between; }
+  h2 { margin: 0; font-size: 1.05rem; font-weight: 680; }
+  .search-close, .search-clear {
+    padding: 0.28rem 0.45rem;
+    border: 0;
+    border-radius: 0.35rem;
+    background: transparent;
+    color: var(--drive-muted);
+  }
+  .search-close { display: grid; min-width: 2rem; min-height: 2rem; place-items: center; }
+  .search-close:hover, .search-clear:hover, summary:hover { background: var(--drive-hover); color: var(--drive-text); }
+  .search-query {
+    padding: 0.38rem 0.48rem 0.38rem 0.68rem;
+    border: 1px solid var(--drive-border);
+    border-radius: 0.55rem;
+    background: var(--drive-bg);
+    color: var(--drive-accent);
+  }
+  .search-query:has(input:focus-visible) { outline: 1px solid var(--drive-accent); }
+  .search-query input {
+    min-width: 0;
+    flex: 1;
+    padding-block: 0.28rem;
+    border: 0;
+    outline: none;
+    outline-offset: 0;
+    background: transparent;
+    color: var(--drive-text);
+    font: inherit;
+    font-size: 1rem;
+  }
+  .search-query input:focus-visible { outline: none; }
+  .search-options { display: flex; flex-wrap: wrap; gap: 0.32rem; }
+  .search-options button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.34rem;
+    min-height: 1.85rem;
+    padding: 0.18rem 0.6rem;
+    border: 1px solid var(--drive-border);
+    border-radius: 1rem;
+    background: var(--drive-panel);
+    color: var(--drive-muted);
+    font-size: 0.78rem;
+  }
+  .search-options button:hover { background: var(--drive-hover); color: var(--drive-text); }
+  .search-options button[aria-pressed='true'] {
+    border-color: var(--drive-accent);
+    background: var(--drive-selected);
+    color: var(--drive-accent-text);
+  }
+  .search-options button[class^='type-']::before {
+    width: 0.38rem;
+    height: 0.38rem;
+    border-radius: 50%;
+    background: var(--type-color, var(--drive-muted));
+    content: '';
+  }
+  .search-options .type-all::before, .search-options .type-files::before { content: none; }
+  .type-folders { --type-color: var(--drive-image); }
+  .type-documents { --type-color: var(--drive-star); }
+  .type-images { --type-color: light-dark(#994a82, #e99cc5); }
+  .type-audio { --type-color: light-dark(#7356ad, #bba8f8); }
+  .type-video { --type-color: var(--drive-error); }
+  .type-code { --type-color: var(--drive-accent); }
+  .search-filter-row { position: relative; }
+  .search-clear { position: absolute; inset: 0 0 auto auto; font-size: 0.78rem; }
+  summary { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.28rem 0.45rem; border-radius: 0.35rem; cursor: pointer; }
+  .search-custom { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; padding: 0.4rem 0.15rem; }
+  .search-custom label { display: grid; align-content: start; gap: 0.24rem; min-width: 0; font-size: 0.78rem; }
+  .search-custom small { color: var(--drive-muted); }
+  .search-custom :is(input, textarea) { box-sizing: border-box; width: 100%; min-width: 0; }
+  .search-body { flex: 1; min-height: 6rem; padding: 0.65rem 0.65rem 0.85rem; overflow: auto; }
+  .search-body h3 { margin: 0.1rem 0.4rem 0; color: var(--drive-muted); font-size: 0.74rem; font-weight: 650; }
+  .search-body > p { margin: 0.38rem 0.4rem 0.65rem; color: var(--drive-muted); }
+  .search-body > .drive-gate-error { color: var(--drive-error); }
+  ol { display: grid; margin: 0; padding: 0; list-style: none; }
+  li { padding: 0.42rem 0.4rem; border: 1px solid transparent; border-radius: 0.5rem; }
+  li:hover, li:focus-within { border-color: var(--drive-border); background: var(--drive-hover); }
+  .hit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 0.6rem; align-items: start; }
+  .hit-open, .hit-edit {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.25rem;
+    border: 0;
+    border-radius: 0.3rem;
+    background: transparent;
+    color: var(--drive-text);
+    text-align: left;
+  }
+  .hit-open { justify-self: start; max-width: 100%; }
+  .hit-open :global(svg) { flex: none; color: var(--drive-accent); }
+  .hit-open strong, .hit-path, .hit-tags { overflow-wrap: anywhere; }
+  .hit-open:hover, .hit-edit:hover:enabled { background: var(--drive-hover); }
+  .hit-edit { grid-row: 1; grid-column: 2; color: var(--drive-accent-text); font-size: 0.82rem; }
+  .hit-path, .hit-tags { grid-column: 1 / -1; margin-inline-start: 1.85rem; color: var(--drive-muted); font-size: 0.82rem; }
+  form { display: grid; gap: 0.35rem; max-width: 25rem; margin: 0.65rem 0 0 1.85rem; }
+  form label { font-weight: 650; overflow-wrap: anywhere; }
+  form small { color: var(--drive-muted); }
+  textarea, .search-custom input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.4rem;
+    border: 1px solid var(--drive-border);
+    border-radius: 0.42rem;
+    background: var(--drive-bg);
+    color: var(--drive-text);
+    font: inherit;
+  }
+  .search-footer {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.8rem;
+    padding: 0.55rem 1rem;
+    border-top: 1px solid var(--drive-border);
+    color: var(--drive-muted);
+    font-size: 0.72rem;
+  }
+  .search-footer kbd { padding: 0.04rem 0.25rem; border: 1px solid var(--drive-border); border-radius: 0.2rem; }
+</style>

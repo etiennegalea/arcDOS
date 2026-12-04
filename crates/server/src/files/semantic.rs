@@ -1,10 +1,12 @@
 use std::{
     collections::HashSet,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 
+use arcdos_filesystem::{Entry, Kind, Root};
 use arcdos_vector::{Chunk, EmbeddingStore, ExactIndex, Model, Snapshot};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -15,8 +17,9 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use super::ai_client::{AiClient, AiError, EmbeddingModel, Embeddings};
+use super::ai_client::{AiClient, AiError, EmbeddingModel, Embeddings, MAX_IMAGE_BYTES};
 use super::progress::IndexingProgress;
+use super::store::revision;
 
 const PAGE: usize = 64;
 const CHUNK_CHARS: usize = 1024;
@@ -24,13 +27,48 @@ const MAX_CHUNKS: usize = 8;
 // Nearest-neighbor ranking alone also returns unrelated documents. Apply an
 // absolute relevance floor before rank fusion, including for a one-file corpus.
 // Calibrated against the pinned MiniLM model; this is not a probability.
-const MIN_SIMILARITY: f32 = 0.30;
-const MODEL_VERSION: &str = "text-prefix-8x1024-content-v2";
 const SNAPSHOT_BUDGET: usize = 32 * 1024 * 1024;
 const CHUNK_METADATA_BYTES: usize = 512;
 const MODEL_POLL: Duration = Duration::from_secs(15);
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum EmbeddingKind {
+    #[default]
+    Text,
+    Image,
+}
+
+impl EmbeddingKind {
+    fn model_version(self) -> &'static str {
+        match self {
+            Self::Text => "text-prefix-8x1024-content-v2",
+            Self::Image => "image-content-v1",
+        }
+    }
+
+    fn minimum_similarity(self) -> f32 {
+        match self {
+            Self::Text => 0.30,
+            Self::Image => 0.23,
+        }
+    }
+
+    pub fn link_threshold(self) -> f32 {
+        match self {
+            Self::Text => 0.30,
+            Self::Image => 0.55,
+        }
+    }
+}
+
+pub(super) fn image_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "avif"
+    )
+}
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SemanticError {
@@ -48,6 +86,8 @@ pub(super) enum SemanticError {
     Embeddings(#[from] arcdos_vector::Error),
     #[error(transparent)]
     Task(#[from] JoinError),
+    #[error(transparent)]
+    Storage(#[from] io::Error),
 }
 
 type Result<T> = std::result::Result<T, SemanticError>;
@@ -59,31 +99,52 @@ struct Published {
     index: Snapshot<ExactIndex>,
 }
 
+#[derive(Default)]
 pub(super) struct Candidate {
     pub id: String,
     pub revision: String,
-    pub content_hash: Vec<u8>,
+    pub content_hash: Option<Vec<u8>>,
+    pub embedding: SearchEmbedding,
+}
+
+#[derive(Default)]
+pub(super) struct SearchEmbedding {
+    pub kind: EmbeddingKind,
+    pub distance: f32,
+    pub vector: Vec<f32>,
 }
 
 pub(super) struct SemanticIndex {
     worker: AiClient,
+    kind: EmbeddingKind,
     current: Current,
     search_slot: Arc<Semaphore>,
     task: JoinHandle<()>,
 }
 
 impl SemanticIndex {
-    pub fn start(data_root: &Path, worker: AiClient, progress: IndexingProgress) -> Self {
+    pub fn start(
+        data_root: &Path,
+        root: Arc<Root>,
+        worker: AiClient,
+        kind: EmbeddingKind,
+        progress: IndexingProgress,
+    ) -> Self {
         let current = Current::default();
-        progress.semantic(true, false);
+        if kind == EmbeddingKind::Text {
+            progress.semantic(kind, true, false);
+        }
         let task = tokio::spawn(run(
             data_root.join("state"),
+            root,
             worker.clone(),
+            kind,
             current.clone(),
             progress,
         ));
         Self {
             worker,
+            kind,
             current,
             search_slot: Arc::new(Semaphore::new(1)),
             task,
@@ -102,7 +163,8 @@ impl SemanticIndex {
             .map_err(|_| SemanticError::Unavailable)?
             .clone()
             .ok_or(SemanticError::Unavailable)?;
-        let embeddings = self.worker.embed(&[query]).await?;
+        let kind = self.kind;
+        let embeddings = self.worker.embed(kind, &[query]).await?;
         if !same_model(&published.model, published.dimensions, &embeddings, 1) {
             return Err(SemanticError::ModelChanged);
         }
@@ -111,16 +173,27 @@ impl SemanticIndex {
             let mut seen = HashSet::new();
             Ok(published
                 .index
-                .search(&embeddings.vectors[0], limit.clamp(1, 100))?
+                .search_with_vectors(&embeddings.vectors[0], limit.clamp(1, 100))?
                 .into_iter()
-                .take_while(|hit| hit.distance <= 1.0 - MIN_SIMILARITY)
-                .filter_map(|hit| {
+                .take_while(|(hit, _)| hit.distance <= 1.0 - kind.minimum_similarity())
+                .filter_map(|(hit, vector)| {
                     let source = hit.source;
-                    let (revision, content_hash) = source_identity(&source.revision)?;
-                    seen.insert(source.file_id.clone()).then_some(Candidate {
+                    let (revision, content_hash) = match kind {
+                        EmbeddingKind::Text => {
+                            let (revision, hash) = source_identity(&source.revision)?;
+                            (revision, Some(hash))
+                        }
+                        EmbeddingKind::Image => (source.revision.as_str(), None),
+                    };
+                    seen.insert(source.file_id.clone()).then(|| Candidate {
                         id: source.file_id,
                         revision: revision.to_owned(),
                         content_hash,
+                        embedding: SearchEmbedding {
+                            kind,
+                            distance: hit.distance,
+                            vector: vector.to_vec(),
+                        },
                     })
                 })
                 .collect())
@@ -135,25 +208,39 @@ impl Drop for SemanticIndex {
     }
 }
 
-async fn run(state: PathBuf, worker: AiClient, current: Current, progress: IndexingProgress) {
+async fn run(
+    state: PathBuf,
+    root: Arc<Root>,
+    worker: AiClient,
+    kind: EmbeddingKind,
+    current: Current,
+    progress: IndexingProgress,
+) {
     loop {
-        if let Err(error) = maintain(&state, &worker, &current, &progress).await {
-            progress.semantic(true, true);
-            tracing::debug!(%error, "semantic indexing will retry");
+        match maintain(&state, &root, &worker, kind, &current, &progress).await {
+            Ok(()) => sleep(MODEL_POLL).await,
+            Err(error) => {
+                progress.semantic_failed(kind);
+                tracing::debug!(%error, ?kind, "semantic indexing will retry");
+                sleep(RETRY).await;
+            }
         }
-        sleep(RETRY).await;
     }
 }
 
 async fn maintain(
     state: &Path,
+    root: &Arc<Root>,
     worker: &AiClient,
+    kind: EmbeddingKind,
     current: &Current,
     progress: &IndexingProgress,
 ) -> Result<()> {
-    let mut model = worker.health().await?;
-    progress.semantic(true, false);
-    let mut db = open(state.to_path_buf(), &model).await?;
+    let Some(mut model) = available_model(worker, kind, current, progress).await? else {
+        return Ok(());
+    };
+    progress.semantic(kind, true, false);
+    let mut db = open(state.to_path_buf(), &model, kind).await?;
     publish(&db, current).await?;
     let mut health_at = Instant::now() + MODEL_POLL;
     let mut publish_at = Instant::now() + SNAPSHOT_INTERVAL;
@@ -166,14 +253,16 @@ async fn maintain(
     let mut pass_generation = progress.document_generation();
     loop {
         if Instant::now() >= health_at {
-            let reported = worker.health().await?;
-            if (reported.model.as_str(), reported.dimensions)
-                != (model.model.as_str(), model.dimensions)
-            {
-                db = open(state.to_path_buf(), &reported).await?;
+            let Some(reported) = available_model(worker, kind, current, progress).await? else {
+                return Ok(());
+            };
+            if reported != model {
+                db = open(state.to_path_buf(), &reported, kind).await?;
                 model = reported;
                 publish(&db, current).await?;
                 dirty = false;
+                pass_failed = false;
+                previous_pass_failed = false;
             }
             health_at = Instant::now() + MODEL_POLL;
         }
@@ -191,17 +280,13 @@ async fn maintain(
             Duration::from_millis(150)
         };
         if let Some(job) = job {
-            progress.semantic(true, pass_failed || previous_pass_failed);
-            match worker.embed(&job.texts).await {
-                Ok(embeddings) => {
-                    if !same_model(&model.model, model.dimensions, &embeddings, job.texts.len()) {
-                        return Err(SemanticError::ModelChanged);
-                    }
-                    dirty |= with_db(&db, move |db| db.save(job, embeddings.vectors)).await?;
-                }
+            progress.semantic(kind, true, pass_failed || previous_pass_failed);
+            match process_job(&db, root, worker, &model, job).await {
+                Ok(changed) => dirty |= changed,
+                Err(error @ SemanticError::ModelChanged) => return Err(error),
                 Err(error) => {
                     pass_failed = true;
-                    tracing::debug!(%error, "document embedding will retry on the next scan");
+                    tracing::debug!(%error, ?kind, "file embedding will retry on the next scan");
                     wait = RETRY;
                 }
             }
@@ -217,11 +302,25 @@ async fn maintain(
         }
         let retrying = pass_failed || previous_pass_failed;
         if idle && !retrying {
-            progress.semantic_pass_complete(pass_generation);
+            progress.semantic_pass_complete(kind, pass_generation);
         }
-        progress.semantic(had_job || dirty || retrying, retrying);
+        progress.semantic(kind, had_job || dirty || retrying, retrying);
         sleep(wait).await;
     }
+}
+
+async fn available_model(
+    worker: &AiClient,
+    kind: EmbeddingKind,
+    current: &Current,
+    progress: &IndexingProgress,
+) -> Result<Option<EmbeddingModel>> {
+    let model = worker.health(kind).await?;
+    if model.is_none() {
+        *current.write().map_err(|_| SemanticError::Unavailable)? = None;
+        progress.semantic_disabled(kind);
+    }
+    Ok(model)
 }
 
 fn same_model(model: &str, dimensions: usize, embeddings: &Embeddings, count: usize) -> bool {
@@ -233,12 +332,16 @@ fn same_model(model: &str, dimensions: usize, embeddings: &Embeddings, count: us
             .all(|vector| vector.len() == dimensions)
 }
 
-async fn open(state: PathBuf, model: &EmbeddingModel) -> Result<Arc<Mutex<IndexDb>>> {
+async fn open(
+    state: PathBuf,
+    model: &EmbeddingModel,
+    kind: EmbeddingKind,
+) -> Result<Arc<Mutex<IndexDb>>> {
     let dimensions = model.dimensions;
     let model = model.model.clone();
     spawn_blocking(move || {
         Ok(Arc::new(Mutex::new(IndexDb::open(
-            &state, model, dimensions,
+            &state, model, dimensions, kind,
         )?)))
     })
     .await?
@@ -268,9 +371,113 @@ async fn publish(db: &Arc<Mutex<IndexDb>>, current: &Current) -> Result<()> {
 
 struct Job {
     id: String,
+    path: String,
     revision: String,
-    content_hash: Vec<u8>,
+    content_hash: Option<Vec<u8>>,
     texts: Vec<String>,
+    image_hash: Option<[u8; 32]>,
+}
+
+impl Job {
+    fn embedding_revision(&self) -> String {
+        self.content_hash.as_ref().map_or_else(
+            || self.revision.clone(),
+            |hash| derived_revision(&self.revision, hash),
+        )
+    }
+}
+
+async fn process_job(
+    db: &Arc<Mutex<IndexDb>>,
+    root: &Arc<Root>,
+    worker: &AiClient,
+    model: &EmbeddingModel,
+    job: Job,
+) -> Result<bool> {
+    if job.content_hash.is_some() {
+        let embeddings = worker.embed(EmbeddingKind::Text, &job.texts).await?;
+        if !same_model(&model.model, model.dimensions, &embeddings, job.texts.len()) {
+            return Err(SemanticError::ModelChanged);
+        }
+        return with_db(db, move |db| db.save(job, embeddings.vectors)).await;
+    }
+
+    let read_root = root.clone();
+    let (mut job, bytes) = spawn_blocking(move || {
+        let bytes = read_image(&read_root, &job)?;
+        Ok::<_, io::Error>((job, bytes))
+    })
+    .await??;
+    let embeddings = match bytes {
+        ImageRead::Stale => return Ok(false),
+        ImageRead::Unsupported => None,
+        ImageRead::Ready(bytes, digest) => {
+            job.image_hash = Some(digest);
+            worker.embed_image(bytes).await?
+        }
+    };
+    if embeddings
+        .as_ref()
+        .is_some_and(|result| !same_model(&model.model, model.dimensions, result, 1))
+    {
+        return Err(SemanticError::ModelChanged);
+    }
+    let root = root.clone();
+    with_db(db, move |db| {
+        if !root
+            .metadata(&job.path)
+            .is_ok_and(|entry| revision(&job.id, &entry) == job.revision)
+        {
+            return Ok(false);
+        }
+        match embeddings {
+            Some(result) => db.save(job, result.vectors),
+            None => {
+                db.reject_image(&job)?;
+                db.embeddings.remove_file(&job.id)?;
+                Ok(true)
+            }
+        }
+    })
+    .await
+}
+
+enum ImageRead {
+    Stale,
+    Unsupported,
+    Ready(Vec<u8>, [u8; 32]),
+}
+
+fn read_image(root: &Root, job: &Job) -> io::Result<ImageRead> {
+    let before = match root.metadata(&job.path) {
+        Ok(entry) => entry,
+        Err(error) if arcdos_filesystem::omitted_entry(&error) => return Ok(ImageRead::Stale),
+        Err(error) => return Err(error),
+    };
+    if before.kind != Kind::File || revision(&job.id, &before) != job.revision {
+        return Ok(ImageRead::Stale);
+    }
+    if !(1..=MAX_IMAGE_BYTES).contains(&before.size) {
+        return Ok(ImageRead::Unsupported);
+    }
+    let file = match root.open_file(&job.path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            return Ok(ImageRead::Unsupported);
+        }
+        Err(error) if arcdos_filesystem::omitted_entry(&error) => return Ok(ImageRead::Stale),
+        Err(error) => return Err(error),
+    };
+    if Entry::from_file(&file)? != before {
+        return Ok(ImageRead::Stale);
+    }
+    let mut bytes = Vec::new();
+    (&file).take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != before.size || Entry::from_file(&file)? != before {
+        return Ok(ImageRead::Stale);
+    }
+    let digest = Sha256::digest(&bytes).into();
+    Ok(ImageRead::Ready(bytes, digest))
 }
 
 // Derived text can change after an extractor upgrade without changing the source
@@ -292,24 +499,35 @@ struct IndexDb {
     model_key: String,
     model: Model,
     dimensions: usize,
+    kind: EmbeddingKind,
     after: String,
     prune_after: String,
 }
 
 impl IndexDb {
-    fn open(state: &Path, model_key: String, dimensions: usize) -> Result<Self> {
-        let model = Model::new(&model_key, MODEL_VERSION, dimensions)?;
+    fn open(
+        state: &Path,
+        model_key: String,
+        dimensions: usize,
+        kind: EmbeddingKind,
+    ) -> Result<Self> {
+        let model = Model::new(&model_key, kind.model_version(), dimensions)?;
+        let (mode, filename) = match kind {
+            EmbeddingKind::Text => (OpenFlags::SQLITE_OPEN_READ_ONLY, "semantic.db"),
+            EmbeddingKind::Image => (OpenFlags::SQLITE_OPEN_READ_WRITE, "image-semantic.db"),
+        };
         let catalog = Connection::open_with_flags(
             state.join("metadata.db"),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         catalog.busy_timeout(Duration::from_millis(250))?;
         Ok(Self {
             catalog,
-            embeddings: EmbeddingStore::open(&state.join("semantic.db"))?,
+            embeddings: EmbeddingStore::open(&state.join(filename))?,
             model_key,
             model,
             dimensions,
+            kind,
             after: String::new(),
             prune_after: String::new(),
         })
@@ -319,9 +537,8 @@ impl IndexDb {
         let pruned = self.prune()?;
         let mut page = self.catalog.prepare_cached(
             "SELECT s.entry_id, s.revision,
-                    (e.area=0 AND e.path=s.indexed_path AND s.indexed_revision=s.revision
-                     AND s.content_sha256 IS NOT NULL) IS TRUE,
-                    s.content_sha256
+                    (e.area=0 AND e.path=s.indexed_path AND s.indexed_revision=s.revision) IS TRUE,
+                    s.content_sha256, e.path, s.extension
              FROM search_state s JOIN entries e ON e.id=s.entry_id
              WHERE s.entry_id>?1 ORDER BY s.entry_id LIMIT ?2",
         )?;
@@ -333,18 +550,42 @@ impl IndexDb {
             if !row.get::<_, bool>(2)? {
                 continue;
             }
-            let revision: String = row.get(1)?;
-            let content_hash: Vec<u8> = row.get(3)?;
-            if content_hash.len() != 32 {
+            let content_hash: Option<Vec<u8>> = row.get(3)?;
+            if content_hash.as_ref().is_some_and(|hash| hash.len() != 32) {
                 return Err(SemanticError::Unavailable);
             }
-            let derived = derived_revision(&revision, &content_hash);
+            let eligible = match self.kind {
+                EmbeddingKind::Text => content_hash.is_some(),
+                EmbeddingKind::Image => {
+                    content_hash.is_none() && image_extension(&row.get::<_, String>(5)?)
+                }
+            };
+            if !eligible {
+                continue;
+            }
+            let mut job = Job {
+                id: self.after.clone(),
+                path: row.get(4)?,
+                revision: row.get(1)?,
+                content_hash,
+                texts: Vec::new(),
+                image_hash: None,
+            };
             if self
                 .embeddings
-                .file_revision(&self.model, &self.after)?
+                .file_revision(&self.model, &job.id)?
                 .as_deref()
-                == Some(derived.as_str())
+                == Some(job.embedding_revision().as_str())
             {
+                continue;
+            }
+            if self.kind == EmbeddingKind::Image {
+                let rejected = self.catalog.prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM rejected_images WHERE entry_id=?1 AND revision=?2 AND model=?3)"
+                )?.query_row(params![job.id, job.revision, self.rejection_model()], |row| row.get::<_, bool>(0))?;
+                if !rejected {
+                    return Ok((Some(job), pruned, false));
+                }
                 continue;
             }
             let text: Option<String> = self
@@ -356,27 +597,18 @@ impl IndexDb {
                 )?
                 .query_row(
                     params![
-                        self.after,
-                        revision,
+                        job.id,
+                        job.revision,
                         (CHUNK_CHARS * MAX_CHUNKS) as i64,
-                        content_hash
+                        job.content_hash
                     ],
                     |row| row.get(0),
                 )
                 .optional()?;
             let Some(text) = text else { continue };
-            let texts = chunks(&text);
-            if !texts.is_empty() {
-                return Ok((
-                    Some(Job {
-                        id: self.after.clone(),
-                        revision,
-                        content_hash,
-                        texts,
-                    }),
-                    pruned,
-                    false,
-                ));
+            job.texts = chunks(&text);
+            if !job.texts.is_empty() {
+                return Ok((Some(job), pruned, false));
             }
         }
         if count < PAGE {
@@ -385,54 +617,93 @@ impl IndexDb {
         Ok((None, pruned, count < PAGE))
     }
 
-    fn save(&mut self, job: Job, vectors: Vec<Vec<f32>>) -> Result<bool> {
-        let current: bool = self
+    fn is_current(&self, job: &Job) -> Result<bool> {
+        Ok(self
             .catalog
             .prepare_cached(
                 "SELECT EXISTS (
                 SELECT 1 FROM search_state s JOIN entries e ON e.id=s.entry_id
-                WHERE s.entry_id=?1 AND e.area=0 AND e.path=s.indexed_path
-                  AND s.revision=?2 AND s.indexed_revision=?2 AND s.content_sha256=?3
+                WHERE s.entry_id=?1 AND e.area=0 AND e.path=s.indexed_path AND e.path=?4
+                  AND s.revision=?2 AND s.indexed_revision=?2 AND s.content_sha256 IS ?3
             )",
             )?
-            .query_row(params![job.id, job.revision, job.content_hash], |row| {
-                row.get(0)
-            })?;
-        if !current {
+            .query_row(
+                params![job.id, job.revision, job.content_hash, job.path],
+                |row| row.get(0),
+            )?)
+    }
+
+    fn rejection_model(&self) -> String {
+        format!("{}:{}", self.model_key, self.kind.model_version())
+    }
+
+    fn reject_image(&self, job: &Job) -> Result<()> {
+        self.catalog.execute(
+            "INSERT INTO rejected_images (entry_id, revision, model)
+             SELECT s.entry_id, s.revision, ?3 FROM search_state s JOIN entries e ON e.id=s.entry_id
+             WHERE s.entry_id=?1 AND s.revision=?2 AND s.indexed_revision=?2
+               AND e.area=0 AND e.path=?4 AND e.path=s.indexed_path
+             ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision, model=excluded.model",
+            params![job.id, job.revision, self.rejection_model(), job.path],
+        )?;
+        Ok(())
+    }
+
+    fn save(&mut self, job: Job, vectors: Vec<Vec<f32>>) -> Result<bool> {
+        if !self.is_current(&job)? {
             return Ok(false);
         }
-        let chunks: Vec<_> = job
-            .texts
+        let hashes: Vec<[u8; 32]> = match job.image_hash {
+            Some(hash) => vec![hash],
+            None => job
+                .texts
+                .iter()
+                .map(|text| Sha256::digest(text.as_bytes()).into())
+                .collect(),
+        };
+        let chunks: Vec<_> = hashes
             .iter()
             .zip(&vectors)
             .enumerate()
-            .map(|(position, (text, vector))| Chunk {
+            .map(|(position, (hash, vector))| Chunk {
                 position: position as u32,
-                content_hash: Sha256::digest(text.as_bytes()).into(),
+                content_hash: *hash,
                 embedding: vector,
             })
             .collect();
-        self.embeddings.replace_file(
-            &self.model,
-            &job.id,
-            &derived_revision(&job.revision, &job.content_hash),
-            &chunks,
-        )?;
+        self.embeddings
+            .replace_file(&self.model, &job.id, &job.embedding_revision(), &chunks)?;
         Ok(true)
     }
 
     fn prune(&mut self) -> Result<bool> {
         let ids = self.embeddings.file_ids_after(&self.prune_after, PAGE)?;
-        let mut query = self.catalog.prepare_cached(
-            "SELECT EXISTS (
+        let sql = match self.kind {
+            EmbeddingKind::Text => {
+                "SELECT EXISTS (
                 SELECT 1 FROM entries e LEFT JOIN search_state s ON s.entry_id=e.id
                 WHERE e.id=?1 AND e.area=0
                   AND NOT (s.indexed_revision=s.revision AND s.content_sha256 IS NULL) IS TRUE
-             )",
-        )?;
+             )"
+            }
+            EmbeddingKind::Image => {
+                "SELECT CASE WHEN s.indexed_revision=s.revision AND s.indexed_path=e.path
+                             THEN s.extension ELSE NULL END
+                 FROM entries e LEFT JOIN search_state s ON s.entry_id=e.id
+                 WHERE e.id=?1 AND e.area=0"
+            }
+        };
+        let mut query = self.catalog.prepare_cached(sql)?;
         let mut changed = false;
         for id in &ids {
-            if !query.query_row([id], |row| row.get::<_, bool>(0))? {
+            let keep = match self.kind {
+                EmbeddingKind::Text => query.query_row([id], |row| row.get::<_, bool>(0))?,
+                EmbeddingKind::Image => query
+                    .query_row([id], |row| row.get::<_, Option<String>>(0))
+                    .optional()?
+                    .is_some_and(|extension| extension.as_deref().is_none_or(image_extension)),
+            };
+            if !keep {
                 self.embeddings.remove_file(id)?;
                 changed = true;
             }
@@ -506,7 +777,8 @@ mod tests {
         };
         index_document();
 
-        let mut db = IndexDb::open(&state, "test-model".to_owned(), 2).unwrap();
+        let mut db =
+            IndexDb::open(&state, "test-model".to_owned(), 2, EmbeddingKind::Text).unwrap();
         let first = db.next().unwrap().0.unwrap();
         assert_eq!(first.texts, ["orchard"]);
         let id = first.id.clone();
@@ -514,7 +786,8 @@ mod tests {
         assert!(db.save(first, vec![vec![1.0, 0.0]]).unwrap());
         drop(db);
 
-        let mut db = IndexDb::open(&state, "test-model".to_owned(), 2).unwrap();
+        let mut db =
+            IndexDb::open(&state, "test-model".to_owned(), 2, EmbeddingKind::Text).unwrap();
         assert!(db.next().unwrap().0.is_none());
         assert!(
             db.embeddings
@@ -538,7 +811,8 @@ mod tests {
             .semantic_hits(vec![Candidate {
                 id: id.clone(),
                 revision: first_revision.clone(),
-                content_hash: Sha256::digest(b"orchard").to_vec(),
+                content_hash: Some(Sha256::digest(b"orchard").to_vec()),
+                ..Default::default()
             }])
             .unwrap();
         assert_eq!(hits[0].path, "notes.txt");
@@ -554,7 +828,8 @@ mod tests {
                 .semantic_hits(vec![Candidate {
                     id: id.clone(),
                     revision: first_revision,
-                    content_hash: Sha256::digest(b"orchard").to_vec(),
+                    content_hash: Some(Sha256::digest(b"orchard").to_vec()),
+                    ..Default::default()
                 }])
                 .unwrap()
                 .is_empty()
@@ -609,7 +884,8 @@ mod tests {
             tx.commit().unwrap();
         };
         publish_text("original extracted orchard");
-        let mut db = IndexDb::open(&state, "test-model".to_owned(), 2).unwrap();
+        let mut db =
+            IndexDb::open(&state, "test-model".to_owned(), 2, EmbeddingKind::Text).unwrap();
         let first = db.next().unwrap().0.unwrap();
         assert_eq!(first.revision, revision);
         assert!(db.save(first, vec![vec![1.0, 0.0]]).unwrap());
@@ -631,7 +907,8 @@ mod tests {
                 .semantic_hits(vec![Candidate {
                     id: id.clone(),
                     revision: old_revision.to_owned(),
-                    content_hash: old_hash,
+                    content_hash: Some(old_hash),
+                    ..Default::default()
                 }])
                 .unwrap()
                 .is_empty()
@@ -663,13 +940,15 @@ mod tests {
             .semantic_hits(vec![Candidate {
                 id,
                 revision: source.to_owned(),
-                content_hash,
+                content_hash: Some(content_hash),
+                ..Default::default()
             }])
             .unwrap();
         assert_eq!(hits[0].entry.revision, revision);
 
         drop(db);
-        let mut resumed = IndexDb::open(&state, "test-model".to_owned(), 2).unwrap();
+        let mut resumed =
+            IndexDb::open(&state, "test-model".to_owned(), 2, EmbeddingKind::Text).unwrap();
         assert!(resumed.next().unwrap().0.is_none());
     }
 

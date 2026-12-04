@@ -16,8 +16,8 @@ use uuid::Uuid;
 use super::{
     Error, Result,
     catalog::{Action, Area, Catalog, Change, Identity, Intent, Location, Origin, Record},
-    index::{self, Document, Job},
-    semantic::Candidate,
+    index::{self, Document, Job, SearchFilter},
+    semantic::{Candidate, SearchEmbedding},
 };
 
 const DEFAULT_PAGE_SIZE: usize = 100;
@@ -59,6 +59,7 @@ pub(super) struct SearchHit {
     pub entry: Resource,
     pub path: String,
     pub tags: Vec<String>,
+    pub embedding: Option<SearchEmbedding>,
 }
 
 pub(super) struct CopyJob {
@@ -251,8 +252,29 @@ impl Store {
         self.catalog.changes(after, page_limit(size)?)
     }
 
-    pub fn search(&self, expression: &str, limit: usize) -> Result<(Vec<SearchHit>, bool)> {
-        let candidates = index::candidates(self.catalog.connection(), expression, 4 * (limit + 1))?;
+    pub fn search_folder_prefix(&self, folder_id: &str) -> Result<String> {
+        if folder_id.is_empty() {
+            return Ok(String::new());
+        }
+        let folder = self.directory(folder_id)?;
+        if folder.trashed() {
+            return Err(Error::Invalid("search folder is in the trash"));
+        }
+        Ok(folder.location.child("").path)
+    }
+
+    pub fn search(
+        &self,
+        expression: &str,
+        filters: &SearchFilter,
+        limit: usize,
+    ) -> Result<(Vec<SearchHit>, bool)> {
+        let candidates = index::candidates(
+            self.catalog.connection(),
+            expression,
+            filters,
+            4 * (limit + 1),
+        )?;
         let mut hits = Vec::new();
         for candidate in candidates {
             let Some(entry) = self.current_search_entry(&candidate.id, &candidate.revision)? else {
@@ -273,7 +295,7 @@ impl Store {
         let mut current_content = self.catalog.connection().prepare_cached(
             "SELECT EXISTS (
                 SELECT 1 FROM search_state WHERE entry_id=?1 AND revision=?2
-                AND indexed_revision=?2 AND indexed_path=?3 AND content_sha256=?4
+                AND indexed_revision=?2 AND indexed_path=?3 AND content_sha256 IS ?4
             )",
         )?;
         let mut hits = Vec::new();
@@ -289,7 +311,9 @@ impl Store {
                     |row| row.get::<_, bool>(0),
                 )?
             {
-                hits.push(self.search_hit(entry)?);
+                let mut hit = self.search_hit(entry)?;
+                hit.embedding = Some(candidate.embedding);
+                hits.push(hit);
             }
         }
         Ok(hits)
@@ -309,6 +333,7 @@ impl Store {
             tags: index::tags(self.catalog.connection(), &entry.id)?,
             path: entry.location.path.clone(),
             entry,
+            embedding: None,
         })
     }
 
@@ -1061,14 +1086,28 @@ mod tests {
         .unwrap();
         store.write_index_batch(batch).unwrap();
         let original = index::search_expression("original").unwrap();
-        assert_eq!(store.search(&original, 10).unwrap().0.len(), 1);
+        assert_eq!(
+            store
+                .search(&original, &SearchFilter::default(), 10)
+                .unwrap()
+                .0
+                .len(),
+            1
+        );
         let pending = store.index_jobs(24).unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].path, changed_path);
         assert_ne!(pending[0].revision, old_revision);
         store.write_index_batch(read_batch()).unwrap();
         let replacement = index::search_expression("replacement").unwrap();
-        assert_eq!(store.search(&replacement, 10).unwrap().0.len(), 1);
+        assert_eq!(
+            store
+                .search(&replacement, &SearchFilter::default(), 10)
+                .unwrap()
+                .0
+                .len(),
+            1
+        );
         assert!(store.index_jobs(24).unwrap().is_empty());
     }
 

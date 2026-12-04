@@ -4,6 +4,8 @@ For a Proxmox VM, start with the [Cloudflare Access guide](cloudflare-tunnel.md)
 
 For prebuilt images and a downloadable deployment bundle, use [GitHub releases](releases.md). The bundle preserves the same tunnel, data and optional worker configuration while avoiding builds on the VM.
 
+Add [password-protected storage and additional local drives](workspaces.md) with the optional workspace overlay. Disk usage is displayed in the sidebar. Cloud storage connections are deferred.
+
 The tunnel stack binds to loopback. Add `deploy/compose.testing.yml` explicitly to disable authentication and use separate synthetic test storage. Remove that overlay to enable your configured Cloudflare authentication.
 
 The development image runs in Linux containers. Build and run it with Docker Compose from the repository root.

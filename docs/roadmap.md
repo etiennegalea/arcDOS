@@ -2,7 +2,7 @@
 
 ## Current focus
 
-Cloudflare Access is the implemented authentication path. Authentik is shelved, and the existing Android login needs a replacement before it can connect to the main server. The local semantic-search worker is running on the Proxmox VM. The current focus is M6.2: add bounded content extraction for PDF, DOCX, and XLSX files, then validate it alongside the existing search worker. This scope uses local extraction and document/query embeddings. It does not include an LLM, text generation, or chat. OCR, image/video indexing, document chat, and AI-proposed changes remain deferred.
+Cloudflare Access is the implemented authentication path. Authentik is shelved, and the existing Android login needs a replacement before it can connect to the main server. The local text semantic-search worker is running on the Proxmox VM. Bounded PDF, DOCX, and XLSX extraction and optional visual image search are implemented. Their deployment acceptance is pending. OCR, video indexing, document chat, and AI-proposed changes remain deferred.
 
 The status notes below distinguish implementation from deployment acceptance. Each deployment still needs its own authentication, resource, and recovery checks.
 
@@ -27,6 +27,7 @@ Exit when the essential operations pass backend-only tests for symlink races, Un
 - [x] Use `/files` as the landing page, opaque folder routes, and `/status/` for health information.
 - [x] Provide file/folder details in a right drawer, background drag selection, and exact folder totals with selected counts.
 - [x] Expose the rubbish bin with restore and restart-safe automatic cleanup after 30 days.
+- Add explicitly configured local workspaces, password-protected private storage, and per-filesystem usage indicators. Cloud provider connections are deferred at the user's request.
 
 - Build accessible responsive browsing, breadcrumbs and history, sorting, filtering, multi-selection, keyboard actions, and drag-and-drop.
 - Add upload progress, file previews, recent files, favorites, and trash management.
@@ -104,9 +105,15 @@ Exit when a user can ask questions about their indexed documents, open supportin
 ### M6.4 · Confirmed changes and later media work (deferred)
 
 - Represent AI-proposed file changes as data. Require explicit user confirmation before server-side validation, execution, and auditing.
-- Add OCR and photo indexing, a separate face subsystem, and file relationship visualization in later increments with their own acceptance checks.
+- Add OCR, video indexing, and a separate face subsystem in later increments with their own acceptance checks.
 
-The current deployment target adds M6.2 document content search to the M6.1 baseline: useful local semantic search, independent keyword search, and uninterrupted file operations during worker outages. Future chat and mutation increments require a separate scope decision before implementation.
+### M6.5 · Image search and result relationships
+
+- [x] Match descriptions against supported raster images with optional local CLIP encoders and a separately versioned image index.
+- [x] Show an interactive graph of semantic results with query distances and links between related files.
+- [ ] Enable the pinned CLIP models on the target VM and record retrieval quality, CPU and RAM usage, and keyword fallback during worker outages.
+
+[Image search setup](deployment/local-ai.md#enable-image-search)
 
 ## M7 · Docker and Proxmox
 

@@ -14,7 +14,7 @@ use buffa::Message;
 
 use axum::{
     Json, Router,
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     http::{HeaderMap, Request, StatusCode, header},
     routing::{get, post},
 };
@@ -277,6 +277,10 @@ async fn search_with_mode(
     if let Some(enabled) = semantic_enabled {
         payload["semanticEnabled"] = enabled.into();
     }
+    search_json(app, payload, authorized).await
+}
+
+async fn search_json(app: &Router, payload: Value, authorized: bool) -> (StatusCode, Value) {
     let mut request = Request::post(SEARCH)
         .header(header::CONTENT_TYPE, "application/json")
         .header("connect-protocol-version", "1");
@@ -291,6 +295,145 @@ async fn search_with_mode(
     let (parts, body) = response.into_parts();
     let bytes = to_bytes(body, 64 * 1024).await.unwrap();
     (parts.status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn visual_search_links_current_image_matches_and_respects_filters() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let worker = AiClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        AI_TOKEN,
+    )
+    .unwrap();
+    let invalid_reads = Arc::new(AtomicUsize::new(0));
+    let worker_invalid_reads = invalid_reads.clone();
+    let fake = Router::new()
+        .route(
+            "/healthz",
+            get(|headers: HeaderMap| async move {
+                verify_worker_token(&headers);
+                Json(json!({
+                    "ready": true,
+                    "embedding": {"model": "words@1", "dimensions": 2},
+                    "image_embedding": {"model": "pixels@1", "dimensions": 2}
+                }))
+            }),
+        )
+        .route(
+            "/v1/embed",
+            post(|headers: HeaderMap, Json(_): Json<Value>| async move {
+                verify_worker_token(&headers);
+                Json(json!({"model":"words@1","vectors":[[1.0,0.0]]}))
+            }),
+        )
+        .route(
+            "/v1/embed-image-query",
+            post(|headers: HeaderMap, Json(_): Json<Value>| async move {
+                verify_worker_token(&headers);
+                Json(json!({"model":"pixels@1","vectors":[[1.0,0.0]]}))
+            }),
+        )
+        .route(
+            "/v1/embed-image",
+            post(move |headers: HeaderMap, body: Bytes| {
+                let invalid_reads = worker_invalid_reads.clone();
+                async move {
+                    verify_worker_token(&headers);
+                    assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+                    let vector = match body.as_ref() {
+                        b"first synthetic raster" => [1.0, 0.0],
+                        b"second synthetic raster" => [0.8, 0.6],
+                        _ => {
+                            invalid_reads.fetch_add(1, Ordering::SeqCst);
+                            return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({})));
+                        }
+                    };
+                    (
+                        StatusCode::OK,
+                        Json(json!({"model":"pixels@1","vectors":[vector]})),
+                    )
+                }
+            }),
+        );
+    let service = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+
+    let fixture = tempdir().unwrap();
+    let data = fixture.path().join("data");
+    let web = fixture.path().join("web");
+    let token_file = fixture.path().join("token");
+    let files = data.join("files");
+    fs::create_dir_all(&files).unwrap();
+    for (name, contents) in [
+        ("abc.png", "first synthetic raster"),
+        ("def.webp", "second synthetic raster"),
+        ("broken.jpg", "invalid bytes"),
+        ("notes.txt", "a synthetic text file"),
+    ] {
+        fs::write(files.join(name), contents).unwrap();
+    }
+    fs::write(&token_file, FILE_TOKEN).unwrap();
+    let access = Access::development(&web, &data, &token_file).unwrap();
+    let app = router(
+        router_with_worker(&web, &data, Some(worker)).unwrap(),
+        access,
+    );
+
+    let query = "red sailboat";
+    assert_eq!(search(&app, query, false).await.0, StatusCode::UNAUTHORIZED);
+    let all = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let response = search_binary(&app, query, None).await;
+            if response.hits.len() == 3 && invalid_reads.load(Ordering::SeqCst) != 0 {
+                break response;
+            }
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+    })
+    .await
+    .expect("expected image and text embeddings");
+    let png = all.hits.iter().find(|hit| hit.path == "abc.png").unwrap();
+    let webp = all.hits.iter().find(|hit| hit.path == "def.webp").unwrap();
+    assert_eq!(png.semantic_distance, Some(0.0));
+    assert!(webp.semantic_distance.unwrap() > 0.1);
+    assert_eq!(all.links.len(), 1);
+    let link = &all.links[0];
+    assert_eq!(link.source_id, png.entry.entry_id);
+    assert_eq!(link.target_id, webp.entry.entry_id);
+    assert!((link.similarity - 0.8).abs() < 0.001);
+    assert_eq!(invalid_reads.load(Ordering::SeqCst), 1);
+    assert!(
+        search_binary(&app, query, Some(false))
+            .await
+            .hits
+            .is_empty()
+    );
+
+    let (_, filtered) = search_json(
+        &app,
+        json!({"query":query,"filters":{"extensions":["webp"]}}),
+        true,
+    )
+    .await;
+    assert_eq!(filtered["hits"][0]["path"], "def.webp");
+    assert_eq!(filtered["hits"].as_array().unwrap().len(), 1);
+    assert!(filtered["links"].as_array().is_none_or(Vec::is_empty));
+
+    fs::write(files.join("abc.png"), "changed raster revision").unwrap();
+    let (_, stale) = search(&app, query, true).await;
+    assert!(
+        stale["hits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|hit| hit["path"] != "abc.png")
+    );
+    assert!(stale["links"].as_array().is_none_or(Vec::is_empty));
+
+    service.abort();
+    let _ = service.await;
+    let (_, keyword) = search(&app, "broken", true).await;
+    assert_eq!(keyword["hits"][0]["path"], "broken.jpg");
+    assert!(keyword["hits"][0]["semanticDistance"].is_null());
 }
 
 fn verify_worker_token(headers: &HeaderMap) {

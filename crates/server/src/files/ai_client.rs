@@ -4,10 +4,13 @@ use reqwest::{Client, Response, Url, header};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
+use super::semantic::EmbeddingKind;
+
 const MAX_TEXTS: usize = 16;
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DIMENSIONS: usize = 4096;
+pub(super) const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum AiError {
@@ -26,9 +29,10 @@ pub(super) struct AiClient {
     http: Client,
     origin: Url,
     embed_slot: Arc<Semaphore>,
+    image_slot: Arc<Semaphore>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 pub(super) struct EmbeddingModel {
     pub model: String,
     pub dimensions: usize,
@@ -38,6 +42,7 @@ pub(super) struct EmbeddingModel {
 struct Health {
     ready: bool,
     embedding: EmbeddingModel,
+    image_embedding: Option<EmbeddingModel>,
 }
 
 #[derive(Deserialize)]
@@ -94,22 +99,32 @@ impl AiClient {
             http,
             origin,
             embed_slot: Arc::new(Semaphore::new(1)),
+            image_slot: Arc::new(Semaphore::new(1)),
         })
     }
 
-    pub async fn health(&self) -> Result<EmbeddingModel, AiError> {
+    pub async fn health(&self, kind: EmbeddingKind) -> Result<Option<EmbeddingModel>, AiError> {
         let response = self.http.get(self.endpoint("/healthz")).send().await;
         let health: Health = parse(response, 4096).await?;
+        let model = match kind {
+            EmbeddingKind::Text => Some(health.embedding),
+            EmbeddingKind::Image => health.image_embedding,
+        };
         if !health.ready
-            || !valid_model(&health.embedding.model)
-            || !(1..=MAX_DIMENSIONS).contains(&health.embedding.dimensions)
+            || model.as_ref().is_some_and(|model| {
+                !valid_model(&model.model) || !(1..=MAX_DIMENSIONS).contains(&model.dimensions)
+            })
         {
             return Err(AiError::InvalidResponse);
         }
-        Ok(health.embedding)
+        Ok(model)
     }
 
-    pub async fn embed(&self, texts: &[String]) -> Result<Embeddings, AiError> {
+    pub async fn embed(
+        &self,
+        kind: EmbeddingKind,
+        texts: &[String],
+    ) -> Result<Embeddings, AiError> {
         if !(1..=MAX_TEXTS).contains(&texts.len()) {
             return Err(AiError::InvalidInput);
         }
@@ -118,30 +133,55 @@ impl AiClient {
         if body.len() > MAX_REQUEST_BYTES {
             return Err(AiError::InvalidInput);
         }
+        let (_slot, path) = match kind {
+            EmbeddingKind::Text => (
+                self.embed_slot
+                    .try_acquire()
+                    .map_err(|_| AiError::Unavailable)?,
+                "/v1/embed",
+            ),
+            EmbeddingKind::Image => (
+                self.image_slot
+                    .acquire()
+                    .await
+                    .map_err(|_| AiError::Unavailable)?,
+                "/v1/embed-image-query",
+            ),
+        };
+        let response = self.post(path, "application/json", body).await;
+        validate_embeddings(parse(response, MAX_RESPONSE_BYTES).await?, texts.len())
+    }
+
+    pub async fn embed_image(&self, bytes: Vec<u8>) -> Result<Option<Embeddings>, AiError> {
+        if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+            return Err(AiError::InvalidInput);
+        }
         let _slot = self
-            .embed_slot
+            .image_slot
             .try_acquire()
             .map_err(|_| AiError::Unavailable)?;
         let response = self
-            .http
-            .post(self.endpoint("/v1/embed"))
-            .header(header::CONTENT_TYPE, "application/json")
+            .post("/v1/embed-image", "application/octet-stream", bytes)
+            .await
+            .map_err(|_| AiError::Unavailable)?;
+        if response.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
+            return Ok(None);
+        }
+        validate_embeddings(parse(Ok(response), MAX_RESPONSE_BYTES).await?, 1).map(Some)
+    }
+
+    async fn post(
+        &self,
+        path: &str,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> Result<Response, reqwest::Error> {
+        self.http
+            .post(self.endpoint(path))
+            .header(header::CONTENT_TYPE, content_type)
             .body(body)
             .send()
-            .await;
-        let output: Embeddings = parse(response, MAX_RESPONSE_BYTES).await?;
-        if !valid_model(&output.model)
-            || output.vectors.len() != texts.len()
-            || output.vectors.iter().any(|vector| {
-                !(1..=MAX_DIMENSIONS).contains(&vector.len())
-                    || vector.len() != output.vectors[0].len()
-                    || vector.iter().any(|value| !value.is_finite())
-                    || vector.iter().all(|value| *value == 0.0)
-            })
-        {
-            return Err(AiError::InvalidResponse);
-        }
-        Ok(output)
+            .await
     }
 
     fn endpoint(&self, path: &str) -> Url {
@@ -149,6 +189,21 @@ impl AiClient {
         url.set_path(path);
         url
     }
+}
+
+fn validate_embeddings(output: Embeddings, count: usize) -> Result<Embeddings, AiError> {
+    if !valid_model(&output.model)
+        || output.vectors.len() != count
+        || output.vectors.iter().any(|vector| {
+            !(1..=MAX_DIMENSIONS).contains(&vector.len())
+                || vector.len() != output.vectors[0].len()
+                || vector.iter().any(|value| !value.is_finite())
+                || vector.iter().all(|value| *value == 0.0)
+        })
+    {
+        return Err(AiError::InvalidResponse);
+    }
+    Ok(output)
 }
 
 fn valid_model(model: &str) -> bool {

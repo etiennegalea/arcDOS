@@ -4,7 +4,8 @@
   import { page } from '$app/state';
   import { onMount, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
+  import ThemeControl from '../ThemeControl.svelte';
+  import { EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
   import { fileError, requireEntry, rpcOptions, type FileClient } from './client';
   import { Drive, locationFrom, viewEntries, type Section, type Sort } from './drive.svelte';
   import Entries from './Entries.svelte';
@@ -12,8 +13,9 @@
   import IndexingStatus from './IndexingStatus.svelte';
   import Preview from './Preview.svelte';
   import { loadThumbnail } from './preview';
-  import SearchResults from './SearchResults.svelte';
+  import SearchDialog from './SearchDialog.svelte';
   import TransferPanel from './TransferPanel.svelte';
+  import WorkspaceStorage from './WorkspaceStorage.svelte';
   import { createTransferQueue, type TransferJob } from './transfers';
 
   const drive = new Drive();
@@ -30,7 +32,7 @@
 
   let token = $state('');
   let filter = $state('');
-  let search = $state('');
+  let searchOpen = $state(false);
   let semanticEnabled = $state(true);
   let sort = $state<Sort>('default');
   let selected = $state.raw<ReadonlySet<string>>(new Set());
@@ -44,9 +46,10 @@
   let operationBusy = $state(false);
   let notice = $state('');
   let warning = $state('');
-  let searchInput = $state<HTMLInputElement>();
   let fileInput = $state<HTMLInputElement>();
   let jobs = $state.raw<readonly TransferJob[]>([]);
+  let activeWorkspace = $state.raw<Workspace | undefined>();
+  let storagePanel = $state<{ lock(): void }>();
   let activeOperation: AbortController | undefined;
   let inspectTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -56,10 +59,9 @@
   });
 
   const section = $derived(drive.location.section);
-  const searchTerm = $derived(search.trim());
   const account = $derived(drive.session?.mode === 'cloudflare' ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
-    ? drive.folder?.name || 'My files'
+    ? drive.folder?.name || activeWorkspace?.name || 'My files'
     : sections.find((item) => item.id === section)?.label ?? 'My files');
   const favorites = $derived(new Set(drive.favorites));
   const lookup = $derived(new Map(drive.entries.map((entry) => [entry.entryId, entry])));
@@ -74,9 +76,14 @@
   const pageOptions = $derived(sort === 'default' && section === 'recent' ? 'Recently opened' : 'Name A–Z');
 
   onMount(() => {
+    drive.onWorkspaceLocked = () => {
+      storagePanel?.lock();
+      if (activeWorkspace?.secure) void chooseWorkspace();
+    };
     drive.initialize();
     void drive.loadSession();
     return () => {
+      drive.onWorkspaceLocked = undefined;
       drive.disconnect();
       clearWorkspace();
     };
@@ -84,15 +91,26 @@
 
   $effect(() => {
     if (!drive.client) {
-      untrack(clearWorkspace);
+      untrack(() => { clearWorkspace(); activeWorkspace = undefined; });
       return;
     }
     const url = page.shallow?.url ?? page.url;
+    const workspaceId = url.searchParams.get('workspace') ?? '';
+    if ((workspaceId && workspaceId !== activeWorkspace?.workspaceId)
+      || (!workspaceId && activeWorkspace && !activeWorkspace.defaultWorkspace)) {
+      untrack(() => {
+        clearWorkspace();
+        drive.entries = [];
+        drive.folder = null;
+        drive.breadcrumbs = [];
+      });
+      return;
+    }
     untrack(() => {
       clearTimeout(inspectTimer);
       clearSelection();
       filter = '';
-      search = '';
+      searchOpen = false;
       preview = null;
       notice = '';
       warning = '';
@@ -118,7 +136,7 @@
     queue.dispose();
     clearSelection();
     token = '';
-    search = '';
+    searchOpen = false;
     clipboard = null;
     preview = null;
     dialog = null;
@@ -127,14 +145,32 @@
     warning = '';
   }
 
+  async function chooseWorkspace(workspace?: Workspace, sessionToken?: string, updateUrl = true) {
+    if (activeWorkspace?.workspaceId === workspace?.workspaceId) return;
+    clearWorkspace();
+    activeWorkspace = workspace;
+    drive.selectWorkspace(workspace, sessionToken);
+    if (updateUrl) {
+      const url = new URL(resolve('files/'), window.location.origin);
+      if (workspace && !workspace.defaultWorkspace) url.searchParams.set('workspace', workspace.workspaceId);
+      // The path is resolved above, before URLSearchParams adds workspace context.
+      // eslint-disable-next-line svelte/no-navigation-without-resolve
+      await goto(url);
+    }
+  }
+
   async function navigate(destination: Section, folderId = '') {
     clearTimeout(inspectTimer);
-    search = '';
+    searchOpen = false;
     if (drive.location.section === destination && drive.location.folderId === folderId) return;
     try {
-      if (destination !== 'files') await goto(resolve(`files/?view=${destination}`));
-      else if (folderId) await goto(resolve('/files/[folderId]', { folderId }));
-      else await goto(resolve('files/'));
+      const path = destination === 'files' && folderId ? resolve('/files/[folderId]', { folderId }) : resolve('files/');
+      const url = new URL(path, window.location.origin);
+      if (destination !== 'files') url.searchParams.set('view', destination);
+      if (activeWorkspace && !activeWorkspace.defaultWorkspace) url.searchParams.set('workspace', activeWorkspace.workspaceId);
+      // Both path branches use resolve() above; only query parameters change here.
+      // eslint-disable-next-line svelte/no-navigation-without-resolve
+      await goto(url);
     } catch (error) {
       warning = fileError(error);
     }
@@ -360,16 +396,15 @@
 
   function shortcuts(event: KeyboardEvent) {
     if (!drive.client || dialog || operationBusy || event.defaultPrevented || event.repeat) return;
-    if (preview && event.key === 'Escape') return;
-    const target = event.target;
-    if (target instanceof HTMLElement && target.closest('.preview')) return;
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      searchInput?.focus();
+      searchOpen = true;
       return;
     }
-    if (searchTerm) return;
+    if (searchOpen || (preview && event.key === 'Escape')) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && target.closest('.preview')) return;
     if (target instanceof HTMLElement && (target.isContentEditable
       || target.closest('input, textarea, select, [role="textbox"]'))) return;
     const first = selection[0];
@@ -411,7 +446,10 @@
   {#if !drive.client}
     <main class="drive-gate">
       <section class="drive-connect" aria-labelledby="connect-title">
-        <div class="drive-brand"><span class="drive-brand-mark"><Icon name="folder" size={22} /></span> ArcDOS</div>
+        <div class="drive-connect-header">
+          <div class="drive-brand"><span class="drive-brand-mark"><Icon name="folder" size={22} /></span> ArcDOS</div>
+          <ThemeControl />
+        </div>
         <div class="drive-connect-title">
           <span class="drive-eyebrow">Private workspace</span>
           <h1 id="connect-title">Connect to your files</h1>
@@ -459,6 +497,8 @@
           </button>
         {/each}
       </nav>
+      <WorkspaceStorage client={drive.client} selectedId={activeWorkspace?.workspaceId}
+        onSelect={chooseWorkspace} bind:this={storagePanel} />
       <div class="drive-sidebar-foot">
         {#if account}
           <span class="drive-account" title={account.name}><i></i> {account.name}</span>
@@ -475,7 +515,7 @@
       </div>
     </aside>
 
-    <main class="drive-main" aria-busy={drive.loading && !searchTerm}>
+    <main class="drive-main" aria-busy={drive.loading}>
       <header class="drive-top">
         <nav class="drive-crumbs" aria-label="Breadcrumb">
           {#if section === 'files' && drive.breadcrumbs.length}
@@ -491,18 +531,12 @@
             <span aria-current="page">{heading}</span>
           {/if}
         </nav>
-        <div class="drive-filter">
+        <button class="drive-search-launch" type="button" aria-haspopup="dialog" onclick={() => { searchOpen = true; }}>
           <Icon name="search" size={16} />
-          <input type="search" bind:this={searchInput} bind:value={search} aria-label="Search files" placeholder="Search files"
-            maxlength="256" onkeydown={(event) => { if (event.key === 'Escape') search = ''; }} />
-          <kbd>Ctrl K</kbd>
-          <button type="button" class="drive-semantic-toggle" aria-label="Semantic search"
-            aria-pressed={semanticEnabled}
-            title={semanticEnabled ? 'Semantic search on. Switch to keyword-only search.' : 'Semantic search off. Include related concepts.'}
-            onclick={() => semanticEnabled = !semanticEnabled}>
-            <Icon name="sparkles" size={17} />
-          </button>
-        </div>
+          <span>Search files</span>
+          <kbd aria-hidden="true">Ctrl K</kbd>
+        </button>
+        <ThemeControl />
         {#if drive.session?.mode !== 'disabled'}
           <button class="drive-mobile-disconnect" type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
             {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
@@ -513,12 +547,6 @@
       <div class="drive-body">
       <div class="drive-content">
         {#if drive.authError}<p class="drive-gate-error" role="alert">{drive.authError}</p>{/if}
-        {#if searchTerm}
-          <SearchResults query={searchTerm} {semanticEnabled} client={drive.client} onOpen={inspectEntry} onClear={() => {
-            search = '';
-            searchInput?.focus();
-          }} />
-        {:else}
         <div class="drive-heading">
           <div>
             <span class="drive-eyebrow">{section === 'files' ? 'Shared storage' : 'Workspace'}</span>
@@ -612,7 +640,6 @@
           {/if}
         </div>
 
-        {/if}
         <footer class="drive-footer">
           <IndexingStatus client={drive.client} />
           <span class="drive-footer-details">{drive.total.toLocaleString()} {drive.total === 1n ? 'item' : 'items'}{selected.size ? ` (${selected.size} selected)` : ''}{!drive.totalKnown && drive.next ? ' loaded' : ''}</span>
@@ -627,6 +654,13 @@
       {/if}
       </div>
     </main>
+    {#if searchOpen}
+      <SearchDialog client={drive.client} folderId={section === 'files' ? drive.location.folderId : ''}
+        bind:semanticEnabled onClose={() => { searchOpen = false; }} onOpen={(entry) => {
+          searchOpen = false;
+          inspectEntry(entry);
+        }} />
+    {/if}
   {/if}
 
   {#if dialog}

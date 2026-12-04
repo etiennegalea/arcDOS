@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
+  import ThemeControl from '../../lib/ThemeControl.svelte';
   import { checkHealth } from '../../lib/health';
 
   type HealthStatus = 'checking' | 'ready' | 'unavailable';
@@ -42,10 +43,11 @@
 <main>
   <header class="brand">
     <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <rect width="40" height="40" rx="10" fill="#1d4537" />
+      <rect width="40" height="40" rx="10" fill="var(--drive-primary-bg)" />
       <path d="M10 17a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2z" stroke="#edf4ec" stroke-width="1.7" stroke-linejoin="round" />
     </svg>
     <span>ArcDOS</span>
+    <div class="appearance"><ThemeControl /></div>
   </header>
 
   <section aria-labelledby="health-title">
@@ -65,18 +67,9 @@
 </main>
 
 <style>
-  :global(html) {
-    color: #203128;
-    background: #f4f7f1;
+  main {
     font-family: system-ui, sans-serif;
     line-height: 1.5;
-  }
-
-  :global(body) {
-    margin: 0;
-  }
-
-  main {
     max-width: 38rem;
     margin: clamp(3rem, 12vh, 8rem) auto;
     padding-inline: 1.25rem;
@@ -90,12 +83,13 @@
     font-size: 1.25rem;
     font-weight: 700;
   }
+  .appearance { margin-inline-start: auto; font-size: 0.875rem; font-weight: 400; }
 
   section {
     padding: clamp(1.25rem, 5vw, 2.5rem);
-    border: 1px solid #d6e0d4;
+    border: 1px solid var(--drive-border);
     border-radius: 1rem;
-    background: #fff;
+    background: var(--drive-surface);
   }
 
   h1 {
@@ -111,20 +105,20 @@
     gap: 0.45rem;
     padding: 0.25rem 0.65rem;
     border-radius: 1rem;
-    background: #edf0ec;
-    color: #41534a;
+    background: var(--drive-hover);
+    color: var(--drive-muted);
     font-size: 0.875rem;
     font-weight: 650;
   }
 
   .ready {
-    background: #e6f2e9;
-    color: #195634;
+    background: var(--drive-success-bg);
+    color: var(--drive-success-text);
   }
 
   .unavailable {
-    background: #f8eae6;
-    color: #843c2b;
+    background: var(--drive-warning-bg);
+    color: var(--drive-error);
   }
 
   .dot {
@@ -136,16 +130,16 @@
 
   p {
     margin: 0.75rem 0 1.5rem;
-    color: #41534a;
+    color: var(--drive-muted);
   }
 
   button {
     min-height: 2.75rem;
     padding: 0.5rem 1rem;
-    border: 1px solid #1d4537;
+    border: 1px solid var(--drive-primary-bg);
     border-radius: 0.45rem;
     color: #fff;
-    background: #1d4537;
+    background: var(--drive-primary-bg);
     font: inherit;
     font-weight: 650;
     cursor: pointer;
@@ -157,7 +151,7 @@
   }
 
   button:focus-visible {
-    outline: 2px solid #1d4537;
+    outline: 2px solid var(--drive-accent);
     outline-offset: 3px;
   }
 
@@ -169,7 +163,7 @@
   }
 
   .actions a {
-    color: #1d4537;
+    color: var(--drive-accent-text);
     font-weight: 650;
     text-underline-offset: 0.2em;
   }

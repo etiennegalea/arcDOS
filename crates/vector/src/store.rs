@@ -55,6 +55,31 @@ pub struct Snapshot<I> {
     sources: HashMap<u64, SourceChunk>,
 }
 
+impl Snapshot<crate::ExactIndex> {
+    /// Return the selected matches and their normalized vectors for relationship scoring.
+    pub fn search_with_vectors(&self, query: &[f32], limit: usize) -> Result<Vec<(Match, &[f32])>> {
+        self.index
+            .search(query, limit)?
+            .into_iter()
+            .map(|neighbor| {
+                let source = self
+                    .sources
+                    .get(&neighbor.key)
+                    .ok_or(Error::Inconsistent)?
+                    .clone();
+                let vector = self.index.vector(neighbor.key).ok_or(Error::Inconsistent)?;
+                Ok((
+                    Match {
+                        source,
+                        distance: neighbor.distance,
+                    },
+                    vector,
+                ))
+            })
+            .collect()
+    }
+}
+
 impl<I: VectorIndex> Snapshot<I> {
     pub fn is_empty(&self) -> bool {
         self.index.is_empty()

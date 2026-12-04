@@ -28,6 +28,52 @@ service TransferService {
   rpc CancelUpload(CancelUploadRequest) returns (CancelUploadResponse) {}
 }
 
+// WorkspaceService discovers configured storage and unlocks the private workspace.
+service WorkspaceService {
+  rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse) {}
+  rpc UnlockWorkspace(UnlockWorkspaceRequest) returns (UnlockWorkspaceResponse) {}
+  rpc LockWorkspace(LockWorkspaceRequest) returns (LockWorkspaceResponse) {}
+}
+
+message Workspace {
+  string workspace_id = 1;
+  string name = 2;
+  string storage_id = 3;
+  uint64 total_bytes = 4;
+  uint64 used_bytes = 5;
+  uint64 available_bytes = 6;
+  bool capacity_available = 7;
+  bool secure = 8;
+  bool default_workspace = 9;
+}
+
+message ListWorkspacesRequest {
+  string secure_session_token = 1;
+}
+
+message ListWorkspacesResponse {
+  // Locked workspace metadata is never included.
+  repeated Workspace workspaces = 1;
+  bool secure_workspace_enabled = 2;
+}
+
+message UnlockWorkspaceRequest {
+  string password = 1;
+}
+
+message UnlockWorkspaceResponse {
+  Workspace workspace = 1;
+  // Ephemeral bearer credential. Keep only in page memory, never in URLs or storage.
+  string session_token = 2;
+  uint32 expires_in_seconds = 3;
+}
+
+message LockWorkspaceRequest {
+  string session_token = 1;
+}
+
+message LockWorkspaceResponse {}
+
 enum EntryKind {
   ENTRY_KIND_UNSPECIFIED = 0;
   ENTRY_KIND_FILE = 1;

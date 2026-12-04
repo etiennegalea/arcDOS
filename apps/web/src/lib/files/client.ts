@@ -1,9 +1,10 @@
 import { Code, ConnectError, createClient, type Client } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
-import { FileService, TransferService, type Entry } from '../gen/arcdos/files/v1/files_pb';
+import { FileService, TransferService, WorkspaceService, type Entry } from '../gen/arcdos/files/v1/files_pb';
 import { SearchService } from '../gen/arcdos/search/v1/search_pb';
 
 export interface FileClient {
+  workspaces: Client<typeof WorkspaceService>;
   files: Client<typeof FileService>;
   transfers: Client<typeof TransferService>;
   search: Client<typeof SearchService>;
@@ -16,11 +17,14 @@ export type FileAuth =
   | { mode: 'cloudflare' }
   | { mode: 'disabled' };
 
-export function createFileClient(origin: string, auth: FileAuth, onUnauthenticated: () => void): FileClient {
+export interface WorkspaceScope { id: string; token?: string }
+
+export function createFileClient(origin: string, auth: FileAuth, onUnauthenticated: () => void, scope?: WorkspaceScope): FileClient {
   const credentials: RequestCredentials = auth.mode === 'development' ? 'omit' : 'same-origin';
   const options: RequestInit = { credentials, mode: 'same-origin', cache: 'no-store', redirect: 'error' };
-  const transport = createConnectTransport({
-    baseUrl: origin,
+  const prefix = scope ? `/_workspaces/${encodeURIComponent(scope.id)}` : '';
+  function makeTransport(baseUrl: string) { return createConnectTransport({
+    baseUrl,
     useBinaryFormat: true,
     interceptors: [(next) => async (request) => {
       authenticate(request.header, true);
@@ -32,12 +36,15 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
       }
     }],
     fetch: (request, init) => fetch(request, { ...init, ...options })
-  });
+  }); }
+  const transport = makeTransport(origin + prefix);
+  const management = prefix ? makeTransport(origin) : transport;
 
   function authenticate(headers: Headers, csrf: boolean) {
     headers.delete('Authorization');
     headers.delete('X-CSRF-Token');
     headers.set('X-Requested-With', 'XMLHttpRequest');
+    if (scope?.token) headers.set('X-ArcDOS-Workspace-Token', scope.token);
     if (auth.mode === 'development') headers.set('Authorization', `Bearer ${auth.token}`);
     else if (csrf) headers.set('X-ArcDOS-Request', '1');
   }
@@ -46,12 +53,13 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
     const headers = new Headers(init.headers);
     const method = init.method?.toUpperCase() ?? 'GET';
     authenticate(headers, method !== 'GET' && method !== 'HEAD');
-    const response = await fetch(new URL(path, origin), { ...init, ...options, headers });
+    const response = await fetch(new URL(prefix + path, origin), { ...init, ...options, headers });
     if (response.status === 401) onUnauthenticated();
     return response;
   }
 
   return {
+    workspaces: createClient(WorkspaceService, management),
     files: createClient(FileService, transport),
     transfers: createClient(TransferService, transport),
     search: createClient(SearchService, transport),

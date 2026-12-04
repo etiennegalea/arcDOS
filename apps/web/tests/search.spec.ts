@@ -1,12 +1,15 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
 import { expect, test, type Page } from '@playwright/test';
+import { mockStorageDiscovery } from './storage-fixture';
+
+test.beforeEach(({ page }) => mockStorageDiscovery(page));
 import {
   EntryKind, EntrySchema, GetEntryRequestSchema, GetEntryResponseSchema, ListChangesResponseSchema,
   ListEntriesResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import {
   GetIndexingStatusResponseSchema, SearchFilesRequestSchema, SearchFilesResponseSchema,
-  SetTagsRequestSchema, SetTagsResponseSchema
+  SetTagsRequestSchema, SetTagsResponseSchema, type SearchFilesRequest
 } from '../src/lib/gen/arcdos/search/v1/search_pb';
 
 const searchRpc = '**/arcdos.search.v1.SearchService/SearchFiles';
@@ -43,6 +46,58 @@ async function mockWorkspace(page: Page, baseURL: string) {
     body: 'synthetic', contentType: 'text/plain'
   }));
 }
+
+async function openSearch(page: Page) {
+  await page.getByRole('button', { name: 'Search files', exact: true }).click();
+  return page.getByRole('dialog', { name: 'Search workspace' });
+}
+
+test('plots semantic distances and opens a file from its graph node', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const image = { ...file, entryId: 'image-fixture', name: 'sailboat.webp' };
+  await page.route(searchRpc, (route) => {
+    const request = fromBinary(SearchFilesRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
+    const hits = request.semanticEnabled ? [
+      { entry: file, path: file.name, semanticDistance: 0.1 },
+      { entry: image, path: image.name, semanticDistance: 0.65 },
+      { entry: folder, path: folder.name }
+    ] : [{ entry: folder, path: folder.name }];
+    return route.fulfill(wire(SearchFilesResponseSchema, {
+      hits,
+      links: request.semanticEnabled ? [
+        { sourceId: file.entryId, targetId: image.entryId, similarity: 0.8 }
+      ] : []
+    }));
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/files/');
+  const dialog = await openSearch(page);
+  await dialog.getByRole('searchbox').fill('harbor');
+  const graph = dialog.getByRole('figure', { name: 'Embedding graph' });
+  const close = graph.getByRole('button', { name: 'Open report.txt from graph' });
+  const far = graph.getByRole('button', { name: 'Open sailboat.webp from graph' });
+  await expect(close).toBeVisible();
+  await expect(graph.locator('.result-edge')).toHaveCount(1);
+  await expect(graph.getByRole('button')).toHaveCount(2);
+  const query = await graph.getByText('Query', { exact: true }).boundingBox();
+  const distance = (point: NonNullable<typeof query>) => Math.hypot(
+    point.x + point.width / 2 - (query!.x + query!.width / 2),
+    point.y + point.height / 2 - (query!.y + query!.height / 2)
+  );
+  expect(distance((await far.boundingBox())!)).toBeGreaterThan(distance((await close.boundingBox())!));
+  const opacity = (button: typeof close) => button.locator('span').evaluate((dot) => Number(getComputedStyle(dot).opacity));
+  expect(await opacity(far)).toBeGreaterThan(await opacity(close));
+
+  await dialog.getByRole('button', { name: 'Semantic search' }).click();
+  await expect(graph).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: folder.name, exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Semantic search' }).click();
+  await close.focus();
+  await close.press('Enter');
+  await expect(page.getByRole('complementary', { name: file.name })).toBeVisible();
+});
 
 test('searches the shared drive, previews files, edits tags, and opens folders', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
@@ -86,6 +141,8 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
   await preview.getByRole('button', { name: 'Close preview' }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await openSearch(page);
+  await search.fill('field');
   await page.getByRole('button', { name: 'Edit tags for report.txt' }).click();
   const editor = page.getByRole('textbox', { name: 'Tags for report.txt' });
   await expect(editor).toBeFocused();
@@ -108,7 +165,7 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
   await folderDetails.getByRole('button', { name: 'Open folder', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Field notes' })).toBeVisible();
   await expect(page).toHaveURL(/\/files\/fixture-folder$/);
-  await expect(search).toHaveValue('');
+  await expect(search).toHaveCount(0);
   await expect(page.getByRole('searchbox', { name: 'Filter files' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Field notes', exact: true })).toBeVisible();
@@ -149,18 +206,20 @@ test('shows real indexing phases and progress while browsing and searching', asy
     firstResponse.resolve();
   }
 
-  const progress = page.getByRole('progressbar', { name: 'Indexing progress' });
+  const progress = page.getByRole('progressbar', { name: 'Indexing progress', includeHidden: true });
   await expect(page.getByText('Indexing 1 of 4 items', { exact: true })).toBeVisible();
   await expect(progress).toHaveAttribute('value', '25');
   await expect(progress).toHaveAttribute('max', '100');
   await expect(page.getByText('Shared filesystem', { exact: true })).toHaveCount(0);
 
+  await openSearch(page);
   await page.getByRole('searchbox', { name: 'Search files' }).fill('orchard');
   await expect(page.getByRole('heading', { name: 'Search results' })).toBeVisible();
   await expect(progress).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(progress).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.keyboard.press('Escape');
 
   status = { scanning: true, completedItems: 1n, pendingItems: 3n, totalItems: 4n };
   await expect(page.getByText('Scanning files…', { exact: true })).toBeVisible();
@@ -233,6 +292,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   });
 
   await page.goto('/files/');
+  await openSearch(page);
   const search = page.getByRole('searchbox', { name: 'Search files' });
   const toggle = page.getByRole('button', { name: 'Semantic search', exact: true });
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -268,6 +328,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await page.getByRole('complementary', { name: 'Field notes', exact: true })
     .getByRole('button', { name: 'Open folder', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Field notes' })).toBeVisible();
+  await openSearch(page);
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(search).toHaveValue('');
   await search.fill('updated');
@@ -283,6 +344,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   expect(requests.at(-1)).toEqual({ query: 'updated', enabled: true });
 
   await page.reload();
+  await openSearch(page);
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -314,6 +376,7 @@ test('discards an in-flight semantic response after switching to keyword-only se
   });
 
   await page.goto('/files/');
+  await openSearch(page);
   const toggle = page.getByRole('button', { name: 'Semantic search', exact: true });
   try {
     await page.getByRole('searchbox', { name: 'Search files' }).fill('orchard');
@@ -354,6 +417,7 @@ test('cancels stale search results when the query changes and returns to browsin
   });
 
   await page.goto('/files/');
+  await openSearch(page);
   const search = page.getByRole('searchbox', { name: 'Search files' });
   try {
     await search.fill('old');
@@ -367,7 +431,80 @@ test('cancels stale search results when the query changes and returns to browsin
   await expect(page.getByText('No matching files or folders.')).toBeVisible();
   await expect(page.getByText('old/report.txt')).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear search' }).click();
-  await expect(page.getByRole('heading', { name: 'My files' })).toBeVisible();
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'My files' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Search files', exact: true })).toBeFocused();
+});
+
+test('combines modal filters without a query and navigates to a result with the keyboard', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const requests: SearchFilesRequest[] = [];
+  await page.route(searchRpc, (route) => {
+    const request = fromBinary(SearchFilesRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
+    requests.push(request);
+    return route.fulfill(wire(SearchFilesResponseSchema, {
+      hits: request.filters?.tags.length === 2 ? [{ entry: file, path: 'Field notes/report.txt', tags: ['review', '2026, Q4'] }] : []
+    }));
+  });
+
+  await page.goto('/files/fixture-folder');
+  const modal = await openSearch(page);
+  await modal.getByRole('button', { name: 'This folder', exact: true }).click();
+  await modal.getByRole('button', { name: 'Docs', exact: true }).click();
+  await modal.getByText('Filters', { exact: true }).click();
+  await modal.getByLabel('Exact tags').fill('review\n2026, Q4');
+  await modal.getByLabel('File extensions').fill('.TXT');
+  await modal.getByLabel('Modified from').fill('2026-02-01');
+  await modal.getByLabel('Modified through').fill('2026-02-02');
+  const bounds = await page.evaluate(() => [Date.parse('2026-02-01T00:00:00') / 1000, Date.parse('2026-02-03T00:00:00') / 1000]);
+  await expect.poll(() => requests.at(-1)).toMatchObject({
+    query: '',
+    filters: {
+      folderId: folder.entryId, kind: EntryKind.FILE, tags: ['review', '2026, Q4'], extensions: ['txt'],
+      modifiedFromSeconds: BigInt(bounds[0]), modifiedBeforeSeconds: BigInt(bounds[1])
+    }
+  });
+
+  const result = modal.getByRole('button', { name: 'report.txt', exact: true });
+  await expect(result).toBeVisible();
+  await modal.getByRole('searchbox', { name: 'Search files' }).press('ArrowDown');
+  await expect(result).toBeFocused();
+  await result.press('Enter');
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'report.txt' })).toBeVisible();
+});
+
+test('follows the system theme, remembers an override, and holds the colorful rim still with reduced motion', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+  await mockWorkspace(page, baseURL);
+  await page.goto('/files/');
+  const appearance = page.getByRole('combobox', { name: 'Appearance' });
+  const root = page.locator('html');
+  await expect(appearance).toHaveValue('system');
+  const modal = await openSearch(page);
+  await expect(modal).toHaveCSS('color', 'rgb(240, 239, 247)');
+  await expect(modal).toHaveCSS('animation-name', 'drive-search-sweep');
+  const angle = await modal.evaluate((element) => getComputedStyle(element).getPropertyValue('--drive-search-angle'));
+  await expect.poll(() => modal.evaluate((element) => getComputedStyle(element).getPropertyValue('--drive-search-angle'))).not.toBe(angle);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(modal).toHaveCSS('animation-name', 'none');
+  await expect(modal).toHaveCSS('background-image', /conic-gradient/);
+  await page.keyboard.press('Escape');
+
+  await appearance.selectOption('light');
+  await expect(root).toHaveAttribute('data-theme', 'light');
+  await page.reload();
+  await expect(appearance).toHaveValue('light');
+  await expect(root).toHaveCSS('color', 'rgb(36, 48, 42)');
+  await appearance.selectOption('dark');
+  await page.goto('/status/');
+  await expect(appearance).toHaveValue('dark');
+  await expect(root).toHaveCSS('color', 'rgb(240, 239, 247)');
+  await appearance.selectOption('system');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(root).toHaveCSS('color', 'rgb(36, 48, 42)');
 });

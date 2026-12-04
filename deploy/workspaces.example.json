@@ -1,0 +1,10 @@
+{
+  "password_hash_file": "/run/arcdos-workspace-password.hash",
+  "workspaces": [
+    {
+      "name": "Secure workspace",
+      "data_dir": "/workspaces/secure",
+      "secure": true
+    }
+  ]
+}

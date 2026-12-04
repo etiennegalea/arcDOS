@@ -1,5 +1,7 @@
 use std::sync::{Arc, Mutex};
 
+use super::semantic::EmbeddingKind;
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Snapshot {
     pub scanning: bool,
@@ -18,10 +20,15 @@ struct State {
     index_failed: bool,
     counter_failed: bool,
     backfill_failed: bool,
-    semantic_retrying: bool,
-    semantic_enabled: bool,
     document_generation: u64,
-    semantic_generation: u64,
+    semantic: [Option<SemanticProgress>; 2],
+}
+
+#[derive(Default)]
+struct SemanticProgress {
+    active: bool,
+    retrying: bool,
+    generation: u64,
 }
 
 // Updated by background workers. Reading status never acquires the catalog lock
@@ -43,15 +50,19 @@ impl IndexingProgress {
     pub fn snapshot(&self) -> Snapshot {
         let state = self.0.lock().unwrap_or_else(|error| error.into_inner());
         Snapshot {
-            semantic_active: state.snapshot.semantic_active
-                || (state.semantic_enabled
-                    && state.semantic_generation != state.document_generation),
+            semantic_active: state.semantic.iter().flatten().any(|progress| {
+                progress.active || progress.generation != state.document_generation
+            }),
             retrying: state.document_retrying
                 || state.observer_failed
                 || state.index_failed
                 || state.counter_failed
                 || state.backfill_failed
-                || state.semantic_retrying,
+                || state
+                    .semantic
+                    .iter()
+                    .flatten()
+                    .any(|progress| progress.retrying),
             ..state.snapshot
         }
     }
@@ -109,11 +120,26 @@ impl IndexingProgress {
         state.document_retrying = waiting;
     }
 
-    pub fn semantic(&self, active: bool, retrying: bool) {
+    pub fn semantic(&self, kind: EmbeddingKind, active: bool, retrying: bool) {
         let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
-        state.semantic_enabled = true;
-        state.snapshot.semantic_active = active;
-        state.semantic_retrying = retrying;
+        let progress = state.semantic[kind as usize].get_or_insert_with(Default::default);
+        progress.active = active;
+        progress.retrying = retrying;
+    }
+
+    pub fn semantic_disabled(&self, kind: EmbeddingKind) {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .semantic[kind as usize] = None;
+    }
+
+    pub fn semantic_failed(&self, kind: EmbeddingKind) {
+        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(progress) = &mut state.semantic[kind as usize] {
+            progress.active = true;
+            progress.retrying = true;
+        }
     }
 
     pub fn document_generation(&self) -> u64 {
@@ -123,11 +149,11 @@ impl IndexingProgress {
             .document_generation
     }
 
-    pub fn semantic_pass_complete(&self, generation: u64) {
-        self.0
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .semantic_generation = generation;
+    pub fn semantic_pass_complete(&self, kind: EmbeddingKind, generation: u64) {
+        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        state.semantic[kind as usize]
+            .get_or_insert_with(Default::default)
+            .generation = generation;
     }
 }
 
@@ -140,22 +166,22 @@ mod tests {
         let progress = IndexingProgress::new();
         progress.documents(100, 0, false);
         progress.scanning(false);
-        progress.semantic(false, false);
+        progress.semantic(EmbeddingKind::Text, false, false);
         let verified = progress.document_generation();
-        progress.semantic_pass_complete(verified);
+        progress.semantic_pass_complete(EmbeddingKind::Text, verified);
         assert!(!progress.snapshot().semantic_active);
         // A metadata change observed after the semantic pass began needs a new
         // complete pass, even if its native indexing has already finished.
         progress.documents(100, 1, false);
         progress.documents(100, 0, false);
         progress.document_committed();
-        progress.semantic_pass_complete(verified);
-        progress.semantic(false, false);
+        progress.semantic_pass_complete(EmbeddingKind::Text, verified);
+        progress.semantic(EmbeddingKind::Text, false, false);
         assert!(progress.snapshot().semantic_active);
-        progress.semantic_pass_complete(progress.document_generation());
+        progress.semantic_pass_complete(EmbeddingKind::Text, progress.document_generation());
         assert!(!progress.snapshot().semantic_active);
         progress.document_committed();
-        progress.semantic_pass_complete(verified);
+        progress.semantic_pass_complete(EmbeddingKind::Text, verified);
         assert!(
             progress.snapshot().semantic_active,
             "a same-count commit cannot hide behind sampled totals"
@@ -177,16 +203,16 @@ mod tests {
             ),
             (10, 6, 4)
         );
-        progress.semantic(true, true);
+        progress.semantic(EmbeddingKind::Text, true, true);
         progress.documents(10, 0, false);
         assert!(progress.snapshot().semantic_active);
         assert!(progress.snapshot().retrying);
         progress.documents(11, 1, true);
-        progress.semantic(false, false);
+        progress.semantic(EmbeddingKind::Text, false, false);
         assert!(progress.snapshot().retrying);
         assert_eq!(progress.snapshot().completed_items, 10);
         progress.documents(11, 0, false);
-        progress.semantic_pass_complete(progress.document_generation());
+        progress.semantic_pass_complete(EmbeddingKind::Text, progress.document_generation());
         assert!(!progress.snapshot().retrying);
         assert!(!progress.snapshot().semantic_active);
         progress.backfill_failed(true);

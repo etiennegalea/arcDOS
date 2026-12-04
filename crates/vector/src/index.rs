@@ -1,6 +1,6 @@
 use std::{
     cmp::Ordering,
-    collections::{BinaryHeap, HashSet},
+    collections::{BinaryHeap, HashMap},
 };
 
 use crate::{Error, MAX_NEIGHBORS, Result, check_dimensions, vector_norm};
@@ -26,9 +26,9 @@ pub trait VectorIndex {
 
 pub struct ExactIndex {
     dimensions: usize,
-    // Search scans in insertion order. The key set is only used to detect duplicates.
+    // Search scans in insertion order. Positions also locate vectors for matched keys.
     vectors: Vec<(u64, Vec<f32>)>,
-    keys: HashSet<u64>,
+    positions: HashMap<u64, usize>,
 }
 
 impl ExactIndex {
@@ -37,8 +37,14 @@ impl ExactIndex {
         Ok(Self {
             dimensions,
             vectors: Vec::new(),
-            keys: HashSet::new(),
+            positions: HashMap::new(),
         })
+    }
+
+    pub(crate) fn vector(&self, key: u64) -> Option<&[f32]> {
+        self.positions
+            .get(&key)
+            .map(|&position| self.vectors[position].1.as_slice())
     }
 }
 
@@ -53,9 +59,10 @@ impl VectorIndex for ExactIndex {
 
     fn add(&mut self, key: u64, vector: &[f32]) -> Result<()> {
         let vector = normalized(vector, self.dimensions)?;
-        if !self.keys.insert(key) {
+        if self.positions.contains_key(&key) {
             return Err(Error::Invalid("duplicate vector key"));
         }
+        self.positions.insert(key, self.vectors.len());
         self.vectors.push((key, vector));
         Ok(())
     }

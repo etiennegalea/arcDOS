@@ -34,6 +34,15 @@ pub struct Root {
     proc_fds: File,
 }
 
+/// Capacity of the filesystem containing an anchored root, including reserved space.
+#[derive(Clone, Copy, Debug)]
+pub struct StorageUsage {
+    pub device: u64,
+    pub total: u64,
+    pub used: u64,
+    pub available: u64,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     File,
@@ -89,6 +98,21 @@ impl Entry {
 }
 
 impl Root {
+    pub fn storage_usage(&self) -> io::Result<StorageUsage> {
+        let stats = fs::fstatvfs(&self.directory)?;
+        let bytes = |blocks: u64| {
+            blocks
+                .checked_mul(stats.f_frsize)
+                .ok_or_else(|| io::Error::other("filesystem capacity overflow"))
+        };
+        Ok(StorageUsage {
+            device: self.directory.metadata()?.dev(),
+            total: bytes(stats.f_blocks)?,
+            used: bytes(stats.f_blocks.saturating_sub(stats.f_bfree))?,
+            available: bytes(stats.f_bavail)?,
+        })
+    }
+
     /// Open an administrator-configured storage root. Linux 5.6 and procfs are required.
     pub fn open(path: &Path) -> io::Result<Self> {
         let directory = fs::openat2(

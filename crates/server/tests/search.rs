@@ -1,6 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use std::{fs, os::unix::fs::symlink, path::PathBuf, time::Duration};
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::PathBuf,
+    time::{Duration, UNIX_EPOCH},
+};
 
 use axum::{
     Router,
@@ -104,6 +109,82 @@ fn tag_request(hit: &Value, tags: Value) -> Value {
         "expectedRevision": hit["entry"]["revision"],
         "tags": tags,
     })
+}
+
+#[tokio::test]
+async fn search_combines_exact_tags_scope_type_and_date_before_limiting_hits() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.files.join("Scope/Nested")).unwrap();
+    fs::create_dir(fixture.files.join("Scope-other")).unwrap();
+    let exact = fixture.files.join("Scope/Nested/report.TXT");
+    fs::write(&exact, "filterneedle").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(exact)
+        .unwrap()
+        .set_times(
+            fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1_770_000_000)),
+        )
+        .unwrap();
+    fs::write(fixture.files.join("Scope-other/filterneedle.txt"), "sample").unwrap();
+    for suffix in 0..10 {
+        fs::write(
+            fixture
+                .files
+                .join(format!("Scope/filterneedle-{suffix}.txt")),
+            "sample",
+        )
+        .unwrap();
+    }
+    let app = fixture.app();
+    let matches = wait_for_hits(&app, "filterneedle", 12).await;
+    let mut matched_folder = String::new();
+    for hit in hits(&matches) {
+        let path = hit["path"].as_str().unwrap();
+        let tags = match path {
+            "Scope/Nested/report.TXT" => {
+                matched_folder = hit["entry"]["parentId"].as_str().unwrap().to_owned();
+                json!(["2026, Q4", "review"])
+            }
+            "Scope-other/filterneedle.txt" => json!(["2026, Q4", "review"]),
+            _ => json!(["2026, Q4", "reviewed"]),
+        };
+        ok(&app, TAGS, tag_request(hit, tags)).await;
+    }
+    let folder = ok(
+        &app,
+        "/arcdos.files.v1.FileService/GetEntry",
+        json!({"entryId": matched_folder}),
+    )
+    .await;
+    let scope = &folder["entry"]["parentId"];
+    let filters = json!({
+        "folderId": scope,
+        "kind": "ENTRY_KIND_FILE",
+        "extensions": ["TXT"],
+        "tags": ["review", "2026, Q4"],
+        "modifiedFromSeconds": "1769999999",
+        "modifiedBeforeSeconds": "1770000001"
+    });
+    for query in ["filterneedle", ""] {
+        let result = ok(
+            &app,
+            SEARCH,
+            json!({"query": query, "filters": filters, "limit": 1}),
+        )
+        .await;
+        assert_eq!(hits(&result).len(), 1);
+        assert_eq!(hits(&result)[0]["path"], "Scope/Nested/report.TXT");
+        assert_ne!(result["hasMore"], true);
+    }
+    let folders = ok(
+        &app,
+        SEARCH,
+        json!({"filters": {"kind": "ENTRY_KIND_DIRECTORY", "folderId": scope}}),
+    )
+    .await;
+    assert_eq!(hits(&folders).len(), 1);
+    assert_eq!(hits(&folders)[0]["path"], "Scope/Nested");
 }
 
 #[tokio::test]

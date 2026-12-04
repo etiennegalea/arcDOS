@@ -22,6 +22,13 @@ pub mod __buffa {
     }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
+        reg.register_json_any(super::__WORKSPACE_JSON_ANY);
+        reg.register_json_any(super::__LIST_WORKSPACES_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__LIST_WORKSPACES_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__UNLOCK_WORKSPACE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__UNLOCK_WORKSPACE_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__LOCK_WORKSPACE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__LOCK_WORKSPACE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__ENTRY_JSON_ANY);
         reg.register_json_any(super::__GET_ENTRY_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_ENTRY_RESPONSE_JSON_ANY);
@@ -53,6 +60,34 @@ pub mod __buffa {
         reg.register_json_any(super::__CANCEL_UPLOAD_RESPONSE_JSON_ANY);
     }
 }
+#[doc(inline)]
+pub use self::__buffa::view::WorkspaceView;
+#[doc(inline)]
+pub use self::__buffa::view::WorkspaceOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ListWorkspacesRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::ListWorkspacesRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ListWorkspacesResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::ListWorkspacesResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::UnlockWorkspaceRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::UnlockWorkspaceRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::UnlockWorkspaceResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::UnlockWorkspaceResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::LockWorkspaceRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::LockWorkspaceRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::LockWorkspaceResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::LockWorkspaceResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::EntryView;
 #[doc(inline)]

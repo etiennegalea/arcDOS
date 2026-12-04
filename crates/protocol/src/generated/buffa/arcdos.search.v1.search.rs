@@ -32,6 +32,14 @@ pub struct SearchFilesRequest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub semantic_enabled: ::core::option::Option<bool>,
+    /// Metadata constraints, which can also be used without keywords.
+    ///
+    /// Field 4: `filters`
+    #[serde(
+        rename = "filters",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub filters: ::buffa::MessageField<SearchFilters, ::buffa::Inline<SearchFilters>>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -42,6 +50,7 @@ impl ::core::fmt::Debug for SearchFilesRequest {
             .field("query", &self.query)
             .field("limit", &self.limit)
             .field("semantic_enabled", &self.semantic_enabled)
+            .field("filters", &self.filters)
             .finish()
     }
 }
@@ -77,7 +86,7 @@ impl ::buffa::Message for SearchFilesRequest {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -90,12 +99,20 @@ impl ::buffa::Message for SearchFilesRequest {
         if self.semantic_enabled.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.filters.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.filters.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -108,6 +125,14 @@ impl ::buffa::Message for SearchFilesRequest {
         }
         if let Some(v) = self.semantic_enabled {
             ::buffa::types::put_bool_field(3u32, v, buf);
+        }
+        if self.filters.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.filters.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -145,6 +170,17 @@ impl ::buffa::Message for SearchFilesRequest {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.filters.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -156,6 +192,7 @@ impl ::buffa::Message for SearchFilesRequest {
         self.query.clear();
         self.limit = 0u32;
         self.semantic_enabled = ::core::option::Option::None;
+        self.filters = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -191,6 +228,289 @@ pub const __SEARCH_FILES_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry 
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
+pub struct SearchFilters {
+    /// Optional opaque folder ID. Search all descendants of this folder.
+    ///
+    /// Field 1: `folder_id`
+    #[serde(
+        rename = "folderId",
+        alias = "folder_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub folder_id: ::buffa::alloc::string::String,
+    /// Use UNSPECIFIED to include files and directories.
+    ///
+    /// Field 2: `kind`
+    #[serde(
+        rename = "kind",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
+    )]
+    pub kind: ::buffa::EnumValue<super::super::files::v1::EntryKind>,
+    /// Match any of these file extensions. Use ASCII letters or numbers without a dot.
+    ///
+    /// Field 3: `extensions`
+    #[serde(
+        rename = "extensions",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub extensions: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Match every supplied tag by its exact label.
+    ///
+    /// Field 4: `tags`
+    #[serde(
+        rename = "tags",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub tags: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Inclusive lower bound and exclusive upper bound on modification time.
+    ///
+    /// Field 5: `modified_from_seconds`
+    #[serde(
+        rename = "modifiedFromSeconds",
+        alias = "modified_from_seconds",
+        with = "::buffa::json_helpers::opt_int64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub modified_from_seconds: ::core::option::Option<i64>,
+    /// Field 6: `modified_before_seconds`
+    #[serde(
+        rename = "modifiedBeforeSeconds",
+        alias = "modified_before_seconds",
+        with = "::buffa::json_helpers::opt_int64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub modified_before_seconds: ::core::option::Option<i64>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for SearchFilters {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("SearchFilters")
+            .field("folder_id", &self.folder_id)
+            .field("kind", &self.kind)
+            .field("extensions", &self.extensions)
+            .field("tags", &self.tags)
+            .field("modified_from_seconds", &self.modified_from_seconds)
+            .field("modified_before_seconds", &self.modified_before_seconds)
+            .finish()
+    }
+}
+impl SearchFilters {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.SearchFilters";
+}
+impl SearchFilters {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::modified_from_seconds`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_modified_from_seconds(mut self, value: i64) -> Self {
+        self.modified_from_seconds = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::modified_before_seconds`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_modified_before_seconds(mut self, value: i64) -> Self {
+        self.modified_before_seconds = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(SearchFilters);
+impl ::buffa::MessageName for SearchFilters {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "SearchFilters";
+    const FULL_NAME: &'static str = "arcdos.search.v1.SearchFilters";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.SearchFilters";
+}
+impl ::buffa::Message for SearchFilters {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.folder_id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.folder_id) as u64;
+        }
+        {
+            let val = self.kind.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        for v in &self.extensions {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.tags {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.modified_from_seconds {
+            size += 1u64 + ::buffa::types::int64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.modified_before_seconds {
+            size += 1u64 + ::buffa::types::int64_encoded_len(v) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.folder_id.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.folder_id, buf);
+        }
+        {
+            let val = self.kind.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(2u32, val, buf);
+            }
+        }
+        for v in &self.extensions {
+            ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        for v in &self.tags {
+            ::buffa::types::put_string_field(4u32, v, buf);
+        }
+        if let Some(v) = self.modified_from_seconds {
+            ::buffa::types::put_int64_field(5u32, v, buf);
+        }
+        if let Some(v) = self.modified_before_seconds {
+            ::buffa::types::put_int64_field(6u32, v, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.folder_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.kind = ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?);
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.extensions.push(__elem);
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.tags.push(__elem);
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.modified_from_seconds = ::core::option::Option::Some(
+                    ::buffa::types::decode_int64(buf)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.modified_before_seconds = ::core::option::Option::Some(
+                    ::buffa::types::decode_int64(buf)?,
+                );
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.folder_id.clear();
+        self.kind = ::buffa::EnumValue::from(0);
+        self.extensions.clear();
+        self.tags.clear();
+        self.modified_from_seconds = ::core::option::Option::None;
+        self.modified_before_seconds = ::core::option::Option::None;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for SearchFilters {
+    const PROTO_FQN: &'static str = "arcdos.search.v1.SearchFilters";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SearchFilters {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SEARCH_FILTERS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.search.v1.SearchFilters",
+    to_json: ::buffa::type_registry::any_to_json::<SearchFilters>,
+    from_json: ::buffa::type_registry::any_from_json::<SearchFilters>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
 pub struct SearchHit {
     /// Live metadata and the opaque identity to use in file operations.
     ///
@@ -221,6 +541,16 @@ pub struct SearchHit {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub tags: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Cosine distance from the query in this hit's embedding space. Unset for keyword-only hits.
+    ///
+    /// Field 4: `semantic_distance`
+    #[serde(
+        rename = "semanticDistance",
+        alias = "semantic_distance",
+        with = "::buffa::json_helpers::opt_float",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub semantic_distance: ::core::option::Option<f32>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -231,6 +561,7 @@ impl ::core::fmt::Debug for SearchHit {
             .field("entry", &self.entry)
             .field("path", &self.path)
             .field("tags", &self.tags)
+            .field("semantic_distance", &self.semantic_distance)
             .finish()
     }
 }
@@ -240,6 +571,15 @@ impl SearchHit {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.SearchHit";
+}
+impl SearchHit {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::semantic_distance`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_semantic_distance(mut self, value: f32) -> Self {
+        self.semantic_distance = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(SearchHit);
 impl ::buffa::MessageName for SearchHit {
@@ -275,6 +615,9 @@ impl ::buffa::Message for SearchHit {
         for v in &self.tags {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.semantic_distance.is_some() {
+            size += 1u64 + ::buffa::types::FIXED32_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -298,6 +641,9 @@ impl ::buffa::Message for SearchHit {
         }
         for v in &self.tags {
             ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        if let Some(v) = self.semantic_distance {
+            ::buffa::types::put_float_field(4u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -341,6 +687,15 @@ impl ::buffa::Message for SearchHit {
                 )?;
                 self.tags.push(__elem);
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Fixed32,
+                )?;
+                self.semantic_distance = ::core::option::Option::Some(
+                    ::buffa::types::decode_float(buf)?,
+                );
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -352,6 +707,7 @@ impl ::buffa::Message for SearchHit {
         self.entry = ::buffa::MessageField::none();
         self.path.clear();
         self.tags.clear();
+        self.semantic_distance = ::core::option::Option::None;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -387,6 +743,182 @@ pub const __SEARCH_HIT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa:
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
+pub struct SearchLink {
+    /// Opaque entry IDs of two returned hits in the same embedding space.
+    ///
+    /// Field 1: `source_id`
+    #[serde(
+        rename = "sourceId",
+        alias = "source_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub source_id: ::buffa::alloc::string::String,
+    /// Field 2: `target_id`
+    #[serde(
+        rename = "targetId",
+        alias = "target_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub target_id: ::buffa::alloc::string::String,
+    /// Cosine similarity between the hits' representative embeddings.
+    ///
+    /// Field 3: `similarity`
+    #[serde(
+        rename = "similarity",
+        with = "::buffa::json_helpers::float",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_f32"
+    )]
+    pub similarity: f32,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for SearchLink {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("SearchLink")
+            .field("source_id", &self.source_id)
+            .field("target_id", &self.target_id)
+            .field("similarity", &self.similarity)
+            .finish()
+    }
+}
+impl SearchLink {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.SearchLink";
+}
+::buffa::impl_default_instance!(SearchLink);
+impl ::buffa::MessageName for SearchLink {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "SearchLink";
+    const FULL_NAME: &'static str = "arcdos.search.v1.SearchLink";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.SearchLink";
+}
+impl ::buffa::Message for SearchLink {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.source_id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.source_id) as u64;
+        }
+        if !self.target_id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.target_id) as u64;
+        }
+        if self.similarity.to_bits() != 0u32 {
+            size += 1u64 + ::buffa::types::FIXED32_ENCODED_LEN as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.source_id.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.source_id, buf);
+        }
+        if !self.target_id.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.target_id, buf);
+        }
+        if self.similarity.to_bits() != 0u32 {
+            ::buffa::types::put_float_field(3u32, self.similarity, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.source_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.target_id, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Fixed32,
+                )?;
+                self.similarity = ::buffa::types::decode_float(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.source_id.clear();
+        self.target_id.clear();
+        self.similarity = 0f32;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for SearchLink {
+    const PROTO_FQN: &'static str = "arcdos.search.v1.SearchLink";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SearchLink {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SEARCH_LINK_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.search.v1.SearchLink",
+    to_json: ::buffa::type_registry::any_to_json::<SearchLink>,
+    from_json: ::buffa::type_registry::any_from_json::<SearchLink>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
 pub struct SearchFilesResponse {
     /// Matching entries in relevance order.
     ///
@@ -407,6 +939,15 @@ pub struct SearchFilesResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub has_more: bool,
+    /// Strongest embedding relationships among returned hits.
+    ///
+    /// Field 3: `links`
+    #[serde(
+        rename = "links",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub links: ::buffa::alloc::vec::Vec<SearchLink>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -416,6 +957,7 @@ impl ::core::fmt::Debug for SearchFilesResponse {
         f.debug_struct("SearchFilesResponse")
             .field("hits", &self.hits)
             .field("has_more", &self.has_more)
+            .field("links", &self.links)
             .finish()
     }
 }
@@ -457,6 +999,14 @@ impl ::buffa::Message for SearchFilesResponse {
         if self.has_more {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        for v in &self.links {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -477,6 +1027,14 @@ impl ::buffa::Message for SearchFilesResponse {
         }
         if self.has_more {
             ::buffa::types::put_bool_field(2u32, self.has_more, buf);
+        }
+        for v in &self.links {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -510,6 +1068,18 @@ impl ::buffa::Message for SearchFilesResponse {
                 )?;
                 self.has_more = ::buffa::types::decode_bool(buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.links.push(elem);
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -520,6 +1090,7 @@ impl ::buffa::Message for SearchFilesResponse {
     fn clear(&mut self) {
         self.hits.clear();
         self.has_more = false;
+        self.links.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

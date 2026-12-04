@@ -34,6 +34,9 @@ services:
       ARCDOS_AI_MODEL_PATH: /models/onnx/model.onnx
       ARCDOS_AI_TOKENIZER_PATH: /models/tokenizer.json
       ARCDOS_AI_MODEL: "${ARCDOS_AI_MODEL:-all-MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41:mean-l2-v1}"
+      ARCDOS_AI_IMAGE_SEARCH: "${ARCDOS_AI_IMAGE_SEARCH:-false}"
+      ARCDOS_AI_IMAGE_MODEL_DIR: /models/clip
+      ARCDOS_AI_IMAGE_MODEL: "clip-vit-base-patch32@07f731b0c5a8788359c7d34d35f248f341159dbb:quantized-v1"
     volumes:
       - type: bind
         source: "${ARCDOS_AI_TOKEN_PATH:-/etc/arcdos/ai-token}"
@@ -66,7 +69,7 @@ services:
       timeout: 3s
       start_period: 60s
     cpus: 2
-    mem_limit: 768m
+    mem_limit: "${ARCDOS_AI_MEMORY_LIMIT:-1536m}"
     pids_limit: 64
     stop_grace_period: 20s
 

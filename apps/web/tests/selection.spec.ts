@@ -4,6 +4,9 @@ import {
   EntryKind, GetEntryResponseSchema, ListEntriesResponseSchema, ListChangesResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import { GetIndexingStatusResponseSchema } from '../src/lib/gen/arcdos/search/v1/search_pb';
+import { mockStorageDiscovery } from './storage-fixture';
+
+test.beforeEach(({ page }) => mockStorageDiscovery(page));
 
 const wire = <D extends DescMessage>(schema: D, data?: MessageInitShape<D>) => ({
   contentType: 'application/proto', body: Buffer.from(toBinary(schema, create(schema, data)))

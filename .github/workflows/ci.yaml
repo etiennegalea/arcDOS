@@ -119,6 +119,7 @@ jobs:
           ARCDOS_CF_ACCESS_AUD: fixture-audience
         run: |
           docker compose -f deploy/compose.tunnel.yml config --quiet
+          docker compose -f deploy/compose.tunnel.yml -f deploy/compose.workspaces.yml config --quiet
           docker compose -f deploy/compose.tunnel.yml -f deploy/compose.testing.yml config --quiet
           docker compose -f deploy/compose.tunnel.yml -f deploy/compose.ai.yml \
             config --quiet
@@ -127,6 +128,8 @@ jobs:
           docker compose -f deploy/compose.production.yml -f deploy/compose.extract.yml config --quiet
           docker compose -f deploy/compose.tunnel.yml -f deploy/compose.ai.yml \
             -f deploy/compose.extract.yml config --quiet
+          docker compose -f deploy/compose.tunnel.yml -f deploy/compose.ai.yml \
+            -f deploy/compose.extract.yml -f deploy/compose.workspaces.yml config --quiet
           docker compose -f deploy/compose.production.yml -f deploy/compose.ai.yml \
             -f deploy/compose.extract.yml config --quiet
       - name: Start the container

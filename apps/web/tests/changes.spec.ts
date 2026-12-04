@@ -5,6 +5,9 @@ import {
   ListEntriesResponseSchema, ListTrashResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import { GetIndexingStatusResponseSchema } from '../src/lib/gen/arcdos/search/v1/search_pb';
+import { mockStorageDiscovery } from './storage-fixture';
+
+test.beforeEach(({ page }) => mockStorageDiscovery(page));
 
 const wire = <Descriptor extends DescMessage>(schema: Descriptor, data?: MessageInitShape<Descriptor>) => ({
   contentType: 'application/proto',

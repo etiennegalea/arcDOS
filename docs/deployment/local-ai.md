@@ -1,12 +1,12 @@
 # Local semantic search
 
-Enable semantic ranking on an existing Linux file server configured for [Cloudflare Access or isolated testing](cloudflare-tunnel.md). ArcDOS sends bounded UTF-8 chunks and search queries to a separate local CPU worker. The worker requires a shared bearer token and the deployment below gives it a private network and read-only access to model artifacts. Search stays usable during worker outages.
+Enable semantic ranking on an existing Linux file server configured for Cloudflare Access or isolated testing. ArcDOS sends bounded UTF-8 chunks, search queries, and optionally raster images to a private CPU worker. The worker authenticates requests with a shared bearer token and has read-only access to its model artifacts. Keyword search stays available during worker outages. [Cloudflare Access setup](cloudflare-tunnel.md)
 
 This is the M6.1 semantic-search deployment. The small embedding model converts documents and queries into vectors; it does not generate answers or run a chat model. No LLM service or GPU passthrough is required by this worker. Keyword search remains available independently.
 
 ## Deploy with the existing Cloudflare Compose stack
 
-Run deployment commands from the repository root and keep the current server settings in the ignored root `.env` file. Models live separately under `/srv/arcdos/models/minilm`; they do not belong in the repository or shared files. The directory can use the VM's existing local disk. The worker's current Compose limits are two CPUs and 768 MiB RAM; check actual usage with `docker stats` after enabling it.
+Run deployment commands from the repository root and keep the server settings in the ignored root `.env` file. Store models under `/srv/arcdos/models/minilm` on the VM's local disk. The worker's default Compose limits are two CPUs and 1,536 MiB RAM. Check actual usage with `docker stats` and set `ARCDOS_AI_MEMORY_LIMIT` if needed.
 
 Prepare the pinned model and tokenizer with `curl` available in the VM:
 
@@ -63,6 +63,18 @@ arcdos logs --tail 100 server ai-worker
 
 Compose attaches the server to the private worker network automatically. No manual `docker network connect`, public worker port, extra Cloudflare hostname, or Authentik service is needed. The worker loads local artifacts and has no shared-files mount. Keep the Cloudflare authentication settings enabled.
 
+### Enable image search
+
+Prepare the optional CLIP text and vision encoders, then set `ARCDOS_AI_IMAGE_SEARCH=true` in the same `.env` file and rerun the Compose startup command above. If you use custom paths, pass the same `ARCDOS_AI_MODEL_DIR` and `ARCDOS_AI_TOKEN_PATH` to the helper. [Pinned CLIP export](https://huggingface.co/Xenova/clip-vit-base-patch32/tree/07f731b0c5a8788359c7d34d35f248f341159dbb)
+
+```sh
+sudo env ARCDOS_AI_IMAGE_SEARCH=true bash scripts/prepare-semantic-search.sh
+```
+
+ArcDOS indexes existing and new JPEG, PNG, WebP, GIF, BMP, TIFF, and AVIF files in the background. The worker uses the first frame and accepts up to 16 MiB and 16 million pixels per image. Date, folder, extension, and tag filters also apply to image matches. Search for a description of a synthetic image whose filename omits those words. Choose **Images** to limit results to image files, and open a point in the relationship graph to preview its file.
+
+The private image vectors live in `/data/state/image-semantic.db` and its WAL. Set `ARCDOS_AI_IMAGE_SEARCH=false` and recreate the worker to turn off visual matching. Keyword results and document semantic search remain available.
+
 ### Validate M6.1
 
 The sparkle icon beside **Search files** toggles semantic search for the current workspace page. It starts on. Turn it off to use keyword-only search, then turn it back on to include related concepts again. Changing it reruns the current query and leaves indexing and worker services running. Reloading the page restores the on default.
@@ -78,7 +90,7 @@ The bottom-left indexing indicator replaces the former "Shared filesystem" label
 
 An isolated local Docker smoke test using the pinned real model ranked the orchard fixture first for `growing food`, preserved keyword search and downloads while the worker was stopped, and recovered semantic retrieval after worker restart. This validates the packaged baseline; acceptance on the target Proxmox VM and a representative document corpus is still required.
 
-Current limits: native text indexing covers supported UTF-8 files up to 256 KiB. The optional [document extraction overlay](document-extraction.md) adds PDF, DOCX, and XLSX content. Semantic indexing takes at most eight 1,024-character chunks from each file's beginning and truncates each chunk at 256 tokens. The semantic snapshot has a 32 MiB memory budget; larger snapshots fall back to keyword results. OCR, full-document semantic coverage, media analysis, and chat are deferred. [Search behavior](../api/search-v1.md) · [M6.1 acceptance](../roadmap.md#m61--local-semantic-search)
+Native text indexing covers supported UTF-8 files up to 256 KiB. Semantic text indexing takes at most eight 1,024-character chunks from each file's beginning and truncates each chunk at 256 tokens. Each semantic snapshot has a 32 MiB memory budget. If one snapshot exceeds its budget, search can still use the other snapshot and keyword matches. OCR, video search, full-document semantic coverage, and chat are deferred. [Document extraction overlay](document-extraction.md) · [Search behavior](../api/search-v1.md) · [M6.1 acceptance](../roadmap.md#m61--local-semantic-search)
 
 Semantic-only results require cosine similarity of at least 0.30 before rank fusion. In a checksum-verified local run of the pinned model, the orchard text scored 0.053 for `work`, -0.003 for `money`, 0.317 for `growing food`, and 0.588 for `fruit cultivation`. The cutoff rejects weak neighbors while retaining the documented paraphrase. These scores are not probabilities; broad related queries may be omitted and retrieval quality still needs evaluation against your own documents. Keyword results are retained regardless of semantic score. This filtering change requires a server rebuild/restart, with no model download or index rebuild.
 

@@ -5,6 +5,9 @@ import {
   GetEntryResponseSchema, ListChangesResponseSchema, ListEntriesResponseSchema, UploadSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import { GetIndexingStatusResponseSchema } from '../src/lib/gen/arcdos/search/v1/search_pb';
+import { mockStorageDiscovery } from './storage-fixture';
+
+test.beforeEach(({ page }) => mockStorageDiscovery(page));
 
 const sessionCookie = 'arcdos_fixture_session=synthetic-session';
 const fileName = 'uploaded.txt';

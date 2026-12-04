@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use arcdos_filesystem::Kind;
 use arcdos_protocol::{connect::arcdos::files::v1 as service, proto::arcdos::files::v1 as pb};
@@ -14,6 +18,7 @@ use super::{
     Error, FileApi, Result,
     catalog::Change,
     index,
+    semantic::{Candidate, SemanticIndex, image_extension},
     store::{Resource, SearchHit},
 };
 
@@ -70,35 +75,81 @@ impl search_service::SearchService for FileApi {
             _ => return Err(Error::Invalid("invalid search result limit").into()),
         };
         let expression = index::search_expression(&request.query)?;
-        let candidates = match &self.semantic {
-            Some(index) if request.semantic_enabled.unwrap_or(true) && !expression.is_empty() => {
-                tokio::time::timeout(
-                    Duration::from_secs(1),
-                    index.candidates(request.query, 2 * (limit + 1)),
-                )
-                .await
-                .ok()
-                .and_then(std::result::Result::ok)
-                .unwrap_or_default()
-            }
-            _ => Vec::new(),
+        let scope = request.filters.folder_id.clone();
+        let kind = match request.filters.kind.to_i32() {
+            0 => None,
+            kind @ (1 | 2) => Some(i64::from(kind)),
+            _ => return Err(Error::Invalid("invalid search entry kind").into()),
+        };
+        let mut filters = index::SearchFilter {
+            kind,
+            extensions: index::normalized_extensions(request.filters.extensions.clone())?,
+            tags: index::normalized_tags(request.filters.tags.clone())?,
+            modified_from: request.filters.modified_from_seconds,
+            modified_before: request.filters.modified_before_seconds,
+            ..Default::default()
+        };
+        if matches!((filters.modified_from, filters.modified_before), (Some(from), Some(before)) if from >= before)
+        {
+            return Err(Error::Invalid("invalid search date range").into());
+        }
+        let candidate_limit = if scope.is_empty() && filters.is_empty() {
+            2 * (limit + 1)
+        } else {
+            100
+        };
+        let candidates = if request.semantic_enabled.unwrap_or(true)
+            && !expression.is_empty()
+            && kind != Some(2)
+        {
+            let image = self.image_semantic.as_ref().filter(|_| {
+                filters.extensions.is_empty()
+                    || filters
+                        .extensions
+                        .iter()
+                        .any(|extension| image_extension(extension))
+            });
+            let (text, image) = tokio::join!(
+                search_candidates(
+                    self.semantic.as_ref(),
+                    request.query.clone(),
+                    candidate_limit
+                ),
+                search_candidates(image, request.query, candidate_limit),
+            );
+            [text, image]
+        } else {
+            [Vec::new(), Vec::new()]
         };
         let (hits, has_more) = self
             .run(move |store| {
-                let (hits, has_more) = store.search(&expression, limit)?;
-                if candidates.is_empty() {
+                filters.folder_prefix = store.search_folder_prefix(&scope)?;
+                let (hits, has_more) = store.search(&expression, &filters, limit)?;
+                if candidates.iter().all(Vec::is_empty) {
                     return Ok((hits, has_more));
                 }
-                let semantic = match store.semantic_hits(candidates) {
-                    Ok(semantic) => semantic,
-                    Err(error) => {
-                        tracing::debug!(%error, "semantic candidates could not be verified");
-                        return Ok((hits, has_more));
+                let [text, image] = candidates.map(|candidates| {
+                    if candidates.is_empty() {
+                        return Vec::new();
                     }
-                };
-                Ok(merge_search(hits, semantic, limit, has_more))
+                    let mut hits = store.semantic_hits(candidates).unwrap_or_else(|error| {
+                        tracing::debug!(%error, "semantic candidates could not be verified");
+                        Vec::new()
+                    });
+                    hits.retain(|hit| {
+                        filters.matches(&hit.path, &hit.entry.name, &hit.entry.entry, &hit.tags)
+                    });
+                    hits
+                });
+                Ok(merge_search([hits, text, image], limit, has_more))
             })
             .await?;
+        let (hits, links) = tokio::task::spawn_blocking(move || {
+            let links = search_links(&hits);
+            (hits, links)
+        })
+        .await
+        .map_err(|_| Error::Inconsistent)?;
         Response::ok(search_pb::SearchFilesResponse {
             hits: hits
                 .into_iter()
@@ -106,10 +157,12 @@ impl search_service::SearchService for FileApi {
                     entry: to_entry(hit.entry).into(),
                     path: hit.path,
                     tags: hit.tags,
+                    semantic_distance: hit.embedding.map(|embedding| embedding.distance),
                     ..Default::default()
                 })
                 .collect(),
             has_more,
+            links,
             ..Default::default()
         })
     }
@@ -149,20 +202,37 @@ impl search_service::SearchService for FileApi {
     }
 }
 
+async fn search_candidates(
+    index: Option<&SemanticIndex>,
+    query: String,
+    limit: usize,
+) -> Vec<Candidate> {
+    let Some(index) = index else {
+        return Vec::new();
+    };
+    tokio::time::timeout(Duration::from_secs(1), index.candidates(query, limit))
+        .await
+        .ok()
+        .and_then(std::result::Result::ok)
+        .unwrap_or_default()
+}
+
 fn merge_search(
-    keyword: Vec<SearchHit>,
-    semantic: Vec<SearchHit>,
+    sources: [Vec<SearchHit>; 3],
     limit: usize,
     keyword_has_more: bool,
 ) -> (Vec<SearchHit>, bool) {
-    // Reciprocal rank fusion combines the two orderings without comparing cosine to BM25.
+    // Fuse independent rankings because BM25 and cosine scores in different models have different scales.
     let mut positions: HashMap<String, usize> = HashMap::new();
     let mut ranked: Vec<(SearchHit, f64)> = Vec::new();
-    for hits in [keyword, semantic] {
+    for hits in sources {
         for (rank, hit) in hits.into_iter().enumerate() {
             let score = 1.0 / (61 + rank) as f64;
             if let Some(&position) = positions.get(&hit.entry.id) {
                 ranked[position].1 += score;
+                if ranked[position].0.embedding.is_none() {
+                    ranked[position].0.embedding = hit.embedding;
+                }
             } else {
                 positions.insert(hit.entry.id.clone(), ranked.len());
                 ranked.push((hit, score));
@@ -173,6 +243,56 @@ fn merge_search(
     let has_more = keyword_has_more || ranked.len() > limit;
     let hits = ranked.into_iter().take(limit).map(|(hit, _)| hit).collect();
     (hits, has_more)
+}
+
+fn search_links(hits: &[SearchHit]) -> Vec<search_pb::SearchLink> {
+    // Each result can nominate its strongest neighbor. Deduplication keeps the graph sparse.
+    let semantic: Vec<_> = hits
+        .iter()
+        .filter_map(|hit| {
+            hit.embedding
+                .as_ref()
+                .map(|embedding| (&hit.entry.id, embedding))
+        })
+        .collect();
+    let mut strongest = vec![None; semantic.len()];
+    for (i, (_, left)) in semantic.iter().enumerate() {
+        for (j, (_, right)) in semantic.iter().enumerate().skip(i + 1) {
+            if left.kind != right.kind {
+                continue;
+            }
+            let similarity = left
+                .vector
+                .iter()
+                .zip(&right.vector)
+                .map(|(a, b)| a * b)
+                .sum::<f32>()
+                .clamp(-1.0, 1.0);
+            if similarity < left.kind.link_threshold() {
+                continue;
+            }
+            for (from, to) in [(i, j), (j, i)] {
+                if strongest[from].is_none_or(|(_, best)| similarity > best) {
+                    strongest[from] = Some((to, similarity));
+                }
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    strongest
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, neighbor)| {
+            let (j, similarity) = neighbor?;
+            seen.insert((i.min(j), i.max(j)))
+                .then(|| search_pb::SearchLink {
+                    source_id: semantic[i].0.clone(),
+                    target_id: semantic[j].0.clone(),
+                    similarity,
+                    ..Default::default()
+                })
+        })
+        .collect()
 }
 
 #[allow(refining_impl_trait)]

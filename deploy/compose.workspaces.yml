@@ -1,0 +1,23 @@
+# Add after the tunnel/production file to enable a separately protected workspace.
+services:
+  server:
+    environment:
+      ARCDOS_WORKSPACES_FILE: /run/arcdos-workspaces.json
+    volumes:
+      - type: bind
+        source: "${ARCDOS_WORKSPACES_CONFIG_PATH:-/etc/arcdos/workspaces.json}"
+        target: /run/arcdos-workspaces.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ARCDOS_SECURE_DATA_PATH:-/srv/arcdos/secure}"
+        target: /workspaces/secure
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ARCDOS_WORKSPACE_PASSWORD_HASH_PATH:-/etc/arcdos/workspace-password.hash}"
+        target: /run/arcdos-workspace-password.hash
+        read_only: true
+        bind:
+          create_host_path: false

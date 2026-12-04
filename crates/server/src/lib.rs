@@ -15,6 +15,35 @@ mod auth;
 mod authentik;
 #[cfg(target_os = "linux")]
 mod files;
+#[cfg(target_os = "linux")]
+mod workspaces;
+
+#[cfg(target_os = "linux")]
+pub use workspaces::{WorkspaceConfig, WorkspaceMount};
+
+#[cfg(target_os = "linux")]
+fn configured_files(web: &Path, data: &Path) -> Result<axum::Router, BoxError> {
+    workspaces::router(web, data, WorkspaceConfig::configured(web, data)?)
+}
+
+/// Hash a preset workspace password without storing or logging the plaintext.
+#[cfg(target_os = "linux")]
+pub fn hash_workspace_password(password: &str) -> std::io::Result<String> {
+    workspaces::hash_password(password)
+}
+
+/// Explicit workspace configuration for embedders and synthetic integration tests.
+#[cfg(target_os = "linux")]
+pub fn app_without_auth_with_workspaces(
+    web: &Path,
+    data: &Path,
+    config: WorkspaceConfig,
+) -> Result<axum::Router, BoxError> {
+    Ok(base_app(web).merge(auth::router(
+        workspaces::router(web, data, config)?,
+        auth::Access::Disabled,
+    )))
+}
 
 #[cfg(target_os = "linux")]
 pub use auth::CloudflareConfig;
@@ -38,7 +67,21 @@ pub fn app_with_files(
     token_file: &Path,
 ) -> Result<axum::Router, BoxError> {
     let access = auth::Access::development(web_dir, data_dir, token_file)?;
-    Ok(base_app(web_dir).merge(auth::router(files::router(web_dir, data_dir)?, access)))
+    let config = WorkspaceConfig::configured(web_dir, data_dir)?;
+    let token_path = token_file.canonicalize()?;
+    if config
+        .roots(data_dir)?
+        .iter()
+        .any(|root| token_path.starts_with(root))
+    {
+        return Err(
+            std::io::Error::other("development token must be outside all storage roots").into(),
+        );
+    }
+    Ok(base_app(web_dir).merge(auth::router(
+        workspaces::router(web_dir, data_dir, config)?,
+        access,
+    )))
 }
 
 /// Enable the Linux file API with Authentik as the identity provider.
@@ -49,7 +92,7 @@ pub async fn app_with_authentik(
     config: AuthentikConfig,
 ) -> Result<axum::Router, BoxError> {
     let provider = config.discover(web_dir, data_dir).await?;
-    let files = files::router(web_dir, data_dir)?;
+    let files = configured_files(web_dir, data_dir)?;
     let access = authentik::Access::oidc(provider, data_dir)?;
     Ok(base_app(web_dir).merge(authentik::router(files, access)))
 }
@@ -61,7 +104,7 @@ pub fn app_without_auth(web_dir: &Path, data_dir: &Path) -> Result<axum::Router,
         "Authentication is disabled: anyone who can reach ArcDOS can change shared files"
     );
     Ok(base_app(web_dir).merge(auth::router(
-        files::router(web_dir, data_dir)?,
+        configured_files(web_dir, data_dir)?,
         auth::Access::Disabled,
     )))
 }
@@ -75,7 +118,7 @@ pub async fn app_with_cloudflare(
 ) -> Result<axum::Router, BoxError> {
     let verifier = arcdos_auth::cloudflare::Verifier::discover(config).await?;
     Ok(base_app(web_dir).merge(auth::router(
-        files::router(web_dir, data_dir)?,
+        configured_files(web_dir, data_dir)?,
         auth::Access::Cloudflare(Arc::new(verifier)),
     )))
 }

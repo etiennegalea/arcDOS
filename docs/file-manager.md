@@ -4,6 +4,8 @@ Open `/files`, the landing page. With `ARCDOS_AUTH_ENABLED=false` and a data roo
 
 ## Browse and organize
 
+The storage sidebar shows the total and used capacity of configured filesystems. Select another configured workspace to browse its files. **Unlock secure workspace** requires the preset password; **Lock secure workspace** clears its visible files and revokes that session. Unlock sessions last 15 minutes and are not saved across reloads. [Setup](deployment/workspaces.md)
+
 - Single-click a file or folder to select it and open its details in the right drawer. Double-click or press Enter to open a folder. Folder URLs use opaque IDs, so you can bookmark them and use browser back and forward.
 - Switch between list and grid. Filtering and sort order apply to the loaded pages. Scroll toward the end or choose **Load more** to continue the directory listing.
 - Use checkboxes or drag a selection rectangle from the list background to select multiple items. Shift-selection includes the entries between the current item and the previous selection. The bottom-right counter shows the folder total and the selected count in parentheses.

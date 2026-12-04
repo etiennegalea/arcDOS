@@ -113,6 +113,7 @@ pub(super) struct FileApi {
     store: Arc<Mutex<Store>>,
     uploads: Uploads,
     semantic: Option<semantic::SemanticIndex>,
+    image_semantic: Option<semantic::SemanticIndex>,
     indexing: progress::IndexingProgress,
     _observer: observer::Observer,
 }
@@ -132,19 +133,40 @@ impl FileApi {
     }
 }
 
-pub(super) fn router(web_dir: &Path, data: &Path) -> Result<Router> {
-    let worker = ai_client::AiClient::configured(web_dir, data).unwrap_or_else(|error| {
-        tracing::warn!(%error, "Local AI disabled");
-        None
-    });
-    router_with_worker(web_dir, data, worker)
+pub(super) struct OpenedWorkspace {
+    pub router: Router,
+    pub id: String,
+    pub storage: Arc<arcdos_filesystem::Root>,
 }
 
+pub(super) fn open_workspace(web_dir: &Path, data: &Path, secure: bool) -> Result<OpenedWorkspace> {
+    let worker = if secure {
+        None
+    } else {
+        ai_client::AiClient::configured(web_dir, data).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Local AI disabled");
+            None
+        })
+    };
+    build_workspace(web_dir, data, worker, secure)
+}
+
+#[cfg(test)]
 fn router_with_worker(
     web_dir: &Path,
     data: &Path,
     worker: Option<ai_client::AiClient>,
 ) -> Result<Router> {
+    build_workspace(web_dir, data, worker, false).map(|workspace| workspace.router)
+}
+
+fn build_workspace(
+    web_dir: &Path,
+    data: &Path,
+    worker: Option<ai_client::AiClient>,
+    secure: bool,
+) -> Result<OpenedWorkspace> {
+    let worker = if secure { None } else { worker };
     let data_root = data.canonicalize()?;
     if let Ok(web) = web_dir.canonicalize()
         && (web.starts_with(&data_root) || data_root.starts_with(&web))
@@ -153,13 +175,20 @@ fn router_with_worker(
             "web assets and data directories must be separate",
         ));
     }
-    let store = Arc::new(Mutex::new(Store::open(&data_root)?));
+    let opened = Store::open(&data_root)?;
+    let id = opened.get("")?.id;
+    let files = opened.files_root();
+    let storage = Arc::new(arcdos_filesystem::Root::open(&data_root)?);
+    let store = Arc::new(Mutex::new(opened));
     let uploads = Uploads::open(&data_root.join("state/transfers"))?;
-    let extractor =
+    let extractor = if secure {
+        None
+    } else {
         extract_client::ExtractClient::configured(web_dir, data).unwrap_or_else(|error| {
             tracing::warn!(%error, "Document extraction disabled");
             None
-        });
+        })
+    };
     let indexing = progress::IndexingProgress::new();
     let observer = observer::Observer::start(
         data_root.join("files"),
@@ -170,12 +199,32 @@ fn router_with_worker(
     let api = Arc::new(FileApi {
         store,
         uploads,
-        semantic: worker
-            .map(|worker| semantic::SemanticIndex::start(&data_root, worker, indexing.clone())),
+        semantic: worker.clone().map(|worker| {
+            semantic::SemanticIndex::start(
+                &data_root,
+                files.clone(),
+                worker,
+                semantic::EmbeddingKind::Text,
+                indexing.clone(),
+            )
+        }),
+        image_semantic: worker.map(|worker| {
+            semantic::SemanticIndex::start(
+                &data_root,
+                files,
+                worker,
+                semantic::EmbeddingKind::Image,
+                indexing.clone(),
+            )
+        }),
         indexing,
         _observer: observer,
     });
-    Ok(rpc::router(api.clone()).merge(http::router(api)))
+    Ok(OpenedWorkspace {
+        router: rpc::router(api.clone()).merge(http::router(api)),
+        id,
+        storage,
+    })
 }
 
 pub(super) fn rebuild_search(data: &Path) -> Result<()> {

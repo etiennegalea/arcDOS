@@ -94,6 +94,79 @@ PRAGMA user_version=3;
 COMMIT;
 ";
 
+pub(super) const SCHEMA_V6: &str = r"
+BEGIN IMMEDIATE;
+ALTER TABLE search_state ADD COLUMN entry_kind INTEGER;
+ALTER TABLE search_state ADD COLUMN extension TEXT NOT NULL DEFAULT '';
+ALTER TABLE search_state ADD COLUMN modified_seconds INTEGER;
+PRAGMA user_version=6;
+COMMIT;
+";
+
+pub(super) const SCHEMA_V7: &str = r"
+BEGIN IMMEDIATE;
+CREATE TABLE rejected_images (
+    entry_id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    model TEXT NOT NULL
+) WITHOUT ROWID;
+PRAGMA user_version=7;
+COMMIT;
+";
+
+#[derive(Default)]
+pub(super) struct SearchFilter {
+    pub folder_prefix: String,
+    pub kind: Option<i64>,
+    pub extensions: Vec<String>,
+    pub tags: Vec<String>,
+    pub modified_from: Option<i64>,
+    pub modified_before: Option<i64>,
+}
+
+impl SearchFilter {
+    pub fn is_empty(&self) -> bool {
+        self.folder_prefix.is_empty()
+            && self.kind.is_none()
+            && self.extensions.is_empty()
+            && self.tags.is_empty()
+            && self.modified_from.is_none()
+            && self.modified_before.is_none()
+    }
+
+    pub fn matches(&self, path: &str, name: &str, entry: &Entry, tags: &[String]) -> bool {
+        path.starts_with(&self.folder_prefix)
+            && self.kind.is_none_or(|kind| kind == entry_kind(entry.kind))
+            && (self.extensions.is_empty()
+                || self.extensions.contains(&file_extension(name, entry.kind)))
+            && self.tags.iter().all(|tag| tags.contains(tag))
+            && self
+                .modified_from
+                .is_none_or(|from| entry.mtime_sec >= from)
+            && self
+                .modified_before
+                .is_none_or(|before| entry.mtime_sec < before)
+    }
+}
+
+fn entry_kind(kind: Kind) -> i64 {
+    match kind {
+        Kind::File => 1,
+        Kind::Directory => 2,
+    }
+}
+
+fn file_extension(name: &str, kind: Kind) -> String {
+    if kind == Kind::Directory {
+        return String::new();
+    }
+    Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
 pub(super) struct Job {
     pub id: String,
     pub path: String,
@@ -285,21 +358,41 @@ pub(super) fn observe(
         return Ok(false);
     }
     let current = revision(id, entry);
-    let previous: Option<String> = conn
+    let extension = file_extension(location.name(), entry.kind);
+    let previous: Option<(String, bool)> = conn
         .query_row(
-            "SELECT revision FROM search_state WHERE entry_id=?1",
-            [id],
-            |row| row.get(0),
+            "SELECT revision, entry_kind IS NOT NULL AND extension=?2 FROM search_state WHERE entry_id=?1",
+            params![id, extension],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    if previous.as_deref() == Some(&current) {
+    let same_revision = previous
+        .as_ref()
+        .is_some_and(|(revision, _)| *revision == current);
+    if same_revision
+        && previous
+            .as_ref()
+            .is_some_and(|(_, metadata_current)| *metadata_current)
+    {
         return Ok(false);
     }
     conn.execute(
-        "INSERT INTO search_state (entry_id, revision) VALUES (?1, ?2)
-         ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision",
-        params![id, current],
+        "INSERT INTO search_state (entry_id, revision, entry_kind, extension, modified_seconds)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision,
+           entry_kind=excluded.entry_kind, extension=excluded.extension,
+           modified_seconds=excluded.modified_seconds",
+        params![
+            id,
+            current,
+            entry_kind(entry.kind),
+            extension,
+            entry.mtime_sec
+        ],
     )?;
+    if same_revision {
+        return Ok(false);
+    }
     conn.execute(
         "INSERT INTO index_jobs (entry_id) VALUES (?1)
          ON CONFLICT(entry_id) DO UPDATE SET ready_at=0, attempts=0",
@@ -445,29 +538,85 @@ pub(super) fn search_expression(query: &str) -> Result<String> {
     Ok(expression)
 }
 
-pub(super) fn candidates(conn: &Connection, expression: &str, count: usize) -> Result<Vec<Job>> {
-    if expression.is_empty() {
+pub(super) fn candidates(
+    conn: &Connection,
+    expression: &str,
+    filters: &SearchFilter,
+    count: usize,
+) -> Result<Vec<Job>> {
+    if expression.is_empty() && filters.is_empty() {
         return Ok(Vec::new());
     }
-    let mut statement = conn.prepare_cached(
-        "SELECT e.id, e.path, s.revision
-         FROM file_search JOIN search_state s ON s.document_id=file_search.rowid
-         JOIN entries e ON e.id=s.entry_id
-         WHERE file_search MATCH ?1 AND e.area=0 AND e.path=s.indexed_path
-           AND s.indexed_revision=s.revision
-           AND rank MATCH 'bm25(9.0, 4.0, 6.0, 1.0, 1.0)'
-         ORDER BY rank
-         LIMIT ?2",
-    )?;
+    let (source, keyword, order) = if expression.is_empty() {
+        (
+            "entries e JOIN search_state s ON s.entry_id=e.id",
+            "",
+            "e.path",
+        )
+    } else {
+        (
+            "file_search JOIN search_state s ON s.document_id=file_search.rowid JOIN entries e ON e.id=s.entry_id",
+            "AND file_search MATCH ?1 AND e.path=s.indexed_path AND s.indexed_revision=s.revision
+             AND rank MATCH 'bm25(9.0, 4.0, 6.0, 1.0, 1.0)'",
+            "rank",
+        )
+    };
+    let sql = format!(
+        "SELECT e.id, e.path, s.revision FROM {source}
+         WHERE e.area=0 {keyword}
+           AND (?3='' OR instr(e.path, ?3)=1)
+           AND (?4 IS NULL OR s.entry_kind=?4)
+           AND (?5='[]' OR s.extension IN (SELECT value FROM json_each(?5)))
+           AND NOT EXISTS (
+               SELECT 1 FROM json_each(?6) requested
+               WHERE NOT EXISTS (SELECT 1 FROM file_tags WHERE entry_id=e.id AND tag=requested.value)
+           )
+           AND (?7 IS NULL OR s.modified_seconds>=?7)
+           AND (?8 IS NULL OR s.modified_seconds<?8)
+         ORDER BY {order} LIMIT ?2"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let extensions = serde_json::to_string(&filters.extensions)?;
+    let tags = serde_json::to_string(&filters.tags)?;
     Ok(statement
-        .query_map(params![expression, count as i64], |row| {
-            Ok(Job {
-                id: row.get(0)?,
-                path: row.get(1)?,
-                revision: row.get(2)?,
-            })
-        })?
+        .query_map(
+            params![
+                expression,
+                count as i64,
+                filters.folder_prefix,
+                filters.kind,
+                extensions,
+                tags,
+                filters.modified_from,
+                filters.modified_before
+            ],
+            |row| {
+                Ok(Job {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    revision: row.get(2)?,
+                })
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub(super) fn normalized_extensions(mut extensions: Vec<String>) -> Result<Vec<String>> {
+    if extensions.len() > 40
+        || extensions.iter().any(|extension| {
+            extension.is_empty()
+                || extension.len() > 24
+                || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+    {
+        return Err(Error::Invalid("invalid search extensions"));
+    }
+    for extension in &mut extensions {
+        extension.make_ascii_lowercase();
+    }
+    extensions.sort_unstable();
+    extensions.dedup();
+    Ok(extensions)
 }
 
 pub(super) fn tags(conn: &Connection, id: &str) -> Result<Vec<String>> {

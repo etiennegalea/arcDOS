@@ -8,7 +8,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from .server import CONNECTION_LIMIT, MAX_BATCH, MAX_BODY_BYTES, WorkerServer, load_token
+from .image_embeddings import UnsupportedImage
+from .server import CONNECTION_LIMIT, MAX_BATCH, MAX_BODY_BYTES, MAX_IMAGE_BYTES, WorkerServer, load_token
 
 
 TOKEN = "synthetic-worker-token-for-tests-only"
@@ -26,6 +27,11 @@ class FakeEmbedder:
         if texts == ["fail"]:
             raise ValueError("test failure")
         return [[1.0, 0.0] for _ in texts]
+
+    def embed_image(self, body):
+        if body != b"raster fixture":
+            raise UnsupportedImage("invalid image")
+        return [[0.0, 1.0]]
 
 
 class WorkerTest(unittest.TestCase):
@@ -103,6 +109,29 @@ class WorkerTest(unittest.TestCase):
             self.server.connections.acquire()
             self.addCleanup(self.server.connections.release)
         self.assertEqual(self.request("GET", "/healthz"), (429, {"error": "worker busy"}))
+
+    def test_optional_image_and_query_encoders_share_the_advertised_model(self):
+        path = "/v1/embed-image"
+        binary = {"Content-Type": "application/octet-stream"}
+        self.assertEqual(self.request("POST", path, b"raster fixture", headers=binary)[0], 404)
+        self.server.image = ("pixels:v1", FakeEmbedder())
+        health = self.request("GET", "/healthz")[1]
+        self.assertEqual(health["image_embedding"], {"model": "pixels:v1", "dimensions": 2})
+        self.assertEqual(self.request("POST", path, b"raster fixture", token=None, headers=binary)[0], 401)
+        self.assertEqual(self.request("POST", path, b"raster fixture")[0], 415)
+        self.assertEqual(self.request("POST", path, b"invalid raster", headers=binary)[0], 422)
+        self.assertEqual(
+            self.request("POST", path, b"", headers={**binary, "Content-Length": str(MAX_IMAGE_BYTES + 1)})[0],
+            413,
+        )
+        self.assertEqual(
+            self.request("POST", path, b"raster fixture", headers=binary),
+            (200, {"model": "pixels:v1", "vectors": [[0.0, 1.0]]}),
+        )
+        self.assertEqual(
+            self.request("POST", "/v1/embed-image-query", b'{"texts":["red sailboat"]}'),
+            (200, {"model": "pixels:v1", "vectors": [[1.0, 0.0]]}),
+        )
 
 
 class TokenTest(unittest.TestCase):

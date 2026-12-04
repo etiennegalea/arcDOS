@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Protocol
 
 from .embeddings import OnnxEmbedder
+from .image_embeddings import ClipEmbedder, UnsupportedImage
 
 
 MAX_BODY_BYTES = 256 * 1024
+MAX_IMAGE_BYTES = 16 * 1024 * 1024
 MAX_BATCH = 16
 CONNECTION_LIMIT = 4
 SOCKET_TIMEOUT = 5
@@ -27,6 +29,10 @@ class Embedder(Protocol):
     def embed(self, texts: list[str]) -> list[list[float]]: ...
 
 
+class ImageEmbedder(Embedder, Protocol):
+    def embed_image(self, data: bytes | bytearray) -> list[list[float]]: ...
+
+
 class RequestError(Exception):
     def __init__(self, status: HTTPStatus, message: str):
         super().__init__(message)
@@ -36,11 +42,16 @@ class RequestError(Exception):
 class WorkerServer(ThreadingHTTPServer):
     request_queue_size = CONNECTION_LIMIT
 
-    def __init__(self, address: tuple[str, int], token: str, model: str, embedder: Embedder):
+    def __init__(
+        self, address: tuple[str, int], token: str, model: str, embedder: Embedder,
+        image: tuple[str, ImageEmbedder] | None = None,
+    ):
         self.authorization = f"Bearer {token}".encode("ascii")
         self.model = model
         self.embedder = embedder
         self.inference = threading.Lock()
+        self.image = image
+        self.image_inference = threading.Lock()
         self.connections = threading.BoundedSemaphore(CONNECTION_LIMIT)
         super().__init__(address, WorkerHandler)
 
@@ -85,40 +96,55 @@ class WorkerHandler(BaseHTTPRequestHandler):
         if self.path != "/healthz":
             self.respond(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
             return
-        self.respond(
-            HTTPStatus.OK,
-            {
-                "ready": True,
-                "embedding": {
-                    "model": self.server.model,
-                    "dimensions": self.server.embedder.dimensions,
-                },
+        health = {
+            "ready": True,
+            "embedding": {
+                "model": self.server.model,
+                "dimensions": self.server.embedder.dimensions,
             },
-        )
+        }
+        if self.server.image is not None:
+            model, embedder = self.server.image
+            health["image_embedding"] = {"model": model, "dimensions": embedder.dimensions}
+        self.respond(HTTPStatus.OK, health)
 
     def do_POST(self):
         if not self.authorize():
             return
-        if self.path != "/v1/embed":
+        image_input = self.path == "/v1/embed-image"
+        if self.path == "/v1/embed":
+            model, embedder = self.server.model, self.server.embedder
+            slot = self.server.inference
+        elif self.path in {"/v1/embed-image", "/v1/embed-image-query"} and self.server.image:
+            model, embedder = self.server.image
+            slot = self.server.image_inference
+        else:
             self.respond(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
             return
         try:
-            texts = self.read_texts()
+            if image_input:
+                data = self.read_body(MAX_IMAGE_BYTES, "application/octet-stream")
+                if not data:
+                    raise RequestError(HTTPStatus.BAD_REQUEST, "expected image bytes")
+            else:
+                texts = self.read_texts()
         except RequestError as error:
             self.respond(error.status, {"error": str(error)})
             return
-        if not self.server.inference.acquire(blocking=False):
+        if not slot.acquire(blocking=False):
             self.respond(HTTPStatus.TOO_MANY_REQUESTS, {"error": "worker busy"})
             return
         try:
-            vectors = self.server.embedder.embed(texts)
+            vectors = embedder.embed_image(data) if image_input else embedder.embed(texts)
+        except UnsupportedImage:
+            self.respond(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "unsupported or invalid image"})
         except Exception:
             self.log_message("embedding inference failed")
             self.respond(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "embedding failed"})
         else:
-            self.respond(HTTPStatus.OK, {"model": self.server.model, "vectors": vectors})
+            self.respond(HTTPStatus.OK, {"model": model, "vectors": vectors})
         finally:
-            self.server.inference.release()
+            slot.release()
 
     def authorize(self) -> bool:
         headers = self.headers.get_all("Authorization", [])
@@ -129,7 +155,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
         self.respond(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
         return False
 
-    def read_texts(self) -> list[str]:
+    def read_body(self, limit: int, content_type: str) -> bytearray:
         sizes = self.headers.get_all("Content-Length", [])
         if (
             self.headers.get("Transfer-Encoding") is not None
@@ -138,10 +164,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
         ):
             raise RequestError(HTTPStatus.BAD_REQUEST, "expected a single content length")
         size = int(sizes[0])
-        if size > MAX_BODY_BYTES:
+        if size > limit:
             raise RequestError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "request too large")
-        if self.headers.get_content_type() != "application/json":
-            raise RequestError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "expected application/json")
+        if self.headers.get_content_type() != content_type:
+            raise RequestError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"expected {content_type}")
 
         body = bytearray()
         deadline = time.monotonic() + SOCKET_TIMEOUT
@@ -159,7 +185,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
             if not chunk:
                 raise RequestError(HTTPStatus.BAD_REQUEST, "incomplete request body")
             body.extend(chunk)
+        return body
 
+    def read_texts(self) -> list[str]:
+        body = self.read_body(MAX_BODY_BYTES, "application/json")
         try:
             payload = json.loads(body.decode("utf-8"))
             if isinstance(payload, dict) and payload.keys() == {"texts"}:
@@ -234,8 +263,14 @@ def main():
     model_path = Path(os.environ["ARCDOS_AI_MODEL_PATH"])
     tokenizer_path = Path(os.environ["ARCDOS_AI_TOKENIZER_PATH"])
     embedder = OnnxEmbedder(model_path, tokenizer_path, threads)
+    image = None
+    if os.environ.get("ARCDOS_AI_IMAGE_SEARCH", "false") == "true":
+        image_model = os.environ["ARCDOS_AI_IMAGE_MODEL"]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", image_model):
+            raise ValueError("invalid image model identity")
+        image = (image_model, ClipEmbedder(Path(os.environ["ARCDOS_AI_IMAGE_MODEL_DIR"]), threads))
     signal.signal(signal.SIGTERM, stop)
-    with WorkerServer((host, port), token, model, embedder) as server:
+    with WorkerServer((host, port), token, model, embedder, image) as server:
         print(f"ArcDOS embedding worker listening on {host}:{port}", flush=True)
         try:
             server.serve_forever()

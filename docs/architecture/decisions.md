@@ -141,3 +141,21 @@ Extend the existing trash/restore mechanism with persisted 30-day deadlines set 
 Reuse the pull-request CI workflow as a release gate. Release only strict version tags; manual runs validate without publishing. Build and smoke-test the Linux amd64 server, semantic worker and extraction worker with read-only repository permissions, then transfer those exact images to a separate publishing job. Limit registry and release write credentials to that job. Use the repository's automatic GitHub token, pinned action commits, version tags, stable-only `latest`, and an image digest manifest.
 
 Attach an allowlisted, reproducible deployment bundle and checksums to the GitHub Release. Convert copies of the existing tunnel and worker Compose files to image-only deployment, preserving source-based development builds. Keep credentials, shared files and models outside release assets. Publishing never connects to the VM; operators verify, back up and explicitly upgrade their stack. [Release procedure](../deployment/releases.md)
+
+## ADR 020 · Separate local workspaces and password-protect private storage
+
+**Status** Accepted
+
+Give each configured workspace an independent confined root, catalog, search index, change journal, upload staging and rubbish bin. Reject nested or duplicate roots. Keep the existing default routes compatible and namespace additional file APIs with server-issued opaque workspace IDs. Apply Cloudflare/development authentication around every namespace and the workspace-management service.
+
+Keep secure workspace metadata out of discovery until an operator-set Argon2id password is verified. Protect every private metadata, search and file-stream route with an opaque short-lived token held only in page memory. Store only token digests on the server, cap sessions and unlock attempts, and bound concurrent password verification. Explicit lock, expiry and restart revoke access. Clear browser previews, selections, clipboard, transfers and private preferences on lock or workspace changes. Never send secure document content to embedding or extraction workers. This boundary supplies application access control; it does not encrypt filesystem data or restrict the VM administrator.
+
+Read capacity through anchored filesystem descriptors and deduplicate disk cards by opaque filesystem identity. Show filesystem-wide usage, not recursive folder sizes, and report unavailable measurements honestly. Only explicitly mounted local roots are exposed. Keep cloud providers deferred. [Workspace configuration](../deployment/workspaces.md)
+
+## ADR 021 · Index raster images with local CLIP encoders
+
+**Status** Accepted
+
+Use paired local CLIP text and vision ONNX encoders in the optional private embedding worker. Send at most 16 MiB of image bytes through the existing authenticated worker connection. Decode the first frame of supported raster formats with a 16-million-pixel limit. Keep the shared file tree outside the worker and keep secure workspace files out of worker requests. Index current image revisions separately from document chunks, retry temporary failures, and remember unsupported inputs until their revisions or the model change.
+
+Rank keyword, document, and visual matches independently and fuse their ranks. Return optional query distances and sparse same-model similarity links for the final authorized results. Keep model vectors in private state. [Search API](../api/search-v1.md) · [Worker setup](../deployment/local-ai.md#enable-image-search)

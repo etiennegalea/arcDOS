@@ -23,7 +23,9 @@ pub mod __buffa {
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__SEARCH_FILES_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SEARCH_FILTERS_JSON_ANY);
         reg.register_json_any(super::__SEARCH_HIT_JSON_ANY);
+        reg.register_json_any(super::__SEARCH_LINK_JSON_ANY);
         reg.register_json_any(super::__SEARCH_FILES_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_INDEXING_STATUS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_INDEXING_STATUS_RESPONSE_JSON_ANY);
@@ -36,9 +38,17 @@ pub use self::__buffa::view::SearchFilesRequestView;
 #[doc(inline)]
 pub use self::__buffa::view::SearchFilesRequestOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::SearchFiltersView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchFiltersOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::SearchHitView;
 #[doc(inline)]
 pub use self::__buffa::view::SearchHitOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchLinkView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchLinkOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::SearchFilesResponseView;
 #[doc(inline)]

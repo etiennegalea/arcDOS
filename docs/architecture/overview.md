@@ -27,13 +27,17 @@ M6 starts with an optional local ONNX worker on a private network. It embeds bou
 
 M6.2 adds a separate optional document-extraction worker for PDF, DOCX, and XLSX. The server opens supported files through the confined root, sends at most 16 MiB of raw file bytes over authenticated private HTTP, and checks the current source revision before committing derived text and passage locations. The worker has no shared-files mount or model dependency. Parsers run in resource-limited child processes with a timeout of at most 20 seconds; returned UTF-8 text is capped at 256 KiB, with at most 4,096 passages and a 1 MiB response. Failed extraction leaves metadata search and file operations available. Keyword search can use extracted text without the ONNX worker. Public Connect search still returns files, while page, paragraph, and sheet/cell locations remain private derived data. [Document extraction setup](../deployment/document-extraction.md) · [Extraction boundary decision](decisions.md#adr-015--isolate-document-parsers-from-file-storage-and-embedding-inference)
 
-Document extraction does not expand the current semantic coverage: embeddings still use at most the first eight 1,024-character chunks, with tokenizer truncation. Scanned PDFs need a separate OCR increment, and images/video are not indexed in M6.2.
+Document embeddings still use at most the first eight 1,024-character chunks, with tokenizer truncation. Scanned PDFs need a separate OCR increment.
+
+Optional CLIP encoders match text queries against supported raster images in a separate embedding space. The server sends bounded image bytes from the confined root and checks the file revision before publishing or returning a match. Search fuses keyword, document, and image rankings. The result graph uses distances from the query and same-model cosine links among authorized hits. [Image search setup](../deployment/local-ai.md#enable-image-search) · [Decision](decisions.md#adr-021--index-raster-images-with-local-clip-encoders)
 
 Future inference can propose file changes for user approval. The server owns validation, execution, and auditing.
 
 The retained M8 Android app uses generated Connect bindings and a Room change journal. Its former Authentik login is shelved and cannot authenticate against the main Cloudflare-only server. Native Cloudflare Access login is deferred. [Android status](../android.md)
 
 GitHub Actions runs the shared CI checks on pull requests, `main`, and release candidates. Version tags build and smoke-test Linux amd64 images with read-only permissions, then promote the exact tested images through a separate publishing job. GitHub Releases carry an image-only deployment bundle, checksums and immutable image references. Manual runs validate without publishing. VM upgrades remain an operator action. [Release pipeline](../deployment/releases.md)
+
+Configured local workspaces have independent file and search state. One optional secure workspace adds a preset password and 15-minute unlock tokens to the existing Cloudflare boundary. Discovery, search, trash, uploads and direct downloads never cross roots. Filesystem capacity is measured through anchored descriptors and displayed once per filesystem. Cloud connections remain deferred. [Workspace setup](../deployment/workspaces.md) · [Decision](decisions.md#adr-020--separate-local-workspaces-and-password-protect-private-storage)
 
 ## Architecture diagrams
 

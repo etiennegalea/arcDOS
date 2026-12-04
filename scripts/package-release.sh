@@ -70,11 +70,14 @@ def package():
     allowlist = (
         "LICENSE",
         "scripts/prepare-semantic-search.sh",
+        "deploy/compose.workspaces.yml",
+        "deploy/workspaces.example.json",
         "docs/deployment/cloudflare-tunnel.md",
         "docs/deployment/local-ai.md",
         "docs/deployment/document-extraction.md",
         "docs/deployment/backup-restore.md",
         "docs/deployment/releases.md",
+        "docs/deployment/workspaces.md",
     )
     files = {}
 
@@ -148,6 +151,10 @@ ARCDOS_DATA_PATH=/srv/arcdos/data
 # Optional workers. Keep token and models outside the shared file tree.
 ARCDOS_AI_TOKEN_PATH=/etc/arcdos/ai-token
 ARCDOS_AI_MODEL_DIR=/srv/arcdos/models/minilm
+# Optional secure workspace overlay; create private files before enabling it.
+ARCDOS_WORKSPACES_CONFIG_PATH=/etc/arcdos/workspaces.json
+ARCDOS_SECURE_DATA_PATH=/srv/arcdos/secure
+ARCDOS_WORKSPACE_PASSWORD_HASH_PATH=/etc/arcdos/workspace-password.hash
 """.encode("utf-8")
     files["VERSION"] = (version + "\n").encode("utf-8")
     files["RELEASE.json"] = (json.dumps({
@@ -227,6 +234,11 @@ model verification and acceptance checks. In these source deployment guides,
 use this bundle's Compose function and `up --no-build` for all image operations.
 
 ## Updates
+
+For password-protected storage and additional local disks, follow
+[workspace setup](docs/deployment/workspaces.md) and add `-f deploy/compose.workspaces.yml`
+after preparing its private configuration and password hash. Secure storage is
+separate from the shared data root. No password is supplied in this bundle.
 
 Download and verify the next release in a new directory, then copy your private
 `.env` into it and change `ARCDOS_VERSION` to that directory's `VERSION`. Keep

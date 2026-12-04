@@ -208,7 +208,7 @@
     border-left: 1px solid var(--drive-border, #dce2db);
     color: var(--drive-text, #24342b);
     background: var(--drive-surface, #fff);
-    box-shadow: -8px 0 24px #182a200a;
+    box-shadow: -8px 0 24px var(--drive-shadow, #182a200a);
   }
 
   header, footer {
@@ -269,12 +269,12 @@
   }
 
   .close:hover {
-    background: var(--drive-background, #f3f6f2);
+    background: var(--drive-hover, #f3f6f2);
   }
 
   .download {
     padding-inline: 1rem;
-    color: #fff;
+    color: var(--drive-on-accent, #fff);
     background: var(--drive-accent, #206744);
     font-weight: 650;
   }
@@ -285,7 +285,7 @@
     min-height: 0;
     align-items: center;
     overflow: auto;
-    background: var(--drive-background, #f3f6f2);
+    background: var(--drive-bg, #f3f6f2);
   }
 
   .message, .notice {
@@ -341,6 +341,6 @@
   button:disabled { opacity: 0.5; cursor: default; }
 
   @media (max-width: 630px) {
-    .preview { position: fixed; inset: 3rem 0 0 auto; z-index: 25; width: min(25rem, calc(100vw - 1rem)); min-width: 0; max-height: none; box-shadow: -12px 0 36px #182a2029; }
+    .preview { position: fixed; inset: 3rem 0 0 auto; z-index: 25; width: min(25rem, calc(100vw - 1rem)); min-width: 0; max-height: none; box-shadow: -12px 0 36px var(--drive-shadow, #182a2029); }
   }
 </style>

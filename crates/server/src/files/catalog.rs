@@ -195,7 +195,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 5 {
+        if version > 7 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -240,6 +240,12 @@ impl Catalog {
                  PRAGMA user_version=5;
                  COMMIT;",
             )?;
+        }
+        if version < 6 {
+            conn.execute_batch(index::SCHEMA_V6)?;
+        }
+        if version < 7 {
+            conn.execute_batch(index::SCHEMA_V7)?;
         }
         Ok(Self(conn))
     }
@@ -944,7 +950,8 @@ mod tests {
         let conn = catalog.connection();
         assert_eq!(index::tags(conn, "legacy").unwrap(), ["archive"]);
         assert_eq!(
-            index::candidates(conn, "cedarharbor", 1).unwrap()[0].id,
+            index::candidates(conn, "cedarharbor", &index::SearchFilter::default(), 1).unwrap()[0]
+                .id,
             "legacy"
         );
         assert_eq!(
@@ -958,7 +965,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            5
+            7
         );
     }
 

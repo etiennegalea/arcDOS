@@ -1,6 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
-import { createFileClient, fileError, requireEntry, rpcOptions, type FileAuth, type FileClient } from './client';
+import { EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
+import { createFileClient, fileError, requireEntry, rpcOptions, type FileAuth, type FileClient, type WorkspaceScope } from './client';
 import { getSession, type Session } from './session';
 
 export type Section = 'files' | 'recent' | 'favorites' | 'trash';
@@ -77,10 +77,34 @@ export class Drive {
   #navigation?: AbortController;
   #authRequest?: AbortController;
   #subscription?: AbortController;
+  #auth?: FileAuth;
+  #scope?: WorkspaceScope;
+  #preferences: string | null = PREFERENCES;
+  onWorkspaceLocked?: () => void;
+
+  selectWorkspace(workspace?: Workspace, token?: string) {
+    const auth = this.#auth;
+    if (!auth) return;
+    this.#navigation?.abort();
+    this.#subscription?.abort();
+    this.entries = [];
+    this.folder = null;
+    this.breadcrumbs = [];
+    this.next = '';
+    this.total = 0n;
+    this.totalKnown = false;
+    this.#scope = workspace && !workspace.defaultWorkspace ? { id: workspace.workspaceId, token } : undefined;
+    this.#preferences = workspace?.secure ? null : workspace && !workspace.defaultWorkspace ? `${PREFERENCES}.${workspace.workspaceId}` : PREFERENCES;
+    this.recent = [];
+    this.favorites = [];
+    this.initialize();
+    this.#activate(this.#createClient(auth));
+  }
 
   initialize() {
+    if (!this.#preferences) return;
     try {
-      const saved = JSON.parse(localStorage.getItem(PREFERENCES) ?? 'null');
+      const saved = JSON.parse(localStorage.getItem(this.#preferences) ?? 'null');
       if (!saved || typeof saved !== 'object') return;
       if (saved.layout === 'grid') this.layout = 'grid';
       this.favorites = preferenceIds(saved.favorites, MAX_FAVORITES);
@@ -110,8 +134,9 @@ export class Drive {
   }
 
   #save() {
+    if (!this.#preferences) return;
     try {
-      localStorage.setItem(PREFERENCES, JSON.stringify({
+      localStorage.setItem(this.#preferences, JSON.stringify({
         layout: this.layout, favorites: this.favorites, recent: this.recent
       }));
     } catch {
@@ -174,8 +199,11 @@ export class Drive {
   }
 
   #createClient(auth: FileAuth): FileClient {
+    this.#auth = auth;
+    const scope = this.#scope;
     const client = createFileClient(window.location.origin, auth, () => {
       if (this.client !== client) return;
+      if (scope?.token && this.onWorkspaceLocked) { this.onWorkspaceLocked(); return; }
       this.disconnect();
       if (auth.mode === 'cloudflare') {
         this.session = { mode: 'cloudflare' };
@@ -183,16 +211,22 @@ export class Drive {
       } else {
         this.authError = 'The development token was rejected. Check the token and try again.';
       }
-    });
+    }, scope);
     return client;
   }
 
   #activate(client: FileClient) {
+    if (!this.#scope) this.initialize();
     this.client = client;
     this.#watch(client);
   }
 
   disconnect() {
+    this.#auth = undefined;
+    this.#scope = undefined;
+    this.#preferences = PREFERENCES;
+    this.favorites = [];
+    this.recent = [];
     this.#authRequest?.abort();
     this.#navigation?.abort();
     this.#subscription?.abort();

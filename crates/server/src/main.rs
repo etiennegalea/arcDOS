@@ -15,8 +15,14 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
 
     let mut arguments = env::args_os().skip(1);
     if let Some(command) = arguments.next() {
+        if command == "hash-workspace-password" && arguments.next().is_none() {
+            return hash_workspace_password();
+        }
         if command != "rebuild-search" || arguments.next().is_some() {
-            return Err(io::Error::other("expected no arguments or rebuild-search").into());
+            return Err(io::Error::other(
+                "expected no arguments, rebuild-search, or hash-workspace-password",
+            )
+            .into());
         }
         return rebuild_search();
     }
@@ -38,6 +44,22 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .with_graceful_shutdown(shutdown)
         .await?;
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn hash_workspace_password() -> Result<(), Box<dyn Error + Send + Sync>> {
+    use std::io::Read;
+    let mut password = String::new();
+    io::stdin().take(258).read_to_string(&mut password)?;
+    let password = password.strip_suffix('\n').unwrap_or(&password);
+    let password = password.strip_suffix('\r').unwrap_or(password);
+    println!("{}", arcdos_server::hash_workspace_password(password)?);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn hash_workspace_password() -> Result<(), Box<dyn Error + Send + Sync>> {
+    Err(io::Error::other("secure workspaces require Linux").into())
 }
 
 #[cfg(target_os = "linux")]

@@ -107,7 +107,7 @@
     border-radius: .75rem;
     color: var(--drive-text, #24332a);
     background: var(--drive-surface, #fff);
-    box-shadow: 0 .6rem 2rem #1a38252a;
+    box-shadow: 0 .6rem 2rem var(--drive-shadow, #1a38252a);
   }
 
   button {
@@ -130,7 +130,7 @@
     border: 0;
     color: inherit;
     text-align: start;
-    background: var(--drive-soft, #edf4ee);
+    background: var(--drive-hover, #edf4ee);
   }
 
   .panel-title {
@@ -192,7 +192,7 @@
   }
 
   .phase.failed {
-    color: #8d3828;
+    color: var(--drive-error, #8d3828);
   }
 
   .job-progress,

@@ -622,7 +622,7 @@
   .entry-select[aria-checked='true'] .selection-mark {
     border-color: var(--drive-accent, #3b6e52);
     background: var(--drive-accent, #3b6e52);
-    color: #fff;
+    color: var(--drive-on-accent, #fff);
   }
 
   .entry-item .entry-name {

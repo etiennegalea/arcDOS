@@ -26,11 +26,14 @@ SOURCES = (
     "deploy/compose.tunnel.yml",
     "deploy/compose.ai.yml",
     "deploy/compose.extract.yml",
+    "deploy/compose.workspaces.yml",
+    "deploy/workspaces.example.json",
     "docs/deployment/cloudflare-tunnel.md",
     "docs/deployment/local-ai.md",
     "docs/deployment/document-extraction.md",
     "docs/deployment/backup-restore.md",
     "docs/deployment/releases.md",
+    "docs/deployment/workspaces.md",
 )
 
 
@@ -97,6 +100,7 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(set(files), {
                 "LICENSE", "scripts/prepare-semantic-search.sh", "deploy/compose.tunnel.yml",
                 "deploy/compose.ai.yml", "deploy/compose.extract.yml", ".env.example", "VERSION", "RELEASE.json", "README.md",
+                "deploy/compose.workspaces.yml", "deploy/workspaces.example.json",
                 *(relative for relative in SOURCES if relative.startswith("docs/")),
             })
             for member in members:
@@ -176,6 +180,8 @@ class ReleaseBundleTests(unittest.TestCase):
             (("ai",), {"server", "ai-worker"}),
             (("extract",), {"server", "extract-worker"}),
             (("ai", "extract"), {"server", "ai-worker", "extract-worker"}),
+            (("workspaces",), {"server"}),
+            (("ai", "extract", "workspaces"), {"server", "ai-worker", "extract-worker"}),
         ):
             with self.subTest(overlays=overlays):
                 command = ["docker", "compose", "--env-file", ".env", "-f", "deploy/compose.tunnel.yml"]
@@ -200,8 +206,12 @@ class ReleaseBundleTests(unittest.TestCase):
                         self.assertNotIn("ports", service)
                         self.assertNotIn("/data", mounts)
                         self.assertTrue(all(config["networks"][network].get("internal") for network in service["networks"]))
-                    if name != "server" or overlays:
+                    if name != "server" or any(overlay in ("ai", "extract") for overlay in overlays):
                         self.assertEqual(mounts["/run/arcdos-ai-token"]["source"], "/etc/synthetic/custom-token")
+                    if name == "server" and "workspaces" in overlays:
+                        self.assertTrue(mounts["/run/arcdos-workspace-password.hash"]["read_only"])
+                        self.assertTrue(mounts["/run/arcdos-workspaces.json"]["read_only"])
+                        self.assertEqual(mounts["/workspaces/secure"]["source"], "/srv/arcdos/secure")
                     if name == "ai-worker":
                         self.assertEqual(mounts["/models"]["source"], "/srv/synthetic/custom-models")
 

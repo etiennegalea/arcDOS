@@ -25,6 +25,7 @@ arcdos-auth = { path = "../auth" }
 arcdos-filesystem = { path = "../filesystem" }
 arcdos-transfers = { path = "../transfers" }
 arcdos-vector = { path = "../vector" }
+argon2 = "=0.5.3"
 base64 = "=0.22.1"
 buffa-types.workspace = true
 futures-util = { version = "=0.3.34", default-features = false }

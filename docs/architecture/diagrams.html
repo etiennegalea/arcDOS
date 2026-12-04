@@ -162,6 +162,24 @@ flowchart LR
     Guard -->|"No"| Review["Download workflow artifacts for review"]
         </pre></div>
       </section>
+      <section aria-labelledby="workspaces">
+        <h2 id="workspaces">6. Separate storage and secure workspace</h2>
+        <div class="diagram"><pre class="mermaid">
+flowchart LR
+    Browser["Browser"] --> Auth["Cloudflare or configured testing authentication"]
+    Auth --> Discovery["Workspace discovery: public metadata only while locked"]
+    Auth --> Public["Public workspace APIs"]
+    Auth --> Unlock["Preset password: bounded Argon2id verification"]
+    Unlock --> Token["15-minute token held in page memory"]
+    Token --> Gate["Secure route guard: metadata, search and file streams"]
+    Public --> Shared["Separate public roots and catalogs"]
+    Gate --> Private["Secure root, private catalog and rubbish bin"]
+    Shared --> Capacity["Anchored filesystem capacity: one card per device"]
+    Private -->|"Only after unlock"| Capacity
+    Lock["Lock, expiry or restart"] -->|"Revoke access"| Gate
+        </pre></div>
+        <p>Storage roots cannot overlap. Private content never enters ordinary search or worker requests. The password controls application access; files remain unencrypted on the VM. Cloud providers remain deferred.</p>
+      </section>
     </main>
     <script type="module">
       const status = document.getElementById('render-status');
@@ -170,7 +188,7 @@ flowchart LR
         const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.esm.min.mjs');
         mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral' });
         await mermaid.run({ querySelector: '.mermaid' });
-        status.textContent = 'Five diagrams rendered with Mermaid 12.4.1. Scroll wide diagrams horizontally on smaller screens.';
+        status.textContent = 'Six diagrams rendered with Mermaid 12.4.1. Scroll wide diagrams horizontally on smaller screens.';
       } catch (error) {
         for (const { element, text } of sources) {
           element.removeAttribute('data-processed');

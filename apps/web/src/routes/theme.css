@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light dark;
+  --drive-bg: light-dark(#f5f7f3, #111217);
+  --drive-surface: light-dark(#fff, #17181f);
+  --drive-sidebar: light-dark(#eef2ec, #1b1c24);
+  --drive-panel: light-dark(#fff, #1e2029);
+  --drive-text: light-dark(#24302a, #f0eff7);
+  --drive-muted: light-dark(#56635b, #aaaab9);
+  --drive-border: light-dark(#dce5db, #353744);
+  --drive-hover: light-dark(#f0f4ee, #252733);
+  --drive-selected: light-dark(#e2efe6, #253b3c);
+  --drive-accent: light-dark(#2b6046, #82ddcc);
+  --drive-accent-text: light-dark(#214b37, #a4eadb);
+  --drive-primary-bg: light-dark(#214b37, #285a52);
+  --drive-primary-hover: light-dark(#2b6046, #316e63);
+  --drive-on-accent: light-dark(#fff, #132722);
+  --drive-control-border: light-dark(#87978a, #6e7184);
+  --drive-control-hover: light-dark(#dce9df, #323545);
+  --drive-tile: light-dark(#edf2ec, #21232d);
+  --drive-star: light-dark(#8f6120, #efc178);
+  --drive-image: light-dark(#4e678a, #aabdf3);
+  --drive-error: light-dark(#8b342a, #ffab9c);
+  --drive-success-bg: light-dark(#edf6ee, #20332b);
+  --drive-success-border: light-dark(#c8e0cd, #355745);
+  --drive-success-text: light-dark(#21452f, #a9dec0);
+  --drive-warning-bg: light-dark(#fff5ec, #382a25);
+  --drive-warning-border: light-dark(#eacdb5, #684a38);
+  --drive-warning-text: light-dark(#803c22, #ffc4a0);
+  --drive-scrim: light-dark(#19271f63, #090a10b8);
+  --drive-shadow: light-dark(#19271f1c, #0008);
+  background: var(--drive-bg);
+  color: var(--drive-text);
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+body { margin: 0; }
