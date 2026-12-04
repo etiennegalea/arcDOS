@@ -92,18 +92,34 @@ async fn configured_app(web: &Path) -> Result<axum::Router, Box<dyn Error + Send
     ];
     let data = env::var_os("ARCDOS_DATA_DIR");
     let dev = env::var_os("ARCDOS_DEV_TOKEN_FILE");
-    if OIDC_SETTINGS.iter().any(|name| env::var_os(name).is_some()) {
-        return Err(io::Error::other("Authentik is shelved; remove ARCDOS_OIDC_* and ARCDOS_ANDROID_* settings and configure Cloudflare Access instead").into());
+    let provider = match env::var("ARCDOS_AUTH_PROVIDER") {
+        Ok(value) if value == "keycloak" || value == "cloudflare" => value,
+        Err(env::VarError::NotPresent) => "cloudflare".to_owned(),
+        _ => {
+            return Err(
+                io::Error::other("ARCDOS_AUTH_PROVIDER must be keycloak or cloudflare").into(),
+            );
+        }
+    };
+    if provider != "keycloak" && OIDC_SETTINGS.iter().any(|name| env::var_os(name).is_some()) {
+        return Err(io::Error::other("OIDC settings require ARCDOS_AUTH_PROVIDER=keycloak").into());
+    }
+    if provider == "keycloak" && !enabled {
+        return Err(io::Error::other("Keycloak requires ARCDOS_AUTH_ENABLED=true").into());
     }
     match (data, dev, enabled) {
         (None, None, false) => Ok(arcdos_server::app(web)),
         (Some(_), Some(_), true) => Err(io::Error::other(
-            "development token and Cloudflare authentication are mutually exclusive",
+            "development token and production authentication are mutually exclusive",
         )
         .into()),
         #[cfg(target_os = "linux")]
         (Some(data), Some(token), false) => {
             arcdos_server::app_with_files(web, Path::new(&data), Path::new(&token))
+        }
+        #[cfg(target_os = "linux")]
+        (Some(data), None, true) if provider == "keycloak" => {
+            arcdos_server::app_with_keycloak(web, Path::new(&data), keycloak_config()?).await
         }
         #[cfg(target_os = "linux")]
         (Some(data), None, true) => {
@@ -122,18 +138,48 @@ async fn configured_app(web: &Path) -> Result<axum::Router, Box<dyn Error + Send
 
 #[cfg(target_os = "linux")]
 fn cloudflare_config() -> io::Result<arcdos_server::CloudflareConfig> {
-    fn required(name: &str) -> io::Result<String> {
-        env::var(name)
-            .ok()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| io::Error::other(format!("{name} must be set")))
-    }
-
     Ok(arcdos_server::CloudflareConfig {
         team_domain: required("ARCDOS_CF_ACCESS_TEAM_DOMAIN")?,
         audience: required("ARCDOS_CF_ACCESS_AUD")?,
         public_origin: required("ARCDOS_PUBLIC_ORIGIN")?,
     })
+}
+
+#[cfg(target_os = "linux")]
+fn keycloak_config() -> io::Result<arcdos_server::KeycloakConfig> {
+    let issuer = required("ARCDOS_OIDC_ISSUER")?;
+    if !issuer.starts_with("https://") {
+        return Err(io::Error::other("ARCDOS_OIDC_ISSUER must be HTTPS"));
+    }
+    if env::var_os("ARCDOS_ANDROID_ISSUER").is_some() {
+        return Err(io::Error::other(
+            "remove ARCDOS_ANDROID_ISSUER; Android shares the Keycloak realm issuer",
+        ));
+    }
+    let android = match env::var("ARCDOS_ANDROID_CLIENT_ID") {
+        Ok(client_id) if !client_id.is_empty() => Some(arcdos_auth::AndroidClientConfig {
+            issuer: issuer.clone(),
+            client_id,
+        }),
+        Ok(_) => None,
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(io::Error::other(error)),
+    };
+    Ok(arcdos_server::KeycloakConfig {
+        issuer,
+        public_origin: required("ARCDOS_PUBLIC_ORIGIN")?,
+        client_id: required("ARCDOS_OIDC_CLIENT_ID")?,
+        client_secret_file: PathBuf::from(required("ARCDOS_OIDC_CLIENT_SECRET_FILE")?),
+        android,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn required(name: &str) -> io::Result<String> {
+    env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| io::Error::other(format!("{name} must be set")))
 }
 
 fn authentication_enabled(value: Option<&str>) -> io::Result<bool> {

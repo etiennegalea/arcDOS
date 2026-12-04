@@ -14,7 +14,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-Normal builds exclude Authentik. To check the shelved library integration explicitly, run `cargo test --locked -p arcdos-server --features authentik --test auth` and `cargo test --locked -p arcdos-auth --features authentik` on Linux. The main executable never selects that former login mode.
+Normal builds include Keycloak OIDC and Cloudflare Access. On Linux, `cargo test --locked -p arcdos-server --test auth` exercises the OIDC paths with a synthetic provider, including token refresh and live group authorization. Use the [standalone Keycloak guide](deployment/keycloak.md) for deployment acceptance.
 
 For live UI changes, run `cargo run --locked --bin arcdos-server` and `npm --prefix apps/web run dev` in separate terminals. Open the URL printed by Vite. Its proxy forwards Connect requests to Axum.
 
@@ -64,6 +64,6 @@ For document extraction changes, install the pinned parser dependencies with `py
 
 ## Android client
 
-After generating the bindings, run `apps/android/gradlew -p apps/android :app:testDebugUnitTest :app:assembleDebug` with JDK 21 and Android SDK Platform 37. CI installs the platform and runs Android checks before the server build. See [Android setup](android.md) for Authentik configuration and device checks.
+After generating the bindings, run `apps/android/gradlew -p apps/android :app:testDebugUnitTest :app:assembleDebug` with JDK 21 and Android SDK Platform 37. CI installs the platform and runs Android checks before the server build. See [Android setup](android.md) for Keycloak configuration and device checks.
 
 After updating an Android dependency, regenerate the lock with `apps/android/gradlew -p apps/android :app:dependencies --write-locks` and rerun the Android checks.

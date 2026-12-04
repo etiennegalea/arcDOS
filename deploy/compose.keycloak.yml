@@ -1,0 +1,16 @@
+# ArcDOS client settings. Run the Keycloak service as its own Compose project.
+services:
+  server:
+    environment:
+      ARCDOS_AUTH_PROVIDER: keycloak
+      ARCDOS_OIDC_ISSUER: "${ARCDOS_OIDC_ISSUER:?set ARCDOS_OIDC_ISSUER}"
+      ARCDOS_OIDC_CLIENT_ID: "${ARCDOS_OIDC_CLIENT_ID:-arcdos-web}"
+      ARCDOS_OIDC_CLIENT_SECRET_FILE: /run/arcdos-oidc-secret
+      ARCDOS_ANDROID_CLIENT_ID: "${ARCDOS_ANDROID_CLIENT_ID-arcdos-android}"
+    volumes:
+      - type: bind
+        source: "${ARCDOS_OIDC_CLIENT_SECRET_PATH:?set ARCDOS_OIDC_CLIENT_SECRET_PATH}"
+        target: /run/arcdos-oidc-secret
+        read_only: true
+        bind:
+          create_host_path: false

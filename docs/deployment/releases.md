@@ -77,7 +77,7 @@ arcdos up --no-build --detach --wait --wait-timeout 180
 arcdos ps
 ```
 
-Omit either worker overlay if it is not needed. For a fresh install, follow the bundle README to create the data directory as UID/GID 10001 and prepare the worker credential and pinned model. Existing installations can reuse those paths. The loopback port remains 8081 by default, so the existing host `cloudflared` service still forwards to `http://127.0.0.1:8081`. Cloudflare Access continues to control login and session cookies.
+Omit either worker overlay if it is not needed. For a fresh install, follow the bundle README to create the data directory as UID/GID 10001 and prepare the worker credential and pinned model. Existing installations can reuse those paths. The loopback port remains 8081 by default, so the existing host `cloudflared` service still forwards to `http://127.0.0.1:8081`. For the Keycloak login option, apply the [Keycloak overlay and standalone service setup](keycloak.md).
 
 Open the protected hostname at `/files`. Check `/status/` for readiness. Test a synthetic upload, preview, folder link and search before relying on the new version.
 

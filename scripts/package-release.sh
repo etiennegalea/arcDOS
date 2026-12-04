@@ -71,6 +71,9 @@ def package():
         "LICENSE",
         "scripts/prepare-semantic-search.sh",
         "deploy/compose.workspaces.yml",
+        "deploy/compose.keycloak.yml",
+        "deploy/keycloak/compose.yml",
+        "deploy/keycloak/.env.example",
         "deploy/workspaces.example.json",
         "docs/deployment/cloudflare-tunnel.md",
         "docs/deployment/local-ai.md",
@@ -78,6 +81,8 @@ def package():
         "docs/deployment/backup-restore.md",
         "docs/deployment/releases.md",
         "docs/deployment/workspaces.md",
+        "docs/deployment/keycloak.md",
+        "docs/android.md",
     )
     files = {}
 
@@ -148,6 +153,9 @@ ARCDOS_CF_ACCESS_TEAM_DOMAIN=https://your-team.cloudflareaccess.com
 ARCDOS_CF_ACCESS_AUD=replace-with-application-audience-tag
 ARCDOS_HOST_PORT=8081
 ARCDOS_DATA_PATH=/srv/arcdos/data
+# Keycloak alternative. See docs/deployment/keycloak.md.
+# ARCDOS_OIDC_ISSUER=https://auth.example.com/realms/home
+# ARCDOS_OIDC_CLIENT_SECRET_PATH=/etc/arcdos/keycloak-client-secret
 # Optional workers. Keep token and models outside the shared file tree.
 ARCDOS_AI_TOKEN_PATH=/etc/arcdos/ai-token
 ARCDOS_AI_MODEL_DIR=/srv/arcdos/models/minilm

@@ -1,12 +1,12 @@
 # Deployment
 
-For a Proxmox VM, start with the [Cloudflare Access guide](cloudflare-tunnel.md). It covers testing with authentication disabled, signed Access-token validation, optional inference, and [backup and restore](backup-restore.md). Authentik is shelved.
+For a Proxmox VM, use the [standalone Keycloak guide](keycloak.md) for web and Android sign-in. The [Cloudflare Access guide](cloudflare-tunnel.md) covers existing Access installations and initial tunnel setup. See [backup and restore](backup-restore.md) before upgrading an existing deployment.
 
 For prebuilt images and a downloadable deployment bundle, use [GitHub releases](releases.md). The bundle preserves the same tunnel, data and optional worker configuration while avoiding builds on the VM.
 
 Add [password-protected storage and additional local drives](workspaces.md) with the optional workspace overlay. Disk usage is displayed in the sidebar. Cloud storage connections are deferred.
 
-The tunnel stack binds to loopback. Add `deploy/compose.testing.yml` explicitly to disable authentication and use separate synthetic test storage. Remove that overlay to enable your configured Cloudflare authentication.
+The tunnel stack binds to loopback. Add `deploy/compose.testing.yml` explicitly to disable authentication and use separate synthetic test storage. Remove that overlay to enable your configured authentication provider.
 
 The development image runs in Linux containers. Build and run it with Docker Compose from the repository root.
 
@@ -26,7 +26,7 @@ The image runs as UID and GID 10001 and checks the Connect health RPC. Compose r
 | `docker compose start` | Start a stopped container |
 | `docker compose down` | Stop and remove the container and its Compose network |
 
-The status service requires no volumes or secrets. The file manager needs a writable Linux data root. Cloudflare authentication needs only the public origin, team domain, and audience; no client secret or identity-provider container is required. [Setup](cloudflare-tunnel.md)
+The status service requires no volumes or secrets. The file manager needs a writable Linux data root. Keycloak uses a separate identity service and a confidential client secret. Cloudflare Access uses the public origin, team domain, and audience. [Keycloak setup](keycloak.md) · [Cloudflare setup](cloudflare-tunnel.md)
 
 ## Enable the Linux file API
 

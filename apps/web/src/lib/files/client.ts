@@ -15,6 +15,7 @@ export interface FileClient {
 export type FileAuth =
   | { mode: 'development'; token: string }
   | { mode: 'cloudflare' }
+  | { mode: 'oidc'; csrf: string }
   | { mode: 'disabled' };
 
 export interface WorkspaceScope { id: string; token?: string }
@@ -46,6 +47,7 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
     headers.set('X-Requested-With', 'XMLHttpRequest');
     if (scope?.token) headers.set('X-ArcDOS-Workspace-Token', scope.token);
     if (auth.mode === 'development') headers.set('Authorization', `Bearer ${auth.token}`);
+    else if (csrf && auth.mode === 'oidc') headers.set('X-CSRF-Token', auth.csrf);
     else if (csrf) headers.set('X-ArcDOS-Request', '1');
   }
 

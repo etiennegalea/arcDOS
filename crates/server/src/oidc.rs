@@ -1,6 +1,5 @@
 use std::{
-    fs,
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -27,19 +26,18 @@ use axum::{
 };
 use connectrpc::ConnectError;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
+use tokio::sync::Mutex;
 
-use crate::BoxError;
+use crate::{BoxError, WorkspaceConfig, auth::read_secret};
 
 const SESSION_COOKIE: &str = "__Host-arcdos-session";
 const LOGIN_COOKIE: &str = "__Host-arcdos-login";
 const CSRF_HEADER: HeaderName = HeaderName::from_static("x-csrf-token");
-const MAX_DEV_TOKEN: usize = 256;
+
 const FILES_PAGE: &str = "/files/";
 
 /// Production file API settings. The confidential client secret is read at startup.
-pub struct AuthentikConfig {
+pub struct KeycloakConfig {
     pub issuer: String,
     pub public_origin: String,
     pub client_id: String,
@@ -47,65 +45,76 @@ pub struct AuthentikConfig {
     pub android: Option<AndroidClientConfig>,
 }
 
-impl AuthentikConfig {
-    pub(super) async fn discover(self, web: &Path, data: &Path) -> Result<OidcProvider, BoxError> {
-        let client_secret = read_secret(web, data, &self.client_secret_file, 1, 4096)?;
-        Ok(OidcProvider::discover(OidcConfig {
+impl KeycloakConfig {
+    pub(super) async fn discover(
+        self,
+        web: &Path,
+        data: &Path,
+        workspaces: &WorkspaceConfig,
+        keycloak: bool,
+    ) -> Result<OidcProvider, BoxError> {
+        let secret_path = self.client_secret_file.canonicalize()?;
+        if workspaces
+            .roots(data)?
+            .iter()
+            .any(|root| secret_path.starts_with(root))
+        {
+            return Err(io::Error::other("OIDC secret must be outside all storage roots").into());
+        }
+        let config = OidcConfig {
             issuer: self.issuer,
             public_origin: self.public_origin,
             client_id: self.client_id,
-            client_secret,
+            client_secret: read_secret(web, data, &secret_path, 1, 4096)?,
             android: self.android,
-        })
-        .await?)
+        };
+        if keycloak {
+            Ok(OidcProvider::discover_keycloak(config).await?)
+        } else {
+            Ok(OidcProvider::discover(config).await?)
+        }
     }
-}
-
-#[derive(Clone)]
-pub(super) enum Access {
-    Development([u8; 32]),
-    Oidc(Arc<OidcAccess>),
 }
 
 pub(super) struct OidcAccess {
     provider: OidcProvider,
     sessions: Arc<Store>,
+    refresh_locks: [Mutex<()>; 16],
+    keycloak: bool,
 }
 
-impl Access {
-    pub(super) fn development(web: &Path, data: &Path, secret: &Path) -> io::Result<Self> {
-        let secret = read_secret(web, data, secret, 32, MAX_DEV_TOKEN)?;
-        Ok(Self::Development(Sha256::digest(secret).into()))
-    }
-
-    pub(super) fn oidc(provider: OidcProvider, data: &Path) -> Result<Self, BoxError> {
-        let sessions = Store::open(&data.join("state/auth.sqlite3"))?;
-        Ok(Self::Oidc(Arc::new(OidcAccess {
+impl OidcAccess {
+    pub(super) fn open(
+        provider: OidcProvider,
+        data: &Path,
+        keycloak: bool,
+    ) -> Result<Arc<Self>, BoxError> {
+        let database = if keycloak {
+            "state/keycloak-sessions.sqlite3"
+        } else {
+            "state/auth.sqlite3"
+        };
+        Ok(Arc::new(Self {
             provider,
-            sessions: Arc::new(sessions),
-        })))
+            sessions: Arc::new(Store::open(&data.join(database))?),
+            refresh_locks: Default::default(),
+            keycloak,
+        }))
     }
 }
 
-pub(super) fn router(files: Router, access: Access) -> Router {
+pub(super) fn router(files: Router, access: Arc<OidcAccess>) -> Router {
     let files = files.route_layer(middleware::from_fn_with_state(access.clone(), protect));
     let routes = Router::new()
         .route("/auth/session", get(session_status))
-        .with_state(access.clone());
-    let routes = match access {
-        Access::Development(_) => routes,
-        Access::Oidc(state) => routes.merge(
-            Router::new()
-                .route("/auth/login", get(login))
-                .route("/auth/callback", get(callback))
-                .route("/auth/logout", post(logout))
-                .route(
-                    "/auth/admin/revoke",
-                    post(revoke_subject).layer(DefaultBodyLimit::max(4096)),
-                )
-                .with_state(state),
-        ),
-    };
+        .route("/auth/login", get(login))
+        .route("/auth/callback", get(callback))
+        .route("/auth/logout", post(logout))
+        .route(
+            "/auth/admin/revoke",
+            post(revoke_subject).layer(DefaultBodyLimit::max(4096)),
+        )
+        .with_state(access);
     files.merge(routes.layer(middleware::from_fn(private_response)))
 }
 
@@ -115,32 +124,26 @@ async fn private_response(request: Request, next: Next) -> Response {
     response
 }
 
-async fn protect(State(access): State<Access>, request: Request, next: Next) -> Response {
+async fn protect(State(state): State<Arc<OidcAccess>>, request: Request, next: Next) -> Response {
     let headers = request.headers();
-    let verified = match access {
-        Access::Development(key) => bearer(headers)
-            .filter(|token| (32..=MAX_DEV_TOKEN).contains(&token.len()))
-            .filter(|token| bool::from(key.ct_eq(Sha256::digest(token).as_slice())))
-            .map(|_| ())
-            .ok_or(Denial::Unauthenticated),
-        Access::Oidc(state) if headers.contains_key(AUTHORIZATION) => {
-            if !origin_allowed(headers, state.provider.public_origin(), false) {
-                Err(Denial::Forbidden)
-            } else if let Some(token) = bearer(headers).filter(|token| token.len() <= 16_384) {
-                state
-                    .provider
-                    .android_identity(token)
-                    .await
-                    .map(drop)
-                    .map_err(Denial::from)
-            } else {
-                Err(Denial::Unauthenticated)
-            }
+    let verified = if headers.contains_key(AUTHORIZATION) {
+        if !origin_allowed(headers, state.provider.public_origin(), false) {
+            Err(Denial::Forbidden)
+        } else if let Some(token) = bearer(headers).filter(|token| token.len() <= 16_384) {
+            state
+                .provider
+                .android_identity(token)
+                .await
+                .map(drop)
+                .map_err(Denial::from)
+        } else {
+            Err(Denial::Unauthenticated)
         }
-        Access::Oidc(state) => state
+    } else {
+        state
             .browser(headers, !request.method().is_safe())
             .await
-            .map(drop),
+            .map(drop)
     };
     let mut response = match verified {
         Ok(()) => next.run(request).await,
@@ -238,11 +241,19 @@ impl OidcAccess {
     }
 
     async fn browser(
-        &self,
+        self: &Arc<Self>,
         headers: &HeaderMap,
         write: bool,
     ) -> Result<(Identity, Session), Denial> {
-        let (id, session) = self.local_session(headers, write).await?;
+        let (id, mut session) = self.local_session(headers, write).await?;
+        if session.needs_refresh().map_err(|_| Denial::Internal)? {
+            let state = self.clone();
+            let cookie = id.clone();
+            // A disconnected request must not interrupt storage of a rotated refresh token.
+            session = tokio::spawn(async move { state.refresh_session(cookie).await })
+                .await
+                .map_err(|_| Denial::Internal)??;
+        }
         let identity = self
             .provider
             .identity(
@@ -264,6 +275,45 @@ impl OidcAccess {
             Err(error) => Err(error.into()),
         }
     }
+
+    async fn refresh_session(&self, id: String) -> Result<Session, Denial> {
+        let lock = usize::from(id.as_bytes()[0]) % self.refresh_locks.len();
+        let _guard = self.refresh_locks[lock].lock().await;
+        let key = id.clone();
+        let mut session = self
+            .db(move |store| store.get(&key))
+            .await?
+            .ok_or(Denial::Unauthenticated)?;
+        if !session.needs_refresh().map_err(|_| Denial::Internal)? {
+            return Ok(session);
+        }
+        let Some(refresh_token) = &session.credentials.refresh_token else {
+            return Err(Denial::Unauthenticated);
+        };
+        let tokens = match self.provider.refresh(refresh_token).await {
+            Ok(tokens) => tokens,
+            Err(arcdos_auth::OidcError::InvalidCredential) => {
+                self.db(move |store| store.remove(&id)).await?;
+                return Err(Denial::Unauthenticated);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let previous = session.credentials.access_token;
+        let credentials = Credentials {
+            subject: session.credentials.subject,
+            access_token: tokens.access_token,
+            refresh_token: tokens.refresh_token.or(session.credentials.refresh_token),
+        };
+        session.credentials = self
+            .db(move |store| {
+                store
+                    .update_tokens(&id, &previous, &credentials, tokens.expires_in)
+                    .map(|updated| updated.then_some(credentials))
+            })
+            .await?
+            .ok_or(Denial::Unauthenticated)?;
+        Ok(session)
+    }
 }
 
 #[derive(Serialize)]
@@ -283,29 +333,26 @@ struct SessionUser {
 }
 
 async fn session_status(
-    State(access): State<Access>,
+    State(state): State<Arc<OidcAccess>>,
     headers: HeaderMap,
 ) -> Result<Response, Denial> {
     let mut status = SessionStatus {
-        mode: "development",
+        mode: "oidc",
         user: None,
         csrf_token: None,
     };
     let mut expired = false;
-    if let Access::Oidc(state) = access {
-        status.mode = "oidc";
-        match state.browser(&headers, false).await {
-            Ok((identity, session)) => {
-                status.user = Some(SessionUser {
-                    subject: identity.subject,
-                    name: identity.display_name,
-                    roles: identity.roles,
-                });
-                status.csrf_token = Some(session.csrf_token);
-            }
-            Err(Denial::Unauthenticated) => expired = cookie(&headers, SESSION_COOKIE).is_some(),
-            Err(error) => return Err(error),
+    match state.browser(&headers, false).await {
+        Ok((identity, session)) => {
+            status.user = Some(SessionUser {
+                subject: identity.subject,
+                name: identity.display_name,
+                roles: identity.roles,
+            });
+            status.csrf_token = Some(session.csrf_token);
         }
+        Err(Denial::Unauthenticated) => expired = cookie(&headers, SESSION_COOKIE).is_some(),
+        Err(error) => return Err(error),
     }
     let mut response = Json(status).into_response();
     if expired {
@@ -395,11 +442,30 @@ async fn complete_login(
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
     };
+    let saved = state.keycloak;
+    if saved && credentials.refresh_token.is_none() {
+        return Err(Denial::Unauthenticated);
+    }
     let id = state
-        .db(move |store| store.create(credentials, previous.as_deref(), ttl))
+        .db(move |store| {
+            if saved {
+                store.create_refreshable(credentials, previous.as_deref(), ttl)
+            } else {
+                store.create(credentials, previous.as_deref(), ttl)
+            }
+        })
         .await?;
     let mut response = redirect(&pending.return_to)?;
-    set_cookie(&mut response, SESSION_COOKIE, &id, ttl.as_secs());
+    set_cookie(
+        &mut response,
+        SESSION_COOKIE,
+        &id,
+        if saved {
+            SESSION_TTL_SECONDS as u64
+        } else {
+            ttl.as_secs()
+        },
+    );
     Ok(response)
 }
 
@@ -418,7 +484,7 @@ async fn logout(
             .await
             .is_err()
     {
-        tracing::warn!("Authentik token revocation failed after local logout");
+        tracing::warn!("OIDC token revocation failed after local logout");
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
     expire_cookie(&mut response, SESSION_COOKIE);
@@ -533,38 +599,4 @@ fn origin_allowed(headers: &HeaderMap, origin: &str, required: bool) -> bool {
     } else {
         true
     }
-}
-
-pub(super) fn read_secret(
-    web: &Path,
-    data: &Path,
-    file: &Path,
-    min: usize,
-    max: usize,
-) -> io::Result<String> {
-    let canonical = file.canonicalize()?;
-    if canonical.starts_with(data.canonicalize()?)
-        || web
-            .canonicalize()
-            .is_ok_and(|web| canonical.starts_with(web))
-        || !fs::metadata(&canonical)?.is_file()
-    {
-        return Err(io::Error::other(
-            "secret must be a regular file outside the web and data directories",
-        ));
-    }
-    let mut bytes = Vec::new();
-    fs::File::open(canonical)?
-        .take((max + 3) as u64)
-        .read_to_end(&mut bytes)?;
-    let trimmed = bytes.trim_ascii_end();
-    if !(min..=max).contains(&trimmed.len())
-        || bytes.len() > max + 2
-        || !trimmed.iter().all(u8::is_ascii_graphic)
-    {
-        return Err(io::Error::other(
-            "secret file has an invalid size or format",
-        ));
-    }
-    String::from_utf8(trimmed.to_vec()).map_err(io::Error::other)
 }

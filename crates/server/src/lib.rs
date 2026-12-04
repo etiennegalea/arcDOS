@@ -11,10 +11,10 @@ use tower_http::services::{ServeDir, ServeFile};
 
 #[cfg(target_os = "linux")]
 mod auth;
-#[cfg(all(target_os = "linux", feature = "authentik"))]
-mod authentik;
 #[cfg(target_os = "linux")]
 mod files;
+#[cfg(target_os = "linux")]
+mod oidc;
 #[cfg(target_os = "linux")]
 mod workspaces;
 
@@ -47,8 +47,10 @@ pub fn app_without_auth_with_workspaces(
 
 #[cfg(target_os = "linux")]
 pub use auth::CloudflareConfig;
+#[cfg(target_os = "linux")]
+pub use oidc::KeycloakConfig;
 #[cfg(all(target_os = "linux", feature = "authentik"))]
-pub use authentik::AuthentikConfig;
+pub use oidc::KeycloakConfig as AuthentikConfig;
 
 #[cfg(target_os = "linux")]
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -84,17 +86,40 @@ pub fn app_with_files(
     )))
 }
 
-/// Enable the Linux file API with Authentik as the identity provider.
+/// Enable OIDC sign-in and protect every configured workspace with Keycloak.
+#[cfg(target_os = "linux")]
+pub async fn app_with_keycloak(
+    web_dir: &Path,
+    data_dir: &Path,
+    config: KeycloakConfig,
+) -> Result<axum::Router, BoxError> {
+    app_with_oidc(web_dir, data_dir, config, true).await
+}
+
+/// Retain the former Authentik adapter for integration tests.
 #[cfg(all(target_os = "linux", feature = "authentik"))]
 pub async fn app_with_authentik(
     web_dir: &Path,
     data_dir: &Path,
     config: AuthentikConfig,
 ) -> Result<axum::Router, BoxError> {
-    let provider = config.discover(web_dir, data_dir).await?;
-    let files = configured_files(web_dir, data_dir)?;
-    let access = authentik::Access::oidc(provider, data_dir)?;
-    Ok(base_app(web_dir).merge(authentik::router(files, access)))
+    app_with_oidc(web_dir, data_dir, config, false).await
+}
+
+#[cfg(target_os = "linux")]
+async fn app_with_oidc(
+    web_dir: &Path,
+    data_dir: &Path,
+    config: KeycloakConfig,
+    keycloak: bool,
+) -> Result<axum::Router, BoxError> {
+    let workspaces = WorkspaceConfig::configured(web_dir, data_dir)?;
+    let provider = config
+        .discover(web_dir, data_dir, &workspaces, keycloak)
+        .await?;
+    let files = workspaces::router(web_dir, data_dir, workspaces)?;
+    let access = oidc::OidcAccess::open(provider, data_dir, keycloak)?;
+    Ok(base_app(web_dir).merge(oidc::router(files, access)))
 }
 
 /// Enable file operations without identity checks for explicitly configured testing.

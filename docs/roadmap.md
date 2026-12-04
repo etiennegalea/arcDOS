@@ -2,7 +2,7 @@
 
 ## Current focus
 
-Cloudflare Access is the implemented authentication path. Authentik is shelved, and the existing Android login needs a replacement before it can connect to the main server. The local text semantic-search worker is running on the Proxmox VM. Bounded PDF, DOCX, and XLSX extraction and optional visual image search are implemented. Their deployment acceptance is pending. OCR, video indexing, document chat, and AI-proposed changes remain deferred.
+Keycloak is the web and Android migration path. Cloudflare Access remains available for existing deployments and rollback. Keycloak deployment acceptance is pending. The local text semantic-search worker is running on the Proxmox VM. Bounded PDF, DOCX, and XLSX extraction and optional visual image search are implemented. Their deployment acceptance is pending. OCR, video indexing, document chat, and AI-proposed changes remain deferred.
 
 The status notes below distinguish implementation from deployment acceptance. Each deployment still needs its own authentication, resource, and recovery checks.
 
@@ -36,21 +36,14 @@ Exit when the essential operations pass backend-only tests for symlink races, Un
 UI should be similar to the FilDOS implementation.
 Exit when essential file operations work in desktop and mobile layouts and a 100,000-entry directory renders only the visible window and overscan.
 
-## M4 · Cloudflare Access authentication
+## M4 · Authentication
 
-**Status:** Implemented, with automated authentication and browser regression coverage. Confirm the deployment checks below when enabling Access on a real hostname.
+- [x] Support a standalone Keycloak deployment and direct OIDC for web and Android, with required username/password and TOTP configured in Keycloak.
+- [x] Protect metadata, changes, file transfers, direct content URLs, and workspace routes through server-side authorization. Validate current ArcDOS group membership through Keycloak UserInfo and bind Android access tokens to the expected public client, issuer, and audience.
+- [x] Keep production modes fail-closed. Preserve Cloudflare Access for rollback and an explicitly disabled mode with separate synthetic test storage.
+- [ ] Verify login with Authy, browser and Android token refresh, biometric unlock, group removal, and transfers on the deployment before switching off the Cloudflare Access policy.
 
-- [x] Use Cloudflare Access as the main app's only production login. Cloudflare owns browser cookies, session duration, reauthentication, and logout; ArcDOS creates no additional login session.
-- [x] Validate the `Cf-Access-Jwt-Assertion` RS256 signature, configured team issuer and application audience, expiry, not-before time, subject, and email. Reject unsigned identity headers and refresh cached signing keys with bounded requests and refresh throttling.
-- [x] Protect metadata, mutations, search, tags, change-journal requests, uploads, previews, and direct downloads, including ranges and `HEAD`. Require exact Origin and a custom request header on browser writes.
-- [x] Control authentication through `ARCDOS_AUTH_ENABLED`. The explicit testing overlay sets it to `false` and uses separate synthetic storage; normal deployment Compose files default it to `true`. Invalid enabled configuration fails startup without falling back to open access.
-- [x] Shelf Authentik behind the non-default Rust `authentik` feature. Exclude it from normal builds, executable configuration, and browser login. No Authentik service, database, or OIDC client secret is needed for the current app.
-
-All allowed Access users share read/write access. Per-user directories, read-only roles, and app-level administrator privileges are outside this increment. Development bearer tokens remain available for synthetic automation.
-
-Exit when tests cover disabled testing mode, invalid/expired/wrong-audience assertions, signing-key rotation, and cross-origin writes, including direct file downloads. Cloudflare controls edge revocation; local token validation accepts an otherwise valid token until expiry.
-
-Deployment acceptance: verify an allowed user can sign in and transfer a synthetic file, a disallowed user cannot pass Access, an unauthenticated direct origin request receives 401, and sign-out uses Cloudflare's logout route. Keep the upstream private. [Deployment and feature flag](deployment/cloudflare-tunnel.md) · [Decision and tradeoffs](architecture/decisions.md#adr-014--use-cloudflare-access-with-an-explicit-disabled-testing-mode)
+[Keycloak deployment](deployment/keycloak.md) · [Cloudflare deployment and rollback](deployment/cloudflare-tunnel.md)
 
 ## M5 · Metadata and search
 
@@ -121,17 +114,17 @@ Exit when a user can ask questions about their indexed documents, open supportin
 - Package the server and worker with non-root users, restricted networks and mounts, limits, health checks, and controlled shutdown.
 - Document Cloudflare Access and Tunnel setup, HTTPS, storage placement, backups, restore, and the isolated testing overlay.
 
-A directory on the VM's existing local Linux disk is supported; a separate virtual data disk is optional. Keep `files/` and `state/` together and include the disk containing them in the VM backup. Add the AI and document-extraction Compose overlays to the same tunnel stack as needed. Do not reintroduce Authentik or publish worker ports.
+A directory on the VM's existing local Linux disk is supported; a separate virtual data disk is optional. Keep `files/` and `state/` together and include the disk containing them in the VM backup. Add the AI and document-extraction Compose overlays to the same tunnel stack as needed. Keep worker ports private and run Keycloak as a separate stack.
 
 Exit when a clean VM can follow the deployment guide, serve authorized users, and restore a tested backup.
 
 ## M8 · Android and synchronization
 
-- Adapt the retained Kotlin/Compose client to Cloudflare Access login. Its earlier Authentik integration is shelved; keep Keystore, biometric unlock, file operations, and previews for future integration.
+- [x] Connect the Kotlin/Compose client to Keycloak and bind saved-session decryption to the Android system prompt.
 - Use Room and WorkManager for offline state, persistent transfer retries, and automatic camera backup through MediaStore.
 - Add sync cursors, revisions, checksums, tombstones, and preserved conflict copies before enabling bidirectional folders.
 
-The retained first increment includes the native client and a durable read-only change journal. Its Authentik sign-in is shelved, so it is not currently compatible with the main Cloudflare-only server. Cloudflare authentication must be integrated and tested before resuming synchronization acceptance. [Android status](android.md)
+The first increment includes the native client and a durable read-only change journal. Verify Keycloak sign-in on a device along with journal sync and interrupted transfer recovery. [Android setup](android.md)
 
 Exit when an Android device can browse, transfer, and back up photos across interrupted connections and conflicting changes are recoverable.
 

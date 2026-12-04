@@ -1,12 +1,13 @@
-//! Cloudflare Access verification, with the former Authentik integration shelved.
+//! Cloudflare Access verification and OIDC login and session primitives.
 
 pub mod cloudflare;
-#[cfg(feature = "authentik")]
+#[cfg(feature = "oidc")]
 mod oidc;
-#[cfg(feature = "authentik")]
+#[cfg(feature = "oidc")]
 pub mod session;
 
-#[cfg(feature = "authentik")]
+#[cfg(feature = "oidc")]
 pub use oidc::{
     AndroidClientConfig, Authenticated, Identity, LoginFlow, OidcConfig, OidcError, OidcProvider,
+    Refreshed,
 };

@@ -63,9 +63,15 @@ pub struct Credentials {
 pub struct Session {
     pub credentials: Credentials,
     pub csrf_token: String,
+    pub refresh_after: Option<i64>,
 }
 
 impl Session {
+    pub fn needs_refresh(&self) -> Result<bool, Error> {
+        let now = now()?;
+        Ok(self.refresh_after.is_some_and(|deadline| deadline <= now))
+    }
+
     pub fn matches_csrf(&self, value: &str) -> bool {
         bool::from(self.csrf_token.as_bytes().ct_eq(value.as_bytes()))
     }
@@ -109,15 +115,20 @@ impl Store {
                     refresh_token TEXT,
                     csrf_token TEXT NOT NULL,
                     last_seen INTEGER NOT NULL,
-                    expires_at INTEGER NOT NULL
+                    expires_at INTEGER NOT NULL,
+                    refresh_after INTEGER
                 ) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS session_expiry ON sessions (expires_at);
                 CREATE INDEX IF NOT EXISTS session_activity ON sessions (last_seen);
                 CREATE INDEX IF NOT EXISTS session_subject ON sessions (subject);
-                PRAGMA user_version=1;
+                PRAGMA user_version=2;
                 COMMIT;",
             )?,
-            1 => {}
+            1 => db.execute_batch(
+                "BEGIN IMMEDIATE; ALTER TABLE sessions ADD COLUMN refresh_after INTEGER;
+                 PRAGMA user_version=2; COMMIT;",
+            )?,
+            2 => {}
             _ => return Err(Error::InvalidSchema),
         }
         Ok(Self { db: Mutex::new(db) })
@@ -208,6 +219,28 @@ impl Store {
         previous_cookie: Option<&str>,
         access_ttl: Duration,
     ) -> Result<String, Error> {
+        self.create_session(credentials, previous_cookie, access_ttl, false)
+    }
+
+    pub fn create_refreshable(
+        &self,
+        credentials: Credentials,
+        previous_cookie: Option<&str>,
+        access_ttl: Duration,
+    ) -> Result<String, Error> {
+        if credentials.refresh_token.is_none() {
+            return Err(Error::InvalidData);
+        }
+        self.create_session(credentials, previous_cookie, access_ttl, true)
+    }
+
+    fn create_session(
+        &self,
+        credentials: Credentials,
+        previous_cookie: Option<&str>,
+        access_ttl: Duration,
+        refreshable: bool,
+    ) -> Result<String, Error> {
         let ttl = access_ttl.as_secs().min(SESSION_TTL_SECONDS as u64) as i64;
         if ttl == 0
             || !valid_subject(&credentials.subject)
@@ -244,7 +277,7 @@ impl Store {
         }
         tx.execute(
             "INSERT INTO sessions (cookie_hash, subject, access_token, refresh_token, csrf_token,
-             last_seen, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             last_seen, expires_at, refresh_after) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 digest.as_slice(),
                 credentials.subject,
@@ -252,7 +285,12 @@ impl Store {
                 credentials.refresh_token,
                 csrf,
                 now,
-                now + ttl
+                now + if refreshable {
+                    SESSION_TTL_SECONDS
+                } else {
+                    ttl
+                },
+                refreshable.then_some(refresh_deadline(now, ttl)),
             ],
         )?;
         tx.commit()?;
@@ -269,10 +307,10 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let session = tx
             .query_row(
-                "SELECT subject, access_token, refresh_token, csrf_token, last_seen FROM sessions
+                "SELECT subject, access_token, refresh_token, csrf_token, refresh_after, last_seen FROM sessions
                  WHERE cookie_hash = ?1 AND expires_at > ?2 AND last_seen > ?3 AND last_seen <= ?2",
                 params![digest.as_slice(), now, now - SESSION_IDLE_SECONDS],
-                |row| Ok((read_session(row)?, row.get::<_, i64>(4)?)),
+                |row| Ok((read_session(row)?, row.get::<_, i64>(5)?)),
             )
             .optional()?;
         if session
@@ -286,6 +324,46 @@ impl Store {
         }
         tx.commit()?;
         Ok(session.map(|(session, _)| session))
+    }
+
+    /// Update a still-active session without recreating a revoked row or extending its lifetime.
+    pub fn update_tokens(
+        &self,
+        cookie: &str,
+        previous_access_token: &str,
+        credentials: &Credentials,
+        access_ttl: Duration,
+    ) -> Result<bool, Error> {
+        let Some(digest) = cookie_hash(cookie) else {
+            return Ok(false);
+        };
+        let ttl = access_ttl.as_secs().min(SESSION_TTL_SECONDS as u64) as i64;
+        let refresh_token = credentials
+            .refresh_token
+            .as_deref()
+            .ok_or(Error::InvalidData)?;
+        if ttl == 0
+            || !valid_provider_token(&credentials.access_token)
+            || !valid_provider_token(refresh_token)
+        {
+            return Err(Error::InvalidData);
+        }
+        let now = now()?;
+        Ok(self.lock()?.execute(
+            "UPDATE sessions SET access_token = ?1, refresh_token = ?2, refresh_after = ?3
+             WHERE cookie_hash = ?4 AND subject = ?5 AND access_token = ?6
+               AND expires_at > ?7 AND last_seen > ?8 AND last_seen <= ?7",
+            params![
+                credentials.access_token,
+                refresh_token,
+                refresh_deadline(now, ttl),
+                digest.as_slice(),
+                credentials.subject,
+                previous_access_token,
+                now,
+                now - SESSION_IDLE_SECONDS
+            ],
+        )? == 1)
     }
 
     /// Recheck local revocation after an awaited provider request.
@@ -312,7 +390,7 @@ impl Store {
         let session = tx
             .query_row(
                 "DELETE FROM sessions WHERE cookie_hash = ?1
-                 RETURNING subject, access_token, refresh_token, csrf_token",
+                 RETURNING subject, access_token, refresh_token, csrf_token, refresh_after",
                 [digest.as_slice()],
                 read_session,
             )
@@ -336,6 +414,10 @@ impl Store {
     }
 }
 
+fn refresh_deadline(now: i64, ttl: i64) -> i64 {
+    now + ttl - (ttl / 4).min(30)
+}
+
 fn read_session(row: &Row<'_>) -> rusqlite::Result<Session> {
     Ok(Session {
         credentials: Credentials {
@@ -344,6 +426,7 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<Session> {
             refresh_token: row.get(2)?,
         },
         csrf_token: row.get(3)?,
+        refresh_after: row.get(4)?,
     })
 }
 

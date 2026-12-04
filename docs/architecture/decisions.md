@@ -167,3 +167,12 @@ Rank keyword, document, and visual matches independently and fuse their ranks. R
 Open files and folders at their exact named path under `/files/`. Resolve URL segments inside the chosen workspace through authorized Connect metadata reads. Opaque IDs continue to identify entries in the catalog and API. Named links follow locations, so an item's URL changes when it moves or its name changes.
 
 Merge matching folders on move and restore, retaining the destination folder's ID and moving each unique child with its existing ID. Require confirmation of the current destination revision for each file replacement. Use the existing rubbish bin and durable rename journal to preserve displaced files. A multi-file merge can make partial progress if storage or an external writer interrupts it. Already moved items remain at the destination, and the remaining source contents can be retried. [File API](../api/files-v1.md)
+
+
+## ADR 023 · Use a standalone Keycloak service for direct OIDC
+
+**Status** Accepted
+
+Run Keycloak and its PostgreSQL database in a standalone Compose project. The issuer is an HTTPS realm URL shared by the ArcDOS confidential web client and the separate public Android client. Other apps can register independent clients in the same service. Cloudflare Tunnel can still carry HTTPS traffic, and Cloudflare Access remains selectable as a rollback mode.
+
+Keep credentials and MFA in Keycloak. Browser sessions use Secure, HttpOnly cookies and same-origin CSRF checks. ArcDOS refreshes web tokens on demand within an eight-hour absolute and 30-minute request idle limit. ArcDOS binds native bearer tokens to the configured realm, Android client, and ArcDOS API audience through introspection. Both request paths consult UserInfo for current group authorization and fail closed during identity-provider errors. Android uses a user-authenticated Keystore key to decrypt saved session credentials. [Deployment](../deployment/keycloak.md) · [Android setup](../android.md)

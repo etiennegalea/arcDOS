@@ -8,7 +8,7 @@ use openidconnect::{
     AccessTokenHash, AdditionalProviderMetadata, AsyncHttpClient, AuthorizationCode, ClientId,
     ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet, EndpointSet, HttpRequest,
     HttpResponse, IssuerUrl, Nonce, OAuth2TokenResponse, PkceCodeChallenge, PkceCodeVerifier,
-    ProviderMetadata, RedirectUrl, RequestTokenError, Scope, TokenResponse,
+    ProviderMetadata, RedirectUrl, RefreshToken, RequestTokenError, Scope, TokenResponse,
     core::{
         CoreAuthDisplay, CoreAuthPrompt, CoreAuthenticationFlow, CoreClaimName, CoreClaimType,
         CoreClient, CoreClientAuthMethod, CoreErrorResponseType, CoreGrantType, CoreJsonWebKey,
@@ -53,6 +53,12 @@ pub struct Identity {
     pub subject: String,
     pub display_name: String,
     pub roles: Vec<String>,
+}
+
+pub struct Refreshed {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_in: Duration,
 }
 
 pub struct Authenticated {
@@ -117,6 +123,7 @@ pub struct OidcProvider {
     client_id: ClientId,
     client_secret: ClientSecret,
     android: Option<AndroidProvider>,
+    keycloak: bool,
 }
 
 struct AndroidProvider {
@@ -127,6 +134,14 @@ struct AndroidProvider {
 
 impl OidcProvider {
     pub async fn discover(config: OidcConfig) -> Result<Self> {
+        Self::discover_provider(config, false).await
+    }
+
+    pub async fn discover_keycloak(config: OidcConfig) -> Result<Self> {
+        Self::discover_provider(config, true).await
+    }
+
+    async fn discover_provider(config: OidcConfig, keycloak: bool) -> Result<Self> {
         let issuer = checked_url(&config.issuer, true)?;
         let public_origin = checked_url(&config.public_origin, false)?;
         if public_origin.path() != "/" {
@@ -180,13 +195,18 @@ impl OidcProvider {
             .contains(&SIGNING_ALGORITHM)
         {
             return Err(OidcError::InvalidConfig(
-                "select an RS256 signing key in Authentik",
+                "the OIDC provider must support RS256",
             ));
         }
         let android = config
             .android
             .map(|android| {
                 endpoint(&android.issuer, &http.origin)?;
+                if keycloak && android.issuer != issuer.as_str() {
+                    return Err(OidcError::InvalidConfig(
+                        "Android must use the same Keycloak realm",
+                    ));
+                }
                 if !valid_credential(&android.client_id, 255)
                     || android.client_id == client_id.as_str()
                 {
@@ -224,6 +244,7 @@ impl OidcProvider {
             client_id,
             client_secret,
             android,
+            keycloak,
         })
     }
 
@@ -350,7 +371,7 @@ impl OidcProvider {
             return Err(OidcError::InvalidCredential);
         }
         let claims: UserInfo = parse_response(response).await?;
-        claims.authorize(expected_subject)
+        claims.authorize_provider(expected_subject, self.keycloak)
     }
 
     /// Validate an Android public-client token with the confidential web client.
@@ -373,9 +394,48 @@ impl OidcProvider {
             .await
             .map_err(|_| OidcError::Unavailable)?;
         let claims: Introspection = parse_response(response).await?;
-        let subject = claims.android_subject(android, unix_time()?)?;
-        // Authentik introspects refresh tokens too. UserInfo accepts only access tokens.
+        let audience = if self.keycloak {
+            Some(self.client_id.as_str())
+        } else {
+            None
+        };
+        let subject = claims.android_subject_for_audience(android, unix_time()?, audience)?;
+        // UserInfo accepts only access tokens and resolves the current user and groups.
         self.identity(access_token, &subject).await
+    }
+
+    pub async fn refresh(&self, refresh_token: &str) -> Result<Refreshed> {
+        if !valid_credential(refresh_token, MAX_TOKEN_BYTES) {
+            return Err(OidcError::InvalidCredential);
+        }
+        let started = Instant::now();
+        let tokens = self
+            .client
+            .exchange_refresh_token(&RefreshToken::new(refresh_token.to_owned()))
+            .map_err(|_| OidcError::Unavailable)?
+            .request_async(&self.http)
+            .await
+            .map_err(|error| match error {
+                RequestTokenError::ServerResponse(response)
+                    if *response.error() == CoreErrorResponseType::InvalidGrant =>
+                {
+                    OidcError::InvalidCredential
+                }
+                _ => OidcError::Unavailable,
+            })?;
+        if tokens.token_type() != &CoreTokenType::Bearer {
+            return Err(OidcError::InvalidCredential);
+        }
+        let expires_in = tokens
+            .expires_in()
+            .and_then(|duration| duration.checked_sub(started.elapsed()))
+            .filter(|duration| duration.as_secs() > 0)
+            .ok_or(OidcError::InvalidCredential)?;
+        Ok(Refreshed {
+            access_token: tokens.access_token().secret().clone(),
+            refresh_token: tokens.refresh_token().map(|token| token.secret().clone()),
+            expires_in,
+        })
     }
 
     pub async fn revoke(&self, access_token: &str, refresh_token: Option<&str>) -> Result<()> {
@@ -419,19 +479,34 @@ struct UserInfo {
     #[serde(default)]
     arcdos_groups: Vec<String>,
     arcdos_display_name: Option<String>,
+    preferred_username: Option<String>,
 }
 
 impl UserInfo {
+    #[cfg(test)]
     fn authorize(self, subject: &str) -> Result<Identity> {
+        self.authorize_provider(subject, false)
+    }
+
+    fn authorize_provider(self, subject: &str, keycloak: bool) -> Result<Identity> {
         if self.sub != subject {
             return Err(OidcError::InvalidCredential);
         }
-        if self.arcdos_active != Some(true) {
+        // Keycloak rejects disabled accounts at UserInfo before returning claims.
+        if !keycloak && self.arcdos_active != Some(true) {
             return Err(OidcError::Forbidden);
         }
         let roles: Vec<_> = ROLES
             .into_iter()
-            .filter(|role| self.arcdos_groups.iter().any(|group| group == role))
+            .filter(|role| {
+                self.arcdos_groups.iter().any(|group| {
+                    if keycloak {
+                        group.strip_prefix('/') == Some(*role)
+                    } else {
+                        group == role
+                    }
+                })
+            })
             .map(str::to_owned)
             .collect();
         if roles.is_empty() {
@@ -439,6 +514,7 @@ impl UserInfo {
         }
         let display_name: String = self
             .arcdos_display_name
+            .or(self.preferred_username)
             .unwrap_or_default()
             .trim()
             .chars()
@@ -485,13 +561,27 @@ impl Audience {
 }
 
 impl Introspection {
+    #[cfg(test)]
     fn android_subject(self, android: &AndroidProvider, now: u64) -> Result<String> {
+        self.android_subject_for_audience(android, now, None)
+    }
+
+    fn android_subject_for_audience(
+        self,
+        android: &AndroidProvider,
+        now: u64,
+        keycloak_audience: Option<&str>,
+    ) -> Result<String> {
         if !self.active
             || self.client_id.as_deref() != Some(android.client_id.as_str())
             || self.iss.as_deref() != Some(android.issuer.as_str())
-            || !self
-                .aud
-                .is_some_and(|audience| audience.matches(&android.client_id))
+            || !self.aud.is_some_and(|audience| match keycloak_audience {
+                Some(client_id) => match audience {
+                    Audience::One(value) => value == client_id,
+                    Audience::Many(values) => values.iter().any(|value| value == client_id),
+                },
+                None => audience.matches(&android.client_id),
+            })
             || !self.exp.is_some_and(|expires| expires > now)
             || !self.scope.is_some_and(|scope| {
                 let mut scopes = scope.split_ascii_whitespace();

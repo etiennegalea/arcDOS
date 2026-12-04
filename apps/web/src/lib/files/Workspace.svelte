@@ -70,7 +70,7 @@
 
   const section = $derived(drive.location.section);
   const drawer = $derived(preview ?? drive.openedFile);
-  const account = $derived(drive.session?.mode === 'cloudflare' ? drive.session.user : undefined);
+  const account = $derived(drive.session && 'user' in drive.session ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
     ? drive.folder?.name || activeWorkspace?.name || 'My files'
     : sections.find((item) => item.id === section)?.label ?? 'My files');
@@ -546,6 +546,8 @@
             <p role="status">Checking your session…</p>
           {:else if drive.session?.mode === 'cloudflare'}
             <p>Continue through Cloudflare Access to sign in to this workspace.</p>
+          {:else if drive.session?.mode === 'oidc'}
+            <p>Sign in to your ArcDOS account.</p>
           {:else if drive.session?.mode === 'development'}
             <p>Enter the development access token for this ArcDOS server.</p>
           {:else if drive.session?.mode === 'disabled'}
@@ -557,6 +559,10 @@
           {#if drive.session?.mode === 'cloudflare'}
             <form action="/files/" method="get" data-sveltekit-reload>
               <button class="drive-primary" type="submit">Sign in with Cloudflare Access</button>
+            </form>
+          {:else if drive.session?.mode === 'oidc'}
+            <form action="/auth/login" method="get" data-sveltekit-reload>
+              <button class="drive-primary" type="submit">Sign in with Keycloak</button>
             </form>
           {:else if drive.session?.mode === 'development'}
             <form onsubmit={connect}>
@@ -591,7 +597,7 @@
       <div class="drive-sidebar-foot">
         {#if account}
           <span class="drive-account" title={account.name}><i></i> {account.name}</span>
-          <span>Cloudflare Access</span>
+          <span>{drive.session?.mode === 'oidc' ? 'Keycloak' : 'Cloudflare Access'}</span>
         {:else}
           <span><i></i> {drive.session?.mode === 'disabled' ? 'Authentication disabled' : 'Development session'}</span>
         {/if}

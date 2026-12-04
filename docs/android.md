@@ -1,8 +1,6 @@
 # Android client
 
-**Authentication integration shelved.** This client still uses the former Authentik flow and cannot sign in to the main Cloudflare-only server. Native Cloudflare Access support is deferred. The retained build and test instructions below describe the earlier client.
-
-The first Android increment includes browser-based Authentik sign-in, device credential or biometric unlock, paginated browsing, folder creation, rename, trash, bounded UTF-8 previews, and downloads to the system file picker. File mutations use the server's existing revision preconditions.
+Android uses browser-based Keycloak sign-in with a public OIDC client, S256 PKCE, and the realm's password and MFA policy. The client includes device unlock, paginated browsing, folder creation, rename, trash, bounded UTF-8 previews, and downloads to the system file picker. File mutations use the server's existing revision preconditions.
 
 Choose **Upload file** to stage one document of up to 64 MiB. The app keeps the staged bytes, checksum, and server upload ID in private storage. After an interruption, unlock and choose **Resume** to continue from the server's committed offset. A destination conflict preserves the existing file and the staged upload. Discard the pending upload before choosing another destination.
 
@@ -10,21 +8,19 @@ Choose **Upload file** to stage one document of up to 64 MiB. The app keeps the 
 
 ## Configure and build
 
-Create an [Authentik Android public provider](deployment/authentik.md#android-public-provider) with the strict redirect URI `io.arcdos.mobile:/oauth2redirect`. Enable Authorization Code and Refresh Token grants on this provider and include the `offline_access` scope mapping. The app uses the system browser, S256 PKCE, and a distinct public client ID. ArcDOS introspects Android access tokens through the confidential web provider and checks current group membership. [AppAuth for Android](https://github.com/openid/AppAuth-Android) · [Authentik federated introspection](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/#cross-provider-token-introspection-and-revocation)
-
-Set both `ARCDOS_ANDROID_ISSUER` and `ARCDOS_ANDROID_CLIENT_ID` in the server container environment. For the production stack, set them in `/etc/arcdos/production.env` and append `-f deploy/compose.android.yml` to the [production Compose command](deployment/production.md#start-and-verify) before recreating the server. Use the exact issuer URL from discovery, including its trailing slash.
+Register the [Keycloak Android client](deployment/keycloak.md#register-arcdos-clients) in the same realm as the confidential web client. Enable the ArcDOS Keycloak overlay on the server and use the exact realm issuer from discovery in the Android build. Set the Android client ID on both sides. The redirect URI is `io.arcdos.mobile:/oauth2redirect`.
 
 Install JDK 21, Android SDK Platform 37, and Build Tools 36.0.0. Set `ANDROID_HOME` to the SDK directory. Compile SDK 37 satisfies the pinned OkHttp Android dependency; target SDK remains 36 and minimum SDK remains 26. From the repository root, [generate the Android bindings](development.md#regenerate-protobuf-bindings), then build and run the JVM tests with the pinned Gradle 9.5.0 wrapper.
 
 ```sh
 apps/android/gradlew -p apps/android :app:testDebugUnitTest :app:assembleDebug \
   -ParcdosApiOrigin=https://drive.example.com \
-  -ParcdosIssuer=https://auth.example.com/application/o/arcdos-android/ \
-  -ParcdosClientId=replace-with-android-client-id
+  -ParcdosIssuer=https://auth.example.com/realms/home \
+  -ParcdosClientId=arcdos-android
 ```
 
 The API origin, issuer, and public client ID are build settings. They can also be set in the local Gradle user properties file. Keep the confidential client secret on the server. A build without the settings displays a configuration message. [AGP compatibility](https://developer.android.com/build/releases/agp-9-3-0-release-notes#compatibility) · [Gradle distribution checksums](https://gradle.org/release-checksums/)
 
 Install `apps/android/app/build/outputs/apk/debug/app-debug.apk` on a device or emulator using `adb install`. Use synthetic files to verify MFA sign-in, folder paging, rename and trash, a preview and saved download, and journal sync across app restarts. Interrupt an upload by switching the device offline, then reconnect and verify that **Resume** publishes the original bytes. Lock and unlock the app with the device prompt. Sign out and verify that opening files requires signing in again.
 
-The app encrypts Authentik state with an Android Keystore key and associates the ciphertext with the build's server, issuer, client ID, and redirect URI. A process restart locks the local session. Signing out removes its credentials and local journal. The browser's Authentik SSO session can be ended separately.
+The app encrypts saved credentials with a key that can be unwrapped only with an Android Keystore private key authorized by the system prompt. Unlock supports a strong enrolled biometric, such as a supported fingerprint, and offers the device credential on Android 11 and later. Android 8–10 require strong biometrics for this saved-session path. Signing out clears the app's local credentials and journal. Sign out while unlocked if you want ArcDOS to attempt token revocation at Keycloak. The Keycloak browser SSO session is separate.

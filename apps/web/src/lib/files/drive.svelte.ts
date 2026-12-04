@@ -1,7 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
 import { createFileClient, fileError, requireEntry, rpcOptions, type FileAuth, type FileClient, type WorkspaceScope } from './client';
-import { getSession, type Session } from './session';
+import { endSession, getSession, type Session } from './session';
 
 export type Section = 'files' | 'recent' | 'favorites' | 'trash';
 export type Layout = 'list' | 'grid';
@@ -157,6 +157,8 @@ export class Drive {
       this.session = session;
       if (session.mode === 'cloudflare' && session.user) {
         this.#activate(this.#createClient({ mode: 'cloudflare' }));
+      } else if (session.mode === 'oidc' && session.user) {
+        this.#activate(this.#createClient({ mode: 'oidc', csrf: session.csrf }));
       } else if (session.mode === 'disabled' && session.filesEnabled) {
         this.#activate(this.#createClient({ mode: 'disabled' }));
       }
@@ -192,9 +194,23 @@ export class Drive {
     }
   }
 
-  signOut() {
+  async signOut() {
     if (this.signingOut) return;
     const session = this.session;
+    if (session?.mode === 'oidc' && session.user) {
+      this.signingOut = true;
+      this.authError = '';
+      try {
+        await endSession(session.csrf);
+        this.disconnect();
+        this.session = { mode: 'oidc' };
+      } catch {
+        this.authError = 'Could not sign out. Try again.';
+      } finally {
+        this.signingOut = false;
+      }
+      return;
+    }
     this.disconnect();
     if (session?.mode === 'cloudflare') window.location.assign('/cdn-cgi/access/logout');
   }
@@ -206,8 +222,8 @@ export class Drive {
       if (this.client !== client) return;
       if (scope?.token && this.onWorkspaceLocked) { this.onWorkspaceLocked(); return; }
       this.disconnect();
-      if (auth.mode === 'cloudflare') {
-        this.session = { mode: 'cloudflare' };
+      if (auth.mode === 'cloudflare' || auth.mode === 'oidc') {
+        this.session = auth.mode === 'oidc' ? { mode: 'oidc' } : { mode: 'cloudflare' };
         this.authError = 'Your session ended. Sign in to continue.';
       } else {
         this.authError = 'The development token was rejected. Check the token and try again.';

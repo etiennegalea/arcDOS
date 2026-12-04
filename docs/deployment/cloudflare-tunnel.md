@@ -1,5 +1,7 @@
 # Proxmox with Cloudflare Access
 
+This guide covers the Cloudflare Access mode. You can keep the loopback tunnel route and use [standalone Keycloak](keycloak.md) for direct web and Android sign-in.
+
 ArcDOS uses Cloudflare Access directly. Authentik, PostgreSQL, OIDC client secrets, and a second auth hostname are unnecessary. The old Authentik library integration is shelved behind the non-default Rust `authentik` feature for reference and regression tests; the server executable does not select it.
 
 ## 1. Prepare the guest
@@ -91,6 +93,6 @@ You may stop the former Authentik project with its original Compose file and env
 
 Require HTTPS and bypass Cloudflare caching for the drive hostname. Keep protected responses' `Cache-Control: no-store`. The browser uploads in 8 MiB requests; the server caps chunks at 16 MiB. Check the zone's per-request upload limit and test large/slow transfers for edge timeouts. Downloads above 64 MiB currently require a browser with `showSaveFilePicker`. [Request limits](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/) · [Timeouts](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/)
 
-To enable local semantic search for M6.1, follow the [Compose worker setup](local-ai.md#deploy-with-the-existing-cloudflare-compose-stack), then include `-f deploy/compose.ai.yml` in the tunnel Compose command. The embedding worker receives no shared-files mount and does not provide chat or generated answers. The current Android app still uses the shelved Authentik flow and cannot authenticate to the Cloudflare-only server; native Access login support is deferred.
+To enable local semantic search for M6.1, follow the [Compose worker setup](local-ai.md#deploy-with-the-existing-cloudflare-compose-stack), then include `-f deploy/compose.ai.yml` in the tunnel Compose command. The embedding worker receives no shared-files mount and does not provide chat or generated answers. Native Android sign-in uses the [Keycloak deployment](keycloak.md).
 
 Take [cold VM backups](backup-restore.md) including the system disk and any additional disk holding ArcDOS data, keeping `files/` and `state/` together. Preserve settings, tunnel credentials, and the deployed Git revision. Use the same Compose files for maintenance. See [development checks](../development.md) for builds and tests.

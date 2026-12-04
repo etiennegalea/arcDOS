@@ -8,8 +8,8 @@ publish = false
 
 [features]
 default = []
-# Retain the former library integration for reference and regression tests only.
-authentik = ["arcdos-auth/authentik"]
+# Retain the former Authentik adapter for integration tests.
+authentik = []
 
 [dependencies]
 arcdos-protocol.workspace = true

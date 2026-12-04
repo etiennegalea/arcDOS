@@ -27,6 +27,9 @@ SOURCES = (
     "deploy/compose.ai.yml",
     "deploy/compose.extract.yml",
     "deploy/compose.workspaces.yml",
+    "deploy/compose.keycloak.yml",
+    "deploy/keycloak/compose.yml",
+    "deploy/keycloak/.env.example",
     "deploy/workspaces.example.json",
     "docs/deployment/cloudflare-tunnel.md",
     "docs/deployment/local-ai.md",
@@ -34,6 +37,8 @@ SOURCES = (
     "docs/deployment/backup-restore.md",
     "docs/deployment/releases.md",
     "docs/deployment/workspaces.md",
+    "docs/deployment/keycloak.md",
+    "docs/android.md",
 )
 
 
@@ -100,7 +105,10 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(set(files), {
                 "LICENSE", "scripts/prepare-semantic-search.sh", "deploy/compose.tunnel.yml",
                 "deploy/compose.ai.yml", "deploy/compose.extract.yml", ".env.example", "VERSION", "RELEASE.json", "README.md",
-                "deploy/compose.workspaces.yml", "deploy/workspaces.example.json",
+                "deploy/compose.workspaces.yml",
+    "deploy/compose.keycloak.yml",
+    "deploy/keycloak/compose.yml",
+    "deploy/keycloak/.env.example", "deploy/workspaces.example.json",
                 *(relative for relative in SOURCES if relative.startswith("docs/")),
             })
             for member in members:
@@ -159,6 +167,29 @@ class ReleaseBundleTests(unittest.TestCase):
             return  # Windows without symlink privileges; Linux CI exercises this case.
         self.package(succeeds=False)
 
+    def test_keycloak_compose_resolves_from_a_separate_directory(self):
+        output, _ = self.package()
+        bundle = self.unpack(output)
+        project = self.root / "standalone-keycloak"
+        shutil.copytree(bundle / "deploy/keycloak", project)
+        shutil.rmtree(bundle)
+        (project / ".env").write_text(
+            "KEYCLOAK_PUBLIC_ORIGIN=https://auth.example.com\nKEYCLOAK_DB_PASSWORD=fixture-password\n",
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            ["docker", "compose", "config", "--format", "json"], cwd=project,
+            env=self.environment, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        config = json.loads(result.stdout)
+        services = config["services"]
+        self.assertEqual(set(services), {"keycloak", "postgres"})
+        self.assertEqual(services["keycloak"]["ports"][0]["host_ip"], "127.0.0.1")
+        self.assertNotIn("ports", services["postgres"])
+        self.assertTrue(config["networks"]["database"]["internal"])
+        self.assertEqual(services["postgres"]["volumes"][0]["type"], "volume")
+
     def test_isolated_compose_preserves_custom_paths_and_private_workers(self):
         self.assertIsNotNone(shutil.which("docker"), "Docker Compose is required for release configuration checks")
         output, _ = self.package()
@@ -174,6 +205,8 @@ class ReleaseBundleTests(unittest.TestCase):
         }
         for old, new in replacements.items():
             settings = settings.replace(old, new)
+        settings += "\nARCDOS_OIDC_ISSUER=https://auth.example.com/realms/home\n"
+        settings += "ARCDOS_OIDC_CLIENT_SECRET_PATH=/etc/synthetic/keycloak-secret\n"
         (bundle / ".env").write_text(settings, encoding="utf-8")
         for overlays, expected in (
             ((), {"server"}),
@@ -181,6 +214,7 @@ class ReleaseBundleTests(unittest.TestCase):
             (("extract",), {"server", "extract-worker"}),
             (("ai", "extract"), {"server", "ai-worker", "extract-worker"}),
             (("workspaces",), {"server"}),
+            (("keycloak",), {"server"}),
             (("ai", "extract", "workspaces"), {"server", "ai-worker", "extract-worker"}),
         ):
             with self.subTest(overlays=overlays):
@@ -208,6 +242,10 @@ class ReleaseBundleTests(unittest.TestCase):
                         self.assertTrue(all(config["networks"][network].get("internal") for network in service["networks"]))
                     if name != "server" or any(overlay in ("ai", "extract") for overlay in overlays):
                         self.assertEqual(mounts["/run/arcdos-ai-token"]["source"], "/etc/synthetic/custom-token")
+                    if name == "server" and "keycloak" in overlays:
+                        self.assertEqual(service["environment"]["ARCDOS_AUTH_PROVIDER"], "keycloak")
+                        self.assertTrue(mounts["/run/arcdos-oidc-secret"]["read_only"])
+                        self.assertEqual(mounts["/run/arcdos-oidc-secret"]["source"], "/etc/synthetic/keycloak-secret")
                     if name == "server" and "workspaces" in overlays:
                         self.assertTrue(mounts["/run/arcdos-workspace-password.hash"]["read_only"])
                         self.assertTrue(mounts["/run/arcdos-workspaces.json"]["read_only"])

@@ -1,5 +1,7 @@
 # Deploy on a Proxmox VM
 
+For direct browser and Android login, deploy [Keycloak separately](keycloak.md) and add the ArcDOS Keycloak overlay described there. The commands below also support existing Cloudflare Access deployments.
+
 **Historical Traefik/Authentik deployment reference.** For the current server use the [Cloudflare Access guide](cloudflare-tunnel.md), including its explicit unauthenticated testing overlay. The retained production Compose file now validates Cloudflare tokens and has no Authentik secret mount. The OIDC environment and Authentik routing instructions below apply only to the former deployment and must not be used with the main executable.
 
 If ingress uses Cloudflare Tunnel, follow the [tunnel deployment guide](cloudflare-tunnel.md) instead of this guide's Traefik and inbound ACME setup.

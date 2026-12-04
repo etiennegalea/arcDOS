@@ -18,7 +18,7 @@ const wire = <Descriptor extends DescMessage>(schema: Descriptor, data?: Message
   body: Buffer.from(toBinary(schema, create(schema, data)))
 });
 
-async function mockSignedIn(page: Page, baseURL: string, mode: 'cloudflare' | 'disabled' = 'cloudflare') {
+async function mockSignedIn(page: Page, baseURL: string, mode: 'cloudflare' | 'disabled' | 'oidc' = 'cloudflare') {
   let authenticated = true;
   let uploaded = false;
   let bulkRevoked = false;
@@ -34,9 +34,14 @@ async function mockSignedIn(page: Page, baseURL: string, mode: 'cloudflare' | 'd
   }]);
   await page.route('**/auth/session', (route) => route.fulfill({
     json: mode === 'disabled' ? { mode, files_enabled: true } : authenticated
-      ? { mode, user: { name: 'Test Member', roles: ['member'] } }
+      ? { mode, user: { name: 'Test Member', roles: ['member'] }, ...(mode === 'oidc' ? { csrf_token: 'fixture-csrf' } : {}) }
       : { mode }
   }));
+  await page.route('**/auth/logout', async (route) => {
+    calls.push({ operation: route.request().method() + ' logout', headers: await route.request().allHeaders() });
+    authenticated = false;
+    await route.fulfill({ status: 204 });
+  });
   await page.route('**/cdn-cgi/access/logout', async (route) => {
     authenticated = false;
     await route.fulfill({ body: '<!doctype html><title>Signed out of Access</title>', contentType: 'text/html' });
@@ -190,4 +195,36 @@ test('keeps the workspace closed when the file API itself is disabled', async ({
   await page.goto('/files/');
   await expect(page.getByText('The server has file access disabled.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Upload', exact: true })).toHaveCount(0);
+});
+
+
+test('starts Keycloak sign-in via the server login route', async ({ page }) => {
+  await page.route('**/auth/session', (route) => route.fulfill({ json: { mode: 'oidc' } }));
+  await page.route(/\/auth\/login\??$/, (route) => route.fulfill({
+    body: '<!doctype html><title>Synthetic Keycloak redirect</title>', contentType: 'text/html'
+  }));
+  await page.goto('/files/');
+  const request = page.waitForRequest(/\/auth\/login\??$/);
+  await page.getByRole('button', { name: 'Sign in with Keycloak' }).click();
+  expect((await request).method()).toBe('GET');
+  await expect(page).toHaveTitle('Synthetic Keycloak redirect');
+});
+
+test('sends CSRF headers for Keycloak uploads and sign-out', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  const { calls } = await mockSignedIn(page, baseURL, 'oidc');
+  await page.goto('/files/');
+  await expect(page.getByText('Keycloak', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: fileName, mimeType: 'text/plain', buffer: Buffer.from('abc')
+  });
+  await expect(page.getByText(fileName, { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).filter({ visible: true }).click();
+  await expect(page.getByRole('button', { name: 'Sign in with Keycloak' })).toBeVisible();
+  for (const operation of ['POST BeginUpload', 'PATCH upload', 'POST CommitUpload', 'POST logout']) {
+    const request = calls.find((call) => call.operation === operation);
+    expect(request?.headers['x-csrf-token']).toBe('fixture-csrf');
+    expect(request?.headers.cookie).toContain(sessionCookie);
+  }
 });

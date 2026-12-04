@@ -7,8 +7,8 @@ license.workspace = true
 publish = false
 
 [features]
-default = []
-authentik = ["dep:getrandom", "dep:openidconnect", "dep:rusqlite", "dep:sha2", "dep:subtle"]
+default = ["oidc"]
+oidc = ["dep:getrandom", "dep:openidconnect", "dep:rusqlite", "dep:sha2", "dep:subtle"]
 
 [dependencies]
 base64 = "=0.22.1"

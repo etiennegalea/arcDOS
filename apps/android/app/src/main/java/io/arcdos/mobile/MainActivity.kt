@@ -1,6 +1,7 @@
 package io.arcdos.mobile
 
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -9,7 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.clickable
@@ -53,6 +54,7 @@ import com.connectrpc.ConnectException
 import io.arcdos.files.v1.Entry
 import io.arcdos.files.v1.EntryKind
 import java.io.IOException
+import javax.crypto.Cipher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -69,7 +71,7 @@ class MainActivity : FragmentActivity() {
                     if (app.configured) {
                         Workspace(app)
                     } else {
-                        Text("Configure the ArcDOS HTTPS origin and Authentik client at build time.",
+                        Text("Configure the ArcDOS HTTPS origin and Keycloak client at build time.",
                             Modifier.safeDrawingPadding().padding(16.dp))
                     }
                 }
@@ -77,21 +79,24 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun promptUnlock(onSuccess: () -> Unit, onError: () -> Unit) {
+    private fun promptUnlock(cipher: Cipher, onSuccess: (Cipher) -> Unit, onError: () -> Unit) {
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onSuccess()
+                    result.cryptoObject?.cipher?.let(onSuccess) ?: onError()
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     onError()
                 }
             })
-        prompt.authenticate(BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock ArcDOS")
-            .setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL)
-            .build())
+        val info = BiometricPrompt.PromptInfo.Builder().setTitle("Unlock ArcDOS")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            info.setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
+        } else {
+            info.setAllowedAuthenticators(BIOMETRIC_STRONG).setNegativeButtonText("Cancel")
+        }
+        prompt.authenticate(info.build(), BiometricPrompt.CryptoObject(cipher))
     }
 
     @Composable
@@ -233,8 +238,15 @@ class MainActivity : FragmentActivity() {
             when {
                 locked -> {
                     Button(enabled = !busy, onClick = {
-                        promptUnlock(onSuccess = { work { session.unlock() } },
-                            onError = { message = "Unlock was cancelled or is unavailable." })
+                        work {
+                            val cipher = session.prepareUnlock()
+                            if (cipher == null) {
+                                message = "The saved session is unavailable. Sign in again."
+                            } else {
+                                promptUnlock(cipher, onSuccess = { unlocked -> work { session.unlock(unlocked) } },
+                                    onError = { message = "Unlock was cancelled or is unavailable." })
+                            }
+                        }
                     }) { Text("Unlock") }
                     TextButton(enabled = !busy, onClick = {
                         work {
