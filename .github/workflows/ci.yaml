@@ -4,11 +4,25 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
+  release-bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.2"
+      - name: Validate reproducible deployment bundles and image-only Compose files
+        run: bash scripts/test-package-release.sh
+
   ai-worker:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -31,7 +45,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14.2"
-      - run: python -m pip install --only-binary=:all: -r extractor/requirements.lock
+      - run: >-
+          python -m pip install --only-binary=:all: -r extractor/requirements.lock
       - run: python -B -m unittest discover -s extractor -t . -v
       - run: docker build -f deploy/Dockerfile.extract-worker -t arcdos-extract:ci .
 
@@ -61,6 +76,9 @@ jobs:
         run: |
           buf format --diff --exit-code
           buf lint
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            BASE_SHA=origin/main
+          fi
           if git cat-file -e "${BASE_SHA}:buf.yaml" 2>/dev/null; then
             buf breaking --against ".git#ref=${BASE_SHA}"
           else

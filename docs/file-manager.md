@@ -1,18 +1,20 @@
 # File manager
 
-Open `/files/`. With `ARCDOS_AUTH_ENABLED=false` and a data root configured, the workspace opens directly and displays **Authentication disabled**. With authentication enabled, Cloudflare Access handles login and all allowed users can read and modify shared files. **Sign out** opens Cloudflare's logout route. Use the [test and Cloudflare setup guide](deployment/cloudflare-tunnel.md). Development-token mode remains available for synthetic automation and keeps its token in page memory.
+Open `/files`, the landing page. With `ARCDOS_AUTH_ENABLED=false` and a data root configured, the workspace opens directly and displays **Authentication disabled**. With authentication enabled, Cloudflare Access handles login and all allowed users can read and modify shared files. **Sign out** opens Cloudflare's logout route. Use the [test and Cloudflare setup guide](deployment/cloudflare-tunnel.md). Development-token mode remains available for synthetic automation and keeps its token in page memory.
 
 ## Browse and organize
 
-- Open folders from **My files**. Use breadcrumbs and browser back and forward to revisit folders.
+- Single-click a file or folder to select it and open its details in the right drawer. Double-click or press Enter to open a folder. Folder URLs use opaque IDs, so you can bookmark them and use browser back and forward.
 - Switch between list and grid. Filtering and sort order apply to the loaded pages. Scroll toward the end or choose **Load more** to continue the directory listing.
-- Use the checkboxes to select multiple items. Shift-selection includes the entries between the current item and the previous selection.
+- Use checkboxes or drag a selection rectangle from the list background to select multiple items. Shift-selection includes the entries between the current item and the previous selection. The bottom-right counter shows the folder total and the selected count in parentheses.
 - Choose **Copy** for regular files or **Cut** for files and folders, open the destination, and choose **Paste**. You can also drag selected entries onto a folder. Moves and copies preserve occupied destinations.
-- Use **New folder**, **Rename**, and **Trash** for changes. Open **Trash**, select an entry, and choose **Restore** to return it to its original location.
+- Use **New folder**, **Rename**, and **Trash** for changes. Open **Rubbish bin**, select an entry, and choose **Restore** to return it to its original location. Contents expire 30 days after entering the bin and are permanently deleted automatically. Restoring cancels expiry. Existing bin contents receive a fresh 30-day grace period when retention is first enabled.
 - Star files and folders to see them under **Favorites**. **Recent** tracks files opened, downloaded, or uploaded from this browser. Both views keep opaque IDs in browser preferences.
 - The workspace checks the server change journal while the page is visible and offers a refresh when it detects a change.
 
 Use **Search files** to find items across the shared drive by name, path, tag, or indexed text. Open a search result to browse its folder or preview its file. Choose **Edit tags** on a result and enter one label per line. **Filter files** narrows the loaded rows in the current folder. [Keyword search and indexing](api/search-v1.md)
+
+The **Semantic search** icon starts on. Turn it off to use only keyword matches for the current search. This preference lasts while the workspace is open and does not stop background indexing. The bottom-left indicator shows indexing counts where available, or an indeterminate bar during scanning, semantic updates and retry waits.
 
 | Shortcut | Action |
 | --- | --- |

@@ -1307,6 +1307,11 @@ pub struct ListEntriesResponseView<'a> {
     ///
     /// Field 2: `next_page_token`
     pub next_page_token: &'a str,
+    /// Total eligible entries in the parent, including entries outside this page.
+    /// Absent only when talking to an older server that does not report totals.
+    ///
+    /// Field 3: `total_entries`
+    pub total_entries: ::core::option::Option<u64>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for ListEntriesResponseView<'a> {
@@ -1345,6 +1350,13 @@ impl<'a> ::buffa::MessageView<'a> for ListEntriesResponseView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.next_page_token = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.total_entries = Some(::buffa::types::decode_uint64(&mut cur)?);
             }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -1398,6 +1410,7 @@ impl<'a> ::buffa::MessageView<'a> for ListEntriesResponseView<'a> {
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             next_page_token: self.next_page_token.to_string(),
+            total_entries: self.total_entries,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -1422,6 +1435,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ListEntriesResponseView<'a> {
                 += 1u64
                     + ::buffa::types::string_encoded_len(&self.next_page_token) as u64;
         }
+        if let Some(v) = self.total_entries {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1443,6 +1459,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ListEntriesResponseView<'a> {
         }
         if !self.next_page_token.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.next_page_token, buf);
+        }
+        if let Some(v) = self.total_entries {
+            ::buffa::types::put_uint64_field(3u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1470,6 +1489,13 @@ impl<'__a> ::serde::Serialize for ListEntriesResponseView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.next_page_token) {
             __map.serialize_entry("nextPageToken", self.next_page_token)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.total_entries {
+            __map
+                .serialize_entry(
+                    "totalEntries",
+                    &::buffa::json_helpers::ProtoJson(&__v),
+                )?;
         }
         __map.end()
     }
@@ -1579,6 +1605,14 @@ impl ListEntriesResponseOwnedView {
     #[must_use]
     pub fn next_page_token(&self) -> &'_ str {
         self.0.reborrow().next_page_token
+    }
+    /// Total eligible entries in the parent, including entries outside this page.
+    /// Absent only when talking to an older server that does not report totals.
+    ///
+    /// Field 3: `total_entries`
+    #[must_use]
+    pub fn total_entries(&self) -> ::core::option::Option<u64> {
+        self.0.reborrow().total_entries
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ListEntriesResponseView<'static>>>
@@ -4908,6 +4942,11 @@ pub struct ListTrashResponseView<'a> {
     pub entries: ::buffa::RepeatedView<'a, super::super::__buffa::view::EntryView<'a>>,
     /// Field 2: `next_page_token`
     pub next_page_token: &'a str,
+    /// Total eligible entries in the rubbish bin, including later pages.
+    /// Absent only when talking to an older server that does not report totals.
+    ///
+    /// Field 3: `total_entries`
+    pub total_entries: ::core::option::Option<u64>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for ListTrashResponseView<'a> {
@@ -4946,6 +4985,13 @@ impl<'a> ::buffa::MessageView<'a> for ListTrashResponseView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.next_page_token = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.total_entries = Some(::buffa::types::decode_uint64(&mut cur)?);
             }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -4993,6 +5039,7 @@ impl<'a> ::buffa::MessageView<'a> for ListTrashResponseView<'a> {
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             next_page_token: self.next_page_token.to_string(),
+            total_entries: self.total_entries,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -5017,6 +5064,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ListTrashResponseView<'a> {
                 += 1u64
                     + ::buffa::types::string_encoded_len(&self.next_page_token) as u64;
         }
+        if let Some(v) = self.total_entries {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5038,6 +5088,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ListTrashResponseView<'a> {
         }
         if !self.next_page_token.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.next_page_token, buf);
+        }
+        if let Some(v) = self.total_entries {
+            ::buffa::types::put_uint64_field(3u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5065,6 +5118,13 @@ impl<'__a> ::serde::Serialize for ListTrashResponseView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.next_page_token) {
             __map.serialize_entry("nextPageToken", self.next_page_token)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.total_entries {
+            __map
+                .serialize_entry(
+                    "totalEntries",
+                    &::buffa::json_helpers::ProtoJson(&__v),
+                )?;
         }
         __map.end()
     }
@@ -5172,6 +5232,14 @@ impl ListTrashResponseOwnedView {
     #[must_use]
     pub fn next_page_token(&self) -> &'_ str {
         self.0.reborrow().next_page_token
+    }
+    /// Total eligible entries in the rubbish bin, including later pages.
+    /// Absent only when talking to an older server that does not report totals.
+    ///
+    /// Field 3: `total_entries`
+    #[must_use]
+    pub fn total_entries(&self) -> ::core::option::Option<u64> {
+        self.0.reborrow().total_entries
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ListTrashResponseView<'static>>>

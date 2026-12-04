@@ -24,6 +24,10 @@ Exit when the essential operations pass backend-only tests for symlink races, Un
 
 ## M3 · Svelte file manager
 
+- [x] Use `/files` as the landing page, opaque folder routes, and `/status/` for health information.
+- [x] Provide file/folder details in a right drawer, background drag selection, and exact folder totals with selected counts.
+- [x] Expose the rubbish bin with restore and restart-safe automatic cleanup after 30 days.
+
 - Build accessible responsive browsing, breadcrumbs and history, sorting, filtering, multi-selection, keyboard actions, and drag-and-drop.
 - Add upload progress, file previews, recent files, favorites, and trash management.
 - Virtualize the list and use cursor pagination, cancellable requests, cached thumbnails, and subscriptions.
@@ -65,6 +69,8 @@ Exit when keyword search works independently of AI and indexes recover after cra
 - [x] Implement a bounded CPU ONNX embedding worker and private Compose network with a separate credential, read-only model artifacts, resource limits, and no shared-files mount.
 - [x] Store versioned embeddings, combine semantic and keyword results, recheck current file revisions, and fall back to keyword search when inference is busy or unavailable.
 - [x] Filter weak semantic neighbors before rank fusion using a minimum cosine similarity of 0.30. Cover unrelated positive-similarity queries, semantic paraphrases, keyword retention, and empty results in RPC regressions.
+- [x] Provide a semantic-search icon toggle, on by default, with a backward-compatible per-request keyword-only option that bypasses query inference.
+- [x] Show cached background indexing progress in the workspace footer, including known item counts, scans, semantic updates, and retries, without starting work from UI polling.
 - [x] Provide a rerunnable model/credential preparation helper and verify the pinned model in an isolated Docker smoke test: semantic-only retrieval, keyword fallback and downloads during worker outage, and recovery after worker restart.
 - [ ] Record the pinned model/tokenizer checksum verification and deployment settings on the Proxmox VM. The worker is running through `deploy/compose.ai.yml` alongside the existing Cloudflare tunnel stack.
 - [ ] Validate an authorized semantic-only match from a synthetic text document, restart recovery, and keyword search plus file transfers while the worker is stopped. Record CPU/RAM use and query latency on the actual VM.
@@ -104,6 +110,7 @@ The current deployment target adds M6.2 document content search to the M6.1 base
 
 ## M7 · Docker and Proxmox
 
+- [x] Add GitHub CI and version-tag releases with tested Linux amd64 images, deployment bundles, checksums and image digests. Manual runs validate without publishing; VM upgrades remain explicit.
 - Package the server and worker with non-root users, restricted networks and mounts, limits, health checks, and controlled shutdown.
 - Document Cloudflare Access and Tunnel setup, HTTPS, storage placement, backups, restore, and the isolated testing overlay.
 

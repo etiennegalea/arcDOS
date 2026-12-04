@@ -4,7 +4,7 @@ const healthEndpoint = '**/arcdos.account.v1.HealthService/Check';
 
 test('checks server health over binary Connect RPC', async ({ page }) => {
   const firstCheck = page.waitForResponse(healthEndpoint);
-  await page.goto('/');
+  await page.goto('/status/');
   await expect(page.getByRole('heading', { name: 'Server status' })).toBeVisible();
 
   const response = await firstCheck;
@@ -23,7 +23,7 @@ test('checks server health over binary Connect RPC', async ({ page }) => {
 
 test('allows a health check to recover after a network failure', async ({ page }) => {
   await page.route(healthEndpoint, (route) => route.abort(), { times: 1 });
-  await page.goto('/');
+  await page.goto('/status/');
   await expect(page.getByRole('status')).toContainText('Unavailable');
 
   await page.getByRole('button', { name: 'Check again' }).click();

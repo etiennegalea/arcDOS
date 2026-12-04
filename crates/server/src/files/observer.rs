@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{BTreeSet, VecDeque},
     io,
     path::{Component, Path, PathBuf},
@@ -17,8 +18,10 @@ use tokio::sync::Mutex;
 
 use super::{
     Result,
+    catalog::unix_seconds,
     extract_client::{self, ExtractClient},
     index::Document,
+    progress::IndexingProgress,
     store::Store,
 };
 
@@ -39,6 +42,7 @@ impl Observer {
         path: PathBuf,
         store: Arc<Mutex<Store>>,
         extractor: Option<ExtractClient>,
+        progress: IndexingProgress,
     ) -> io::Result<Self> {
         let (wake, events) = mpsc::sync_channel(EVENT_BUFFER);
         let stop = Arc::new(AtomicBool::new(false));
@@ -54,7 +58,8 @@ impl Observer {
                 }
             };
             let root = store.blocking_lock().files_root();
-            Worker { path, store, root, events, stop: worker_stop, overflow, extractor }.run();
+            Worker { path, store, root, events, stop: worker_stop, overflow, extractor,
+                progress, next_progress: Cell::new(Instant::now()) }.run();
         })?;
         Ok(Self {
             stop,
@@ -105,6 +110,8 @@ struct Worker {
     stop: Arc<AtomicBool>,
     overflow: Arc<AtomicBool>,
     extractor: Option<ExtractClient>,
+    progress: IndexingProgress,
+    next_progress: Cell<Instant>,
 }
 
 impl Worker {
@@ -115,34 +122,112 @@ impl Worker {
                 "Document content extraction enabled"
             );
         }
-        if self.extractor.is_some()
-            && let Err(error) = self.with_store(Store::schedule_extraction)
-        {
-            tracing::warn!(%error, "document extraction backfill could not be scheduled");
-        }
+        let mut backfill_pending = self.extractor.is_some();
         let mut next_scan = Instant::now();
         let mut pending = Vec::new();
+        let mut next_retention = Instant::now();
+        let mut next_cleanup = Instant::now();
+        let mut purge_job = None;
         while !self.stopping() {
+            if Instant::now() >= next_retention {
+                let delay =
+                    match self.with_store(|store| store.prepare_expired_trash(unix_seconds())) {
+                        Ok(true) => Duration::from_secs(1),
+                        Ok(false) => Duration::from_secs(60),
+                        Err(error) => {
+                            tracing::warn!(%error, "rubbish-bin retention will retry");
+                            Duration::from_secs(60)
+                        }
+                    };
+                next_retention = Instant::now() + delay;
+            }
+            if Instant::now() >= next_cleanup {
+                if purge_job.is_none() {
+                    match self.with_store(Store::next_purge_job) {
+                        Ok(job) => purge_job = job,
+                        Err(error) => {
+                            tracing::warn!(%error, "rubbish-bin cleanup queue will retry");
+                            next_cleanup = Instant::now() + Duration::from_secs(60);
+                        }
+                    }
+                }
+                if let Some(job) = &purge_job {
+                    // This bounded physical cleanup intentionally runs without
+                    // holding Store's mutex, preserving live file operations.
+                    match job.step() {
+                        Ok(true) => {
+                            if let Err(error) = self.with_store(|store| store.finish_purge_job(job))
+                            {
+                                tracing::warn!(%error, "rubbish-bin cleanup completion will retry");
+                                next_cleanup = Instant::now() + Duration::from_secs(60);
+                            }
+                            purge_job = None;
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, "rubbish-bin cleanup will retry");
+                            if let Err(error) = self.with_store(|store| store.retry_purge_job(job))
+                            {
+                                tracing::warn!(%error, "rubbish-bin cleanup queue will retry");
+                                next_cleanup = Instant::now() + Duration::from_secs(60);
+                            }
+                            purge_job = None;
+                        }
+                    }
+                }
+            }
             if self.overflow.swap(false, Ordering::AcqRel) || Instant::now() >= next_scan {
+                self.progress.scanning(true);
+                if backfill_pending {
+                    match self.with_store(Store::schedule_extraction) {
+                        Ok(()) => {
+                            backfill_pending = false;
+                            self.progress.backfill_failed(false);
+                        }
+                        Err(error) => {
+                            self.progress.backfill_failed(true);
+                            tracing::warn!(%error, "document extraction backfill will retry");
+                        }
+                    }
+                }
                 let interval = match self.reconcile() {
-                    Ok(()) => RECONCILE_INTERVAL,
+                    Ok(()) => {
+                        self.progress.observer_failed(false);
+                        RECONCILE_INTERVAL
+                    }
                     Err(error) => {
+                        self.progress.observer_failed(true);
                         tracing::warn!(%error, "search reconciliation will retry");
                         Duration::from_secs(5)
                     }
                 };
-                next_scan = Instant::now() + interval;
+                self.refresh_progress(true);
+                self.progress.scanning(false);
+                next_scan = Instant::now()
+                    + if backfill_pending {
+                        Duration::from_secs(5)
+                    } else {
+                        interval
+                    };
             }
             pending.extend(self.events.try_iter().take(EVENT_BUFFER).flatten());
             self.apply_events(pending.drain(..));
             let work = match self.index_batch() {
-                Ok(work) => work,
+                Ok(work) => {
+                    self.progress.index_failed(false);
+                    work
+                }
                 Err(error) => {
+                    self.progress.index_failed(true);
                     tracing::warn!(%error, "search indexing will retry");
                     false
                 }
             };
-            if !work && let Ok(paths) = self.events.recv_timeout(IDLE_TICK) {
+            self.refresh_progress(false);
+            if !work
+                && purge_job.is_none()
+                && let Ok(paths) = self.events.recv_timeout(IDLE_TICK)
+            {
                 pending = paths;
             }
         }
@@ -152,10 +237,39 @@ impl Worker {
         self.stop.load(Ordering::Acquire)
     }
 
+    fn refresh_progress(&self, force: bool) {
+        let now = Instant::now();
+        if !force && now < self.next_progress.get() {
+            return;
+        }
+        self.next_progress.set(now + Duration::from_secs(1));
+        match self.with_store(Store::indexing_progress) {
+            Ok((total, pending, waiting)) => {
+                self.progress.documents(total, pending, waiting);
+                self.progress.counter_failed(false);
+            }
+            Err(error) => {
+                self.progress.counter_failed(true);
+                tracing::debug!(%error, "indexing progress will refresh later");
+            }
+        }
+    }
+
     fn with_store<T>(&self, operation: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
         let store = self.store.blocking_lock();
         store.recover()?;
         operation(&store)
+    }
+
+    fn write_index(&self, documents: Vec<(super::index::Job, Option<Document>)>) -> Result<()> {
+        let changed = documents
+            .iter()
+            .any(|(_, document)| document.as_ref().is_some_and(|doc| !doc.retry));
+        self.with_store(|store| store.write_index_batch(documents))?;
+        if changed {
+            self.progress.document_committed();
+        }
+        Ok(())
     }
 
     fn apply_events(&self, paths: impl Iterator<Item = PathBuf>) {
@@ -177,7 +291,12 @@ impl Worker {
             }
             let observed = self.with_store(|store| store.observe_path(&path));
             let result = match observed {
-                Ok(Some(Kind::Directory)) => self.scan_tree(path),
+                Ok(Some(Kind::Directory)) => {
+                    self.progress.scanning(true);
+                    let result = self.scan_tree(path);
+                    self.progress.scanning(false);
+                    result
+                }
                 Ok(_) => Ok(()),
                 Err(error) => Err(error),
             };
@@ -218,6 +337,7 @@ impl Worker {
                             .map_err(io::Error::other)?,
                     );
                     paths.clear();
+                    self.refresh_progress(false);
                 }
                 Ok(true)
             });
@@ -229,6 +349,7 @@ impl Worker {
             if !paths.is_empty() && !self.stopping() {
                 directories.extend(self.with_store(|store| store.observe_batch(&paths))?);
                 paths.clear();
+                self.refresh_progress(false);
             }
         }
         Ok(())
@@ -244,7 +365,10 @@ impl Worker {
             }
             let binary = self.extractor.is_some() && extract_client::format(&job.path).is_some();
             if binary && !documents.is_empty() {
-                self.with_store(|store| store.write_index_batch(std::mem::take(&mut documents)))?;
+                self.write_index(std::mem::take(&mut documents))?;
+            }
+            if binary {
+                self.refresh_progress(self.progress.snapshot().pending_items == 0);
             }
             let document = Document::read(&self.root, &job, self.extractor.as_ref())
                 .ok()
@@ -252,12 +376,12 @@ impl Worker {
             documents.push((job, document));
             // Return to watcher/reconciliation work after each potentially slow parser call.
             if binary {
-                self.with_store(|store| store.write_index_batch(documents))?;
+                self.write_index(documents)?;
                 return Ok(true);
             }
         }
         if !documents.is_empty() {
-            self.with_store(|store| store.write_index_batch(documents))?;
+            self.write_index(documents)?;
         }
         Ok(work)
     }

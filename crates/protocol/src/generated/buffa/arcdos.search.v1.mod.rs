@@ -25,6 +25,8 @@ pub mod __buffa {
         reg.register_json_any(super::__SEARCH_FILES_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SEARCH_HIT_JSON_ANY);
         reg.register_json_any(super::__SEARCH_FILES_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__GET_INDEXING_STATUS_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_INDEXING_STATUS_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__SET_TAGS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SET_TAGS_RESPONSE_JSON_ANY);
     }
@@ -41,6 +43,14 @@ pub use self::__buffa::view::SearchHitOwnedView;
 pub use self::__buffa::view::SearchFilesResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::SearchFilesResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetIndexingStatusRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::GetIndexingStatusRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetIndexingStatusResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::GetIndexingStatusResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::SetTagsRequestView;
 #[doc(inline)]

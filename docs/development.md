@@ -52,6 +52,10 @@ Alternatively, run the disposable server with `ARCDOS_AUTH_ENABLED=false` and se
 
 GitHub Actions validates schema format and compatibility, regenerates bindings, runs Rust and Svelte checks, builds the Linux image, and runs Playwright against it.
 
+## Release checks
+
+Run `bash scripts/test-package-release.sh` on Linux with Python 3 and Docker Compose available. It checks reproducible packaging, allowed inputs, invalid versions and isolated image-only Compose configurations using synthetic settings. It does not start containers. GitHub CI runs this suite, and the release workflow reuses all CI checks before building and promoting images. See [GitHub releases](deployment/releases.md) for dry runs, publishing and VM updates.
+
 ## Local embedding worker
 
 Run the worker protocol tests with `python -B -m unittest worker.test_server`. These tests use synthetic inputs and run without model files. See [local AI setup](deployment/local-ai.md) to build and run the ONNX worker.

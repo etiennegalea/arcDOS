@@ -23,6 +23,15 @@ pub struct SearchFilesRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub limit: u32,
+    /// Include semantic matches when available. Omit to keep the default enabled.
+    ///
+    /// Field 3: `semantic_enabled`
+    #[serde(
+        rename = "semanticEnabled",
+        alias = "semantic_enabled",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub semantic_enabled: ::core::option::Option<bool>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -32,6 +41,7 @@ impl ::core::fmt::Debug for SearchFilesRequest {
         f.debug_struct("SearchFilesRequest")
             .field("query", &self.query)
             .field("limit", &self.limit)
+            .field("semantic_enabled", &self.semantic_enabled)
             .finish()
     }
 }
@@ -41,6 +51,15 @@ impl SearchFilesRequest {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.SearchFilesRequest";
+}
+impl SearchFilesRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::semantic_enabled`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_semantic_enabled(mut self, value: bool) -> Self {
+        self.semantic_enabled = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(SearchFilesRequest);
 impl ::buffa::MessageName for SearchFilesRequest {
@@ -68,6 +87,9 @@ impl ::buffa::Message for SearchFilesRequest {
         if self.limit != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.limit) as u64;
         }
+        if self.semantic_enabled.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -83,6 +105,9 @@ impl ::buffa::Message for SearchFilesRequest {
         }
         if self.limit != 0u32 {
             ::buffa::types::put_uint32_field(2u32, self.limit, buf);
+        }
+        if let Some(v) = self.semantic_enabled {
+            ::buffa::types::put_bool_field(3u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -111,6 +136,15 @@ impl ::buffa::Message for SearchFilesRequest {
                 )?;
                 self.limit = ::buffa::types::decode_uint32(buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.semantic_enabled = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -121,6 +155,7 @@ impl ::buffa::Message for SearchFilesRequest {
     fn clear(&mut self) {
         self.query.clear();
         self.limit = 0u32;
+        self.semantic_enabled = ::core::option::Option::None;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -515,6 +550,364 @@ pub const __SEARCH_FILES_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry
     type_url: "type.googleapis.com/arcdos.search.v1.SearchFilesResponse",
     to_json: ::buffa::type_registry::any_to_json::<SearchFilesResponse>,
     from_json: ::buffa::type_registry::any_from_json::<SearchFilesResponse>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GetIndexingStatusRequest {
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for GetIndexingStatusRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GetIndexingStatusRequest").finish()
+    }
+}
+impl GetIndexingStatusRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.GetIndexingStatusRequest";
+}
+::buffa::impl_default_instance!(GetIndexingStatusRequest);
+impl ::buffa::MessageName for GetIndexingStatusRequest {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "GetIndexingStatusRequest";
+    const FULL_NAME: &'static str = "arcdos.search.v1.GetIndexingStatusRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.GetIndexingStatusRequest";
+}
+impl ::buffa::Message for GetIndexingStatusRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for GetIndexingStatusRequest {
+    const PROTO_FQN: &'static str = "arcdos.search.v1.GetIndexingStatusRequest";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GetIndexingStatusRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GET_INDEXING_STATUS_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.search.v1.GetIndexingStatusRequest",
+    to_json: ::buffa::type_registry::any_to_json::<GetIndexingStatusRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<GetIndexingStatusRequest>,
+    is_wkt: false,
+};
+/// Cached progress for observed live items; polling does not scan storage.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GetIndexingStatusResponse {
+    /// True while the filesystem observer is discovering or reconciling items.
+    ///
+    /// Field 1: `scanning`
+    #[serde(
+        rename = "scanning",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub scanning: bool,
+    /// Observed live items awaiting content/metadata indexing, including retries.
+    ///
+    /// Field 2: `pending_items`
+    #[serde(
+        rename = "pendingItems",
+        alias = "pending_items",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub pending_items: u64,
+    /// Observed live items whose current revision has completed indexing.
+    ///
+    /// Field 3: `completed_items`
+    #[serde(
+        rename = "completedItems",
+        alias = "completed_items",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub completed_items: u64,
+    /// Total observed live items, not an estimate of undiscovered files.
+    ///
+    /// Field 4: `total_items`
+    #[serde(
+        rename = "totalItems",
+        alias = "total_items",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub total_items: u64,
+    /// True while semantic indexing is active. This phase has no exact percentage.
+    ///
+    /// Field 5: `semantic_active`
+    #[serde(
+        rename = "semanticActive",
+        alias = "semantic_active",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub semantic_active: bool,
+    /// True when indexing is waiting to retry after a failure.
+    ///
+    /// Field 6: `retrying`
+    #[serde(
+        rename = "retrying",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub retrying: bool,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for GetIndexingStatusResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GetIndexingStatusResponse")
+            .field("scanning", &self.scanning)
+            .field("pending_items", &self.pending_items)
+            .field("completed_items", &self.completed_items)
+            .field("total_items", &self.total_items)
+            .field("semantic_active", &self.semantic_active)
+            .field("retrying", &self.retrying)
+            .finish()
+    }
+}
+impl GetIndexingStatusResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.GetIndexingStatusResponse";
+}
+::buffa::impl_default_instance!(GetIndexingStatusResponse);
+impl ::buffa::MessageName for GetIndexingStatusResponse {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "GetIndexingStatusResponse";
+    const FULL_NAME: &'static str = "arcdos.search.v1.GetIndexingStatusResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.GetIndexingStatusResponse";
+}
+impl ::buffa::Message for GetIndexingStatusResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.scanning {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.pending_items != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.pending_items) as u64;
+        }
+        if self.completed_items != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.completed_items) as u64;
+        }
+        if self.total_items != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.total_items) as u64;
+        }
+        if self.semantic_active {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.retrying {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.scanning {
+            ::buffa::types::put_bool_field(1u32, self.scanning, buf);
+        }
+        if self.pending_items != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.pending_items, buf);
+        }
+        if self.completed_items != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.completed_items, buf);
+        }
+        if self.total_items != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.total_items, buf);
+        }
+        if self.semantic_active {
+            ::buffa::types::put_bool_field(5u32, self.semantic_active, buf);
+        }
+        if self.retrying {
+            ::buffa::types::put_bool_field(6u32, self.retrying, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.scanning = ::buffa::types::decode_bool(buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.pending_items = ::buffa::types::decode_uint64(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.completed_items = ::buffa::types::decode_uint64(buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.total_items = ::buffa::types::decode_uint64(buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.semantic_active = ::buffa::types::decode_bool(buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.retrying = ::buffa::types::decode_bool(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.scanning = false;
+        self.pending_items = 0u64;
+        self.completed_items = 0u64;
+        self.total_items = 0u64;
+        self.semantic_active = false;
+        self.retrying = false;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for GetIndexingStatusResponse {
+    const PROTO_FQN: &'static str = "arcdos.search.v1.GetIndexingStatusResponse";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GetIndexingStatusResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GET_INDEXING_STATUS_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.search.v1.GetIndexingStatusResponse",
+    to_json: ::buffa::type_registry::any_to_json::<GetIndexingStatusResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<GetIndexingStatusResponse>,
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]

@@ -100,8 +100,8 @@
     position: fixed;
     z-index: 5;
     inset-block-end: 1rem;
-    inset-inline-end: 1rem;
-    width: min(24rem, calc(100vw - 2rem));
+    inset-inline-end: calc(1rem + var(--drive-preview-width, 0px));
+    width: min(24rem, calc(100vw - var(--drive-preview-width, 0px) - 2rem));
     overflow: hidden;
     border: 1px solid var(--drive-border, #dbe1db);
     border-radius: .75rem;

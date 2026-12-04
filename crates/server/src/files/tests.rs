@@ -1,4 +1,16 @@
-use std::{fs, time::Duration};
+use std::{
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use arcdos_protocol::proto::arcdos::search::v1::{
+    GetIndexingStatusRequest, GetIndexingStatusResponse, SearchFilesRequest, SearchFilesResponse,
+};
+use buffa::Message;
 
 use axum::{
     Json, Router,
@@ -17,8 +29,254 @@ use crate::auth::{Access, router};
 const AI_TOKEN: &str = "fixture-embedding-worker-token-00000000000";
 const FILE_TOKEN: &str = "fixture-file-access-token-000000000000000";
 const SEARCH: &str = "/arcdos.search.v1.SearchService/SearchFiles";
+const INDEXING_STATUS: &str = "/arcdos.search.v1.SearchService/GetIndexingStatus";
+
+async fn indexing_status(app: &Router, token: Option<&str>) -> (StatusCode, Vec<u8>) {
+    let mut request = Request::post(INDEXING_STATUS)
+        .header(header::CONTENT_TYPE, "application/proto")
+        .header("connect-protocol-version", "1");
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let response = app
+        .clone()
+        .oneshot(
+            request
+                .body(Body::from(
+                    GetIndexingStatusRequest::default().encode_to_vec(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    (status, body.to_vec())
+}
+
+async fn indexing_snapshot(app: &Router) -> GetIndexingStatusResponse {
+    let (status, body) = indexing_status(app, Some(FILE_TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    GetIndexingStatusResponse::decode_from_slice(&body).unwrap()
+}
+
+async fn wait_for_indexed_items(app: &Router, expected: u64) -> GetIndexingStatusResponse {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let progress = indexing_snapshot(app).await;
+            assert!(progress.completed_items <= progress.total_items);
+            assert!(progress.pending_items <= progress.total_items);
+            if !progress.scanning
+                && progress.pending_items == 0
+                && progress.total_items == expected
+                && progress.completed_items == expected
+                && !progress.semantic_active
+                && !progress.retrying
+            {
+                return progress;
+            }
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+    })
+    .await
+    .expect("expected background indexing to publish a completed snapshot")
+}
+
+#[tokio::test]
+async fn indexing_status_is_authenticated_read_only_and_tracks_background_updates() {
+    let fixture = tempdir().unwrap();
+    let data = fixture.path().join("data");
+    let web = fixture.path().join("web");
+    let token_file = fixture.path().join("token");
+    fs::create_dir_all(data.join("files")).unwrap();
+    fs::write(data.join("files/first.txt"), "synthetic orchard notes").unwrap();
+    fs::write(data.join("files/second.txt"), "synthetic laboratory notes").unwrap();
+    fs::write(&token_file, FILE_TOKEN).unwrap();
+    let access = Access::development(&web, &data, &token_file).unwrap();
+    let app = router(router_with_worker(&web, &data, None).unwrap(), access);
+
+    for token in [None, Some("wrong-fixture-file-token-0000000000000000")] {
+        assert_eq!(
+            indexing_status(&app, token).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let initial = indexing_snapshot(&app).await;
+    assert!(initial.completed_items <= initial.total_items);
+    assert!(initial.pending_items <= initial.total_items);
+    assert!(!initial.semantic_active);
+    let completed = wait_for_indexed_items(&app, 2).await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(INDEXING_STATUS)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("connect-protocol-version", "1")
+                .header(header::AUTHORIZATION, format!("Bearer {FILE_TOKEN}"))
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let json: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    assert_eq!(json["totalItems"], "2");
+    assert_eq!(json["completedItems"], "2");
+
+    let catalog = rusqlite::Connection::open_with_flags(
+        data.join("state/metadata.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let journal_size = || {
+        catalog
+            .query_row("SELECT count(*) FROM changes", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let changes_before_polling = journal_size();
+    for _ in 0..8 {
+        let progress = indexing_snapshot(&app).await;
+        assert_eq!(progress.total_items, completed.total_items);
+        assert_eq!(progress.completed_items, completed.completed_items);
+        assert_eq!(progress.pending_items, 0);
+    }
+    assert_eq!(journal_size(), changes_before_polling);
+    assert_eq!(
+        fs::read_to_string(data.join("files/first.txt")).unwrap(),
+        "synthetic orchard notes"
+    );
+
+    fs::write(
+        data.join("files/third.txt"),
+        "new synthetic telescope notes",
+    )
+    .unwrap();
+    wait_for_indexed_items(&app, 3).await;
+}
+
+async fn file_rpc(app: &Router, procedure: &str, payload: Value) -> Value {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/arcdos.files.v1.FileService/{procedure}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("connect-protocol-version", "1")
+                .header(header::AUTHORIZATION, format!("Bearer {FILE_TOKEN}"))
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{procedure}");
+    serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn listing_totals_cover_all_eligible_items_across_pages_and_the_rubbish_bin() {
+    let fixture = tempdir().unwrap();
+    let data = fixture.path().join("data");
+    let web = fixture.path().join("web");
+    let token_file = fixture.path().join("token");
+    let files = data.join("files");
+    fs::create_dir_all(files.join("nested")).unwrap();
+    for name in ["alpha.txt", "beta.txt", "gamma.txt"] {
+        fs::write(files.join(name), "synthetic listing fixture").unwrap();
+    }
+    fs::write(files.join("nested/child.txt"), "nested synthetic fixture").unwrap();
+    let outside = fixture.path().join("outside.txt");
+    fs::write(&outside, "outside configured storage").unwrap();
+    std::os::unix::fs::symlink(&outside, files.join("omitted-link.txt")).unwrap();
+    fs::write(&token_file, FILE_TOKEN).unwrap();
+    let access = Access::development(&web, &data, &token_file).unwrap();
+    let app = router(router_with_worker(&web, &data, None).unwrap(), access);
+
+    let empty_bin = file_rpc(&app, "ListTrash", json!({"pageSize":1})).await;
+    assert_eq!(empty_bin["totalEntries"], "0");
+    let mut entries = Vec::new();
+    let mut page_token = String::new();
+    loop {
+        let response = file_rpc(
+            &app,
+            "ListEntries",
+            json!({"pageSize":1, "pageToken":page_token}),
+        )
+        .await;
+        assert_eq!(response["totalEntries"], "4");
+        let page = response["entries"].as_array().unwrap();
+        assert_eq!(page.len(), 1);
+        entries.extend(page.iter().cloned());
+        page_token = response["nextPageToken"]
+            .as_str()
+            .unwrap_or_default()
+            .into();
+        if page_token.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(entries.len(), 4);
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry["name"] == "omitted-link.txt")
+    );
+    let nested = entries
+        .iter()
+        .find(|entry| entry["name"] == "nested")
+        .unwrap();
+    let child_page = file_rpc(
+        &app,
+        "ListEntries",
+        json!({"parentId":nested["entryId"], "pageSize":1}),
+    )
+    .await;
+    assert_eq!(child_page["totalEntries"], "1");
+
+    for name in ["alpha.txt", "beta.txt"] {
+        let entry = entries.iter().find(|entry| entry["name"] == name).unwrap();
+        file_rpc(
+            &app,
+            "TrashEntry",
+            json!({"entryId":entry["entryId"], "expectedRevision":entry["revision"]}),
+        )
+        .await;
+    }
+    let first_bin_page = file_rpc(&app, "ListTrash", json!({"pageSize":1})).await;
+    assert_eq!(first_bin_page["totalEntries"], "2");
+    assert_eq!(first_bin_page["entries"].as_array().unwrap().len(), 1);
+    let next = first_bin_page["nextPageToken"].as_str().unwrap();
+    assert!(!next.is_empty());
+    let second_bin_page =
+        file_rpc(&app, "ListTrash", json!({"pageSize":1, "pageToken":next})).await;
+    assert_eq!(second_bin_page["totalEntries"], "2");
+    assert_eq!(second_bin_page["entries"].as_array().unwrap().len(), 1);
+    assert!(
+        second_bin_page["nextPageToken"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+    let remaining = file_rpc(&app, "ListEntries", json!({"pageSize":1})).await;
+    assert_eq!(remaining["totalEntries"], "2");
+}
 
 async fn search(app: &Router, query: &str, authorized: bool) -> (StatusCode, Value) {
+    search_with_mode(app, query, authorized, None).await
+}
+
+async fn search_with_mode(
+    app: &Router,
+    query: &str,
+    authorized: bool,
+    semantic_enabled: Option<bool>,
+) -> (StatusCode, Value) {
+    let mut payload = json!({"query": query});
+    if let Some(enabled) = semantic_enabled {
+        payload["semanticEnabled"] = enabled.into();
+    }
     let mut request = Request::post(SEARCH)
         .header(header::CONTENT_TYPE, "application/json")
         .header("connect-protocol-version", "1");
@@ -27,11 +285,7 @@ async fn search(app: &Router, query: &str, authorized: bool) -> (StatusCode, Val
     }
     let response = app
         .clone()
-        .oneshot(
-            request
-                .body(Body::from(json!({"query": query}).to_string()))
-                .unwrap(),
-        )
+        .oneshot(request.body(Body::from(payload.to_string())).unwrap())
         .await
         .unwrap();
     let (parts, body) = response.into_parts();
@@ -43,8 +297,41 @@ fn verify_worker_token(headers: &HeaderMap) {
     assert_eq!(headers[header::AUTHORIZATION], format!("Bearer {AI_TOKEN}"));
 }
 
+async fn search_binary(
+    app: &Router,
+    query: &str,
+    semantic_enabled: Option<bool>,
+) -> SearchFilesResponse {
+    let payload = SearchFilesRequest {
+        query: query.into(),
+        semantic_enabled,
+        ..Default::default()
+    };
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(SEARCH)
+                .header(header::CONTENT_TYPE, "application/proto")
+                .header("connect-protocol-version", "1")
+                .header(header::AUTHORIZATION, format!("Bearer {FILE_TOKEN}"))
+                .body(Body::from(payload.encode_to_vec()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    SearchFilesResponse::decode_from_slice(
+        &to_bytes(response.into_body(), 64 * 1024).await.unwrap(),
+    )
+    .unwrap()
+}
+
 #[tokio::test]
 async fn semantic_results_obey_access_and_revisions_and_keyword_search_survives_outage() {
+    let query_calls = Arc::new(AtomicUsize::new(0));
+    let worker_query_calls = query_calls.clone();
+    let query_busy = Arc::new(AtomicBool::new(false));
+    let worker_query_busy = query_busy.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let worker = AiClient::new(
         &format!("http://{}", listener.local_addr().unwrap()),
@@ -61,18 +348,43 @@ async fn semantic_results_obey_access_and_revisions_and_keyword_search_survives_
         )
         .route(
             "/v1/embed",
-            post(|headers: HeaderMap, Json(input): Json<Value>| async move {
-                verify_worker_token(&headers);
-                let vectors: Vec<_> = input["texts"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|text| match text.as_str().unwrap() {
-                        "solar array output" | "photovoltaic performance" => [1.0, 0.0],
-                        _ => [0.0, 1.0],
-                    })
-                    .collect();
-                Json(json!({"model": "fixture@1", "vectors": vectors}))
+            post(move |headers: HeaderMap, Json(input): Json<Value>| {
+                let query_calls = worker_query_calls.clone();
+                let query_busy = worker_query_busy.clone();
+                async move {
+                    verify_worker_token(&headers);
+                    if input["texts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|text| text.as_str().unwrap() != "solar array output")
+                        && query_busy.load(Ordering::SeqCst)
+                    {
+                        query_calls.fetch_add(1, Ordering::SeqCst);
+                        return (
+                            StatusCode::TOO_MANY_REQUESTS,
+                            Json(json!({"error":"worker busy"})),
+                        );
+                    }
+                    let vectors: Vec<_> = input["texts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|text| {
+                            if text.as_str().unwrap() != "solar array output" {
+                                query_calls.fetch_add(1, Ordering::SeqCst);
+                            }
+                            match text.as_str().unwrap() {
+                                "solar array output" | "photovoltaic performance" => [1.0, 0.0],
+                                _ => [0.0, 1.0],
+                            }
+                        })
+                        .collect();
+                    (
+                        StatusCode::OK,
+                        Json(json!({"model": "fixture@1", "vectors": vectors})),
+                    )
+                }
             }),
         );
     let service = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
@@ -105,6 +417,45 @@ async fn semantic_results_obey_access_and_revisions_and_keyword_search_survives_
     })
     .await
     .expect("expected an indexed semantic-only result");
+
+    let (status, response) = search_with_mode(&app, query, true, Some(true)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(response["hits"][0]["path"], "measurements.txt");
+    for mode in [None, Some(true)] {
+        let response = search_binary(&app, query, mode).await;
+        assert_eq!(response.hits[0].path, "measurements.txt");
+    }
+    assert_eq!(
+        search_with_mode(&app, query, false, Some(false)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    // Simulate a busy inference slot. Explicit keyword-only requests must not
+    // visit that slot or wait for worker fallback, in either wire format.
+    query_busy.store(true, Ordering::SeqCst);
+    let before_keyword_only = query_calls.load(Ordering::SeqCst);
+    assert!(before_keyword_only > 0);
+    let (status, response) = search_with_mode(&app, query, true, Some(false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(response["hits"].as_array().is_none_or(Vec::is_empty));
+    let (status, response) = search_with_mode(&app, "measurements", true, Some(false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(response["hits"][0]["path"], "measurements.txt");
+    assert!(
+        search_binary(&app, query, Some(false))
+            .await
+            .hits
+            .is_empty()
+    );
+    assert_eq!(
+        search_binary(&app, "measurements", Some(false)).await.hits[0].path,
+        "measurements.txt"
+    );
+    assert_eq!(
+        query_calls.load(Ordering::SeqCst),
+        before_keyword_only,
+        "keyword-only searches must not call the embedding worker"
+    );
+    query_busy.store(false, Ordering::SeqCst);
 
     fs::write(&source, "unrelated laboratory notebook").unwrap();
     let (status, response) = search(&app, query, true).await;

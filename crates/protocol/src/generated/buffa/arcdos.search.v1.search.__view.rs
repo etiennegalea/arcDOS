@@ -11,6 +11,10 @@ pub struct SearchFilesRequestView<'a> {
     ///
     /// Field 2: `limit`
     pub limit: u32,
+    /// Include semantic matches when available. Omit to keep the default enabled.
+    ///
+    /// Field 3: `semantic_enabled`
+    pub semantic_enabled: ::core::option::Option<bool>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for SearchFilesRequestView<'a> {
@@ -57,6 +61,13 @@ impl<'a> ::buffa::MessageView<'a> for SearchFilesRequestView<'a> {
                 )?;
                 view.limit = ::buffa::types::decode_uint32(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.semantic_enabled = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -81,6 +92,7 @@ impl<'a> ::buffa::MessageView<'a> for SearchFilesRequestView<'a> {
         ::core::result::Result::Ok(super::super::SearchFilesRequest {
             query: self.query.to_string(),
             limit: self.limit,
+            semantic_enabled: self.semantic_enabled,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -98,6 +110,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SearchFilesRequestView<'a> {
         if self.limit != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.limit) as u64;
         }
+        if self.semantic_enabled.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -114,6 +129,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SearchFilesRequestView<'a> {
         }
         if self.limit != 0u32 {
             ::buffa::types::put_uint32_field(2u32, self.limit, buf);
+        }
+        if let Some(v) = self.semantic_enabled {
+            ::buffa::types::put_bool_field(3u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -145,6 +163,9 @@ impl<'__a> ::serde::Serialize for SearchFilesRequestView<'__a> {
                     "limit",
                     &::buffa::json_helpers::ProtoJson(&self.limit),
                 )?;
+        }
+        if let ::core::option::Option::Some(__v) = self.semantic_enabled {
+            __map.serialize_entry("semanticEnabled", &__v)?;
         }
         __map.end()
     }
@@ -254,6 +275,13 @@ impl SearchFilesRequestOwnedView {
     #[must_use]
     pub fn limit(&self) -> u32 {
         self.0.reborrow().limit
+    }
+    /// Include semantic matches when available. Omit to keep the default enabled.
+    ///
+    /// Field 3: `semantic_enabled`
+    #[must_use]
+    pub fn semantic_enabled(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().semantic_enabled
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<SearchFilesRequestView<'static>>>
@@ -942,6 +970,651 @@ impl ::buffa::HasMessageView for super::super::SearchFilesResponse {
     type ViewHandle = SearchFilesResponseOwnedView;
 }
 impl ::serde::Serialize for SearchFilesResponseOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct GetIndexingStatusRequestView<'a> {
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for GetIndexingStatusRequestView<'a> {
+    type Owned = super::super::GetIndexingStatusRequest;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::GetIndexingStatusRequest,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::GetIndexingStatusRequest,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::GetIndexingStatusRequest {
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for GetIndexingStatusRequestView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for GetIndexingStatusRequestView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for GetIndexingStatusRequestView<'a> {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "GetIndexingStatusRequest";
+    const FULL_NAME: &'static str = "arcdos.search.v1.GetIndexingStatusRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.GetIndexingStatusRequest";
+}
+::buffa::impl_default_view_instance!(GetIndexingStatusRequestView);
+::buffa::impl_view_reborrow!(GetIndexingStatusRequestView);
+/** Self-contained, `'static` owned view of a `GetIndexingStatusRequest` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`GetIndexingStatusRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`GetIndexingStatusRequestView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct GetIndexingStatusRequestOwnedView(
+    ::buffa::OwnedView<GetIndexingStatusRequestView<'static>>,
+);
+impl GetIndexingStatusRequestOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GetIndexingStatusRequestOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GetIndexingStatusRequestOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::GetIndexingStatusRequest,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GetIndexingStatusRequestOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`GetIndexingStatusRequestView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &GetIndexingStatusRequestView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::GetIndexingStatusRequest {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<GetIndexingStatusRequestView<'static>>>
+for GetIndexingStatusRequestOwnedView {
+    fn from(inner: ::buffa::OwnedView<GetIndexingStatusRequestView<'static>>) -> Self {
+        GetIndexingStatusRequestOwnedView(inner)
+    }
+}
+impl ::core::convert::From<GetIndexingStatusRequestOwnedView>
+for ::buffa::OwnedView<GetIndexingStatusRequestView<'static>> {
+    fn from(wrapper: GetIndexingStatusRequestOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<GetIndexingStatusRequestView<'static>>>
+for GetIndexingStatusRequestOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<GetIndexingStatusRequestView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::GetIndexingStatusRequest {
+    type View<'a> = GetIndexingStatusRequestView<'a>;
+    type ViewHandle = GetIndexingStatusRequestOwnedView;
+}
+impl ::serde::Serialize for GetIndexingStatusRequestOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// Cached progress for observed live items; polling does not scan storage.
+#[derive(Clone, Debug, Default)]
+pub struct GetIndexingStatusResponseView<'a> {
+    /// True while the filesystem observer is discovering or reconciling items.
+    ///
+    /// Field 1: `scanning`
+    pub scanning: bool,
+    /// Observed live items awaiting content/metadata indexing, including retries.
+    ///
+    /// Field 2: `pending_items`
+    pub pending_items: u64,
+    /// Observed live items whose current revision has completed indexing.
+    ///
+    /// Field 3: `completed_items`
+    pub completed_items: u64,
+    /// Total observed live items, not an estimate of undiscovered files.
+    ///
+    /// Field 4: `total_items`
+    pub total_items: u64,
+    /// True while semantic indexing is active. This phase has no exact percentage.
+    ///
+    /// Field 5: `semantic_active`
+    pub semantic_active: bool,
+    /// True when indexing is waiting to retry after a failure.
+    ///
+    /// Field 6: `retrying`
+    pub retrying: bool,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for GetIndexingStatusResponseView<'a> {
+    type Owned = super::super::GetIndexingStatusResponse;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.scanning = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.pending_items = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.completed_items = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.total_items = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.semantic_active = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.retrying = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::GetIndexingStatusResponse,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::GetIndexingStatusResponse,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::GetIndexingStatusResponse {
+            scanning: self.scanning,
+            pending_items: self.pending_items,
+            completed_items: self.completed_items,
+            total_items: self.total_items,
+            semantic_active: self.semantic_active,
+            retrying: self.retrying,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for GetIndexingStatusResponseView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.scanning {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.pending_items != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.pending_items) as u64;
+        }
+        if self.completed_items != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.completed_items) as u64;
+        }
+        if self.total_items != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.total_items) as u64;
+        }
+        if self.semantic_active {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.retrying {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.scanning {
+            ::buffa::types::put_bool_field(1u32, self.scanning, buf);
+        }
+        if self.pending_items != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.pending_items, buf);
+        }
+        if self.completed_items != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.completed_items, buf);
+        }
+        if self.total_items != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.total_items, buf);
+        }
+        if self.semantic_active {
+            ::buffa::types::put_bool_field(5u32, self.semantic_active, buf);
+        }
+        if self.retrying {
+            ::buffa::types::put_bool_field(6u32, self.retrying, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for GetIndexingStatusResponseView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if self.scanning {
+            __map.serialize_entry("scanning", &self.scanning)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.pending_items) {
+            __map
+                .serialize_entry(
+                    "pendingItems",
+                    &::buffa::json_helpers::ProtoJson(&self.pending_items),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.completed_items) {
+            __map
+                .serialize_entry(
+                    "completedItems",
+                    &::buffa::json_helpers::ProtoJson(&self.completed_items),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.total_items) {
+            __map
+                .serialize_entry(
+                    "totalItems",
+                    &::buffa::json_helpers::ProtoJson(&self.total_items),
+                )?;
+        }
+        if self.semantic_active {
+            __map.serialize_entry("semanticActive", &self.semantic_active)?;
+        }
+        if self.retrying {
+            __map.serialize_entry("retrying", &self.retrying)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for GetIndexingStatusResponseView<'a> {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "GetIndexingStatusResponse";
+    const FULL_NAME: &'static str = "arcdos.search.v1.GetIndexingStatusResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.GetIndexingStatusResponse";
+}
+::buffa::impl_default_view_instance!(GetIndexingStatusResponseView);
+::buffa::impl_view_reborrow!(GetIndexingStatusResponseView);
+/** Self-contained, `'static` owned view of a `GetIndexingStatusResponse` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`GetIndexingStatusResponseView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`GetIndexingStatusResponseView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct GetIndexingStatusResponseOwnedView(
+    ::buffa::OwnedView<GetIndexingStatusResponseView<'static>>,
+);
+impl GetIndexingStatusResponseOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GetIndexingStatusResponseOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GetIndexingStatusResponseOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::GetIndexingStatusResponse,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GetIndexingStatusResponseOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`GetIndexingStatusResponseView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &GetIndexingStatusResponseView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::GetIndexingStatusResponse {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// True while the filesystem observer is discovering or reconciling items.
+    ///
+    /// Field 1: `scanning`
+    #[must_use]
+    pub fn scanning(&self) -> bool {
+        self.0.reborrow().scanning
+    }
+    /// Observed live items awaiting content/metadata indexing, including retries.
+    ///
+    /// Field 2: `pending_items`
+    #[must_use]
+    pub fn pending_items(&self) -> u64 {
+        self.0.reborrow().pending_items
+    }
+    /// Observed live items whose current revision has completed indexing.
+    ///
+    /// Field 3: `completed_items`
+    #[must_use]
+    pub fn completed_items(&self) -> u64 {
+        self.0.reborrow().completed_items
+    }
+    /// Total observed live items, not an estimate of undiscovered files.
+    ///
+    /// Field 4: `total_items`
+    #[must_use]
+    pub fn total_items(&self) -> u64 {
+        self.0.reborrow().total_items
+    }
+    /// True while semantic indexing is active. This phase has no exact percentage.
+    ///
+    /// Field 5: `semantic_active`
+    #[must_use]
+    pub fn semantic_active(&self) -> bool {
+        self.0.reborrow().semantic_active
+    }
+    /// True when indexing is waiting to retry after a failure.
+    ///
+    /// Field 6: `retrying`
+    #[must_use]
+    pub fn retrying(&self) -> bool {
+        self.0.reborrow().retrying
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<GetIndexingStatusResponseView<'static>>>
+for GetIndexingStatusResponseOwnedView {
+    fn from(inner: ::buffa::OwnedView<GetIndexingStatusResponseView<'static>>) -> Self {
+        GetIndexingStatusResponseOwnedView(inner)
+    }
+}
+impl ::core::convert::From<GetIndexingStatusResponseOwnedView>
+for ::buffa::OwnedView<GetIndexingStatusResponseView<'static>> {
+    fn from(wrapper: GetIndexingStatusResponseOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<GetIndexingStatusResponseView<'static>>>
+for GetIndexingStatusResponseOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<GetIndexingStatusResponseView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::GetIndexingStatusResponse {
+    type View<'a> = GetIndexingStatusResponseView<'a>;
+    type ViewHandle = GetIndexingStatusResponseOwnedView;
+}
+impl ::serde::Serialize for GetIndexingStatusResponseOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

@@ -321,6 +321,21 @@ pub(super) fn jobs(conn: &Connection, limit: usize) -> Result<Vec<Job>> {
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+pub(super) fn progress(conn: &Connection) -> Result<(u64, u64, bool)> {
+    let (total, pending, ready): (i64, i64, i64) = conn.query_row(
+        "SELECT count(*), coalesce(sum(j.entry_id IS NOT NULL OR
+                s.indexed_revision IS NULL OR s.indexed_revision<>s.revision OR
+                s.indexed_path IS NULL OR s.indexed_path<>e.path), 0),
+                coalesce(sum(j.entry_id IS NOT NULL AND j.ready_at<=?1), 0)
+         FROM search_state s JOIN entries e ON e.id=s.entry_id
+         LEFT JOIN index_jobs j ON j.entry_id=s.entry_id
+         WHERE e.area=0 AND e.path<>''",
+        [now()],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    Ok((total as u64, pending as u64, pending > 0 && ready == 0))
+}
+
 pub(super) fn retry(conn: &Connection, job: &Job) -> Result<()> {
     conn.execute(
         "UPDATE index_jobs

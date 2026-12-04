@@ -6,7 +6,7 @@ const newName = () => `browser-${crypto.randomUUID().slice(0, 8)}`;
 
 async function connect(page: Page, fromStatus = false) {
   if (fromStatus) {
-    await page.goto('/');
+    await page.goto('/status/');
     await page.getByRole('link', { name: 'Open file manager' }).click();
   } else {
     await page.goto('/files/');
@@ -29,7 +29,7 @@ async function createFolder(page: Page, name: string) {
 }
 
 async function openFolder(page: Page, name: string) {
-  await page.getByRole('button', { name, exact: true }).click();
+  await page.getByRole('button', { name, exact: true }).dblclick();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
 }
 
@@ -42,7 +42,7 @@ test.describe('file manager against synthetic storage', () => {
     const folder = newName();
     await createFolder(page, folder);
     await openFolder(page, folder);
-    await expect(page).toHaveURL(/folder=/);
+    await expect(page).toHaveURL(/\/files\/[^/?]+$/);
     await page.goBack();
     await expect(page.getByRole('heading', { name: 'My files' })).toBeVisible();
     await page.goForward();
@@ -53,7 +53,7 @@ test.describe('file manager against synthetic storage', () => {
     });
     await expect(page.getByRole('button', { name: 'hello.txt', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'hello.txt', exact: true }).click();
-    const preview = page.getByRole('dialog', { name: 'hello.txt' });
+    const preview = page.getByRole('complementary', { name: 'hello.txt' });
     await expect(preview.getByLabel('File contents')).toHaveText('ArcDOS browser fixture');
     const downloadEvent = page.waitForEvent('download');
     await preview.getByRole('button', { name: 'Download', exact: true }).click();
@@ -85,7 +85,8 @@ test.describe('file manager against synthetic storage', () => {
     await page.getByRole('button', { name: 'Trash', exact: true }).last().click();
     await page.getByRole('dialog', { name: 'Move to trash' }).getByRole('button', { name: 'Move to trash' }).click();
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeHidden();
-    await workspace.getByRole('button', { name: 'Trash' }).click();
+    await workspace.getByRole('button', { name: 'Rubbish bin' }).click();
+    await expect(page.getByText('Items are permanently deleted after 30 days.', { exact: true })).toBeVisible();
     await page.getByRole('checkbox', { name: 'Select renamed.txt' }).click();
     await page.getByRole('button', { name: 'Restore', exact: true }).click();
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeHidden();

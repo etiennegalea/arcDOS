@@ -19,6 +19,7 @@
     clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zm-9-5v5l3 2',
     trash: 'M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7',
     search: 'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-.8 4.2L21 20',
+    sparkles: 'm12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4zM4 3v4M2 5h4m14 13v4m-2-2h4',
     list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
     grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
     upload: 'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',

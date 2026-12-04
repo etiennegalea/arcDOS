@@ -10,6 +10,7 @@ option java_package = "io.arcdos.search.v1";
 // SearchService queries and tags entries on the shared filesystem.
 service SearchService {
   rpc SearchFiles(SearchFilesRequest) returns (SearchFilesResponse) {}
+  rpc GetIndexingStatus(GetIndexingStatusRequest) returns (GetIndexingStatusResponse) {}
   rpc SetTags(SetTagsRequest) returns (SetTagsResponse) {}
 }
 
@@ -18,6 +19,8 @@ message SearchFilesRequest {
   string query = 1;
   // Maximum number of hits to return. Omit to use the server default.
   uint32 limit = 2;
+  // Include semantic matches when available. Omit to keep the default enabled.
+  optional bool semantic_enabled = 3;
 }
 
 message SearchHit {
@@ -34,6 +37,24 @@ message SearchFilesResponse {
   repeated SearchHit hits = 1;
   // True when the result limit omitted additional matches.
   bool has_more = 2;
+}
+
+message GetIndexingStatusRequest {}
+
+// Cached progress for observed live items; polling does not scan storage.
+message GetIndexingStatusResponse {
+  // True while the filesystem observer is discovering or reconciling items.
+  bool scanning = 1;
+  // Observed live items awaiting content/metadata indexing, including retries.
+  uint64 pending_items = 2;
+  // Observed live items whose current revision has completed indexing.
+  uint64 completed_items = 3;
+  // Total observed live items, not an estimate of undiscovered files.
+  uint64 total_items = 4;
+  // True while semantic indexing is active. This phase has no exact percentage.
+  bool semantic_active = 5;
+  // True when indexing is waiting to retry after a failure.
+  bool retrying = 6;
 }
 
 message SetTagsRequest {

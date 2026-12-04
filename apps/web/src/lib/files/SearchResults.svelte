@@ -5,9 +5,10 @@
   import { fileError, rpcOptions, type FileClient } from './client';
   import Icon from './Icon.svelte';
 
-  let { client, query, onOpen, onClear }: {
+  let { client, query, semanticEnabled, onOpen, onClear }: {
     client: FileClient;
     query: string;
+    semanticEnabled: boolean;
     onOpen: (entry: Entry) => void;
     onClear: () => void;
   } = $props();
@@ -27,6 +28,7 @@
   $effect(() => {
     const activeClient = client;
     const term = query;
+    const useSemantic = semanticEnabled;
     const request = new AbortController();
     hits = [];
     hasMore = false;
@@ -35,7 +37,7 @@
     editing = null;
     saving = false;
     const timer = window.setTimeout(() => {
-      void load(activeClient, term, request.signal);
+      void load(activeClient, term, useSemantic, request.signal);
     }, 225);
     return () => {
       window.clearTimeout(timer);
@@ -44,9 +46,9 @@
     };
   });
 
-  async function load(activeClient: FileClient, term: string, signal: AbortSignal) {
+  async function load(activeClient: FileClient, term: string, useSemantic: boolean, signal: AbortSignal) {
     try {
-      const response = await activeClient.search.searchFiles({ query: term }, rpcOptions(signal));
+      const response = await activeClient.search.searchFiles({ query: term, semanticEnabled: useSemantic }, rpcOptions(signal));
       if (signal.aborted) return;
       hits = response.hits.filter((hit) => hit.entry?.entryId && !hit.entry.trashed);
       hasMore = response.hasMore;

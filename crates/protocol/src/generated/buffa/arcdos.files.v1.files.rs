@@ -1126,6 +1126,17 @@ pub struct ListEntriesResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub next_page_token: ::buffa::alloc::string::String,
+    /// Total eligible entries in the parent, including entries outside this page.
+    /// Absent only when talking to an older server that does not report totals.
+    ///
+    /// Field 3: `total_entries`
+    #[serde(
+        rename = "totalEntries",
+        alias = "total_entries",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub total_entries: ::core::option::Option<u64>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1135,6 +1146,7 @@ impl ::core::fmt::Debug for ListEntriesResponse {
         f.debug_struct("ListEntriesResponse")
             .field("entries", &self.entries)
             .field("next_page_token", &self.next_page_token)
+            .field("total_entries", &self.total_entries)
             .finish()
     }
 }
@@ -1144,6 +1156,15 @@ impl ListEntriesResponse {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.ListEntriesResponse";
+}
+impl ListEntriesResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::total_entries`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_total_entries(mut self, value: u64) -> Self {
+        self.total_entries = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(ListEntriesResponse);
 impl ::buffa::MessageName for ListEntriesResponse {
@@ -1178,6 +1199,9 @@ impl ::buffa::Message for ListEntriesResponse {
                 += 1u64
                     + ::buffa::types::string_encoded_len(&self.next_page_token) as u64;
         }
+        if let Some(v) = self.total_entries {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1198,6 +1222,9 @@ impl ::buffa::Message for ListEntriesResponse {
         }
         if !self.next_page_token.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.next_page_token, buf);
+        }
+        if let Some(v) = self.total_entries {
+            ::buffa::types::put_uint64_field(3u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1231,6 +1258,15 @@ impl ::buffa::Message for ListEntriesResponse {
                 )?;
                 ::buffa::types::merge_string(&mut self.next_page_token, buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.total_entries = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1241,6 +1277,7 @@ impl ::buffa::Message for ListEntriesResponse {
     fn clear(&mut self) {
         self.entries.clear();
         self.next_page_token.clear();
+        self.total_entries = ::core::option::Option::None;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -3061,6 +3098,17 @@ pub struct ListTrashResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub next_page_token: ::buffa::alloc::string::String,
+    /// Total eligible entries in the rubbish bin, including later pages.
+    /// Absent only when talking to an older server that does not report totals.
+    ///
+    /// Field 3: `total_entries`
+    #[serde(
+        rename = "totalEntries",
+        alias = "total_entries",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub total_entries: ::core::option::Option<u64>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3070,6 +3118,7 @@ impl ::core::fmt::Debug for ListTrashResponse {
         f.debug_struct("ListTrashResponse")
             .field("entries", &self.entries)
             .field("next_page_token", &self.next_page_token)
+            .field("total_entries", &self.total_entries)
             .finish()
     }
 }
@@ -3079,6 +3128,15 @@ impl ListTrashResponse {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.ListTrashResponse";
+}
+impl ListTrashResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::total_entries`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_total_entries(mut self, value: u64) -> Self {
+        self.total_entries = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(ListTrashResponse);
 impl ::buffa::MessageName for ListTrashResponse {
@@ -3113,6 +3171,9 @@ impl ::buffa::Message for ListTrashResponse {
                 += 1u64
                     + ::buffa::types::string_encoded_len(&self.next_page_token) as u64;
         }
+        if let Some(v) = self.total_entries {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -3133,6 +3194,9 @@ impl ::buffa::Message for ListTrashResponse {
         }
         if !self.next_page_token.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.next_page_token, buf);
+        }
+        if let Some(v) = self.total_entries {
+            ::buffa::types::put_uint64_field(3u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3166,6 +3230,15 @@ impl ::buffa::Message for ListTrashResponse {
                 )?;
                 ::buffa::types::merge_string(&mut self.next_page_token, buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.total_entries = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -3176,6 +3249,7 @@ impl ::buffa::Message for ListTrashResponse {
     fn clear(&mut self) {
         self.entries.clear();
         self.next_page_token.clear();
+        self.total_entries = ::core::option::Option::None;
         self.__buffa_unknown_fields.clear();
     }
 }

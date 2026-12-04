@@ -4,6 +4,7 @@ import {
   ChangeKind, EntryKind, GetEntryResponseSchema, ListChangesRequestSchema, ListChangesResponseSchema,
   ListEntriesResponseSchema, ListTrashResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
+import { GetIndexingStatusResponseSchema } from '../src/lib/gen/arcdos/search/v1/search_pb';
 
 const wire = <Descriptor extends DescMessage>(schema: Descriptor, data?: MessageInitShape<Descriptor>) => ({
   contentType: 'application/proto',
@@ -17,6 +18,8 @@ async function historicalJournal(page: Page) {
   let changed = false;
   let folderReads = 0;
   let tailSent = false;
+  await page.route('**/arcdos.search.v1.SearchService/GetIndexingStatus',
+    (route) => route.fulfill(wire(GetIndexingStatusResponseSchema)));
 
   await page.route('**/auth/session', (route) => route.fulfill({
     json: { mode: 'cloudflare', user: { name: 'Test member', roles: ['member'] } }
@@ -70,7 +73,7 @@ for (const collection of ['favorites', 'trash']) {
     const journal = await historicalJournal(page);
     await page.goto(`/files/?view=${collection}`);
     await expect(page.getByRole('heading', {
-      name: collection === 'favorites' ? 'Favorites' : 'Trash', exact: true
+      name: collection === 'favorites' ? 'Favorites' : 'Rubbish bin', exact: true
     })).toBeVisible();
     journal.release();
 

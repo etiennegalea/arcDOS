@@ -115,6 +115,8 @@ pub(super) struct Record {
 pub(super) struct Origin {
     pub parent_id: String,
     pub name: String,
+    #[serde(default)]
+    pub trashed_at: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -138,6 +140,16 @@ pub(super) struct Intent {
     pub action: Action,
     pub origin: Option<Origin>,
     pub upload_id: Option<String>,
+}
+
+impl Intent {
+    pub fn is_purge(&self) -> bool {
+        matches!(self.action, Action::Removed)
+            && self.from.area == Area::Trash
+            && self.to.area == Area::Stage
+            && self.from.path == self.id
+            && self.to.path.starts_with("purge-")
+    }
 }
 
 pub(super) struct Change {
@@ -183,7 +195,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 3 {
+        if version > 5 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -197,6 +209,37 @@ impl Catalog {
         }
         if version < 3 {
             conn.execute_batch(index::SCHEMA_V3)?;
+        }
+        if version < 4 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE trash_retention (
+                     entry_id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+                     expires_at INTEGER NOT NULL
+                 ) WITHOUT ROWID;
+                 CREATE INDEX trash_retention_expiry ON trash_retention(expires_at);
+                 CREATE TABLE purge_jobs (
+                     stage_name TEXT PRIMARY KEY,
+                     identity TEXT NOT NULL
+                 ) WITHOUT ROWID;
+                 INSERT INTO trash_retention
+                   SELECT id, unixepoch()+2592000 FROM entries
+                   WHERE area=1 AND path<>'' AND instr(path, '/')=0;
+                 PRAGMA user_version=4;
+                 COMMIT;",
+            )?;
+        }
+        if version < 5 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE trash_retention ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;
+                 CREATE INDEX trash_retention_retry ON trash_retention(retry_at, expires_at, entry_id);
+                 ALTER TABLE purge_jobs ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;
+                 CREATE INDEX purge_jobs_retry ON purge_jobs(retry_at, stage_name);
+                 ALTER TABLE pending ADD COLUMN purge_rollback INTEGER NOT NULL DEFAULT 0;
+                 PRAGMA user_version=5;
+                 COMMIT;",
+            )?;
         }
         Ok(Self(conn))
     }
@@ -267,7 +310,7 @@ impl Catalog {
 
     pub fn begin(&self, intent: &Intent) -> Result<()> {
         self.0.execute(
-            "INSERT INTO pending VALUES (1, ?1)",
+            "INSERT INTO pending (slot, intent) VALUES (1, ?1)",
             [serde_json::to_string(intent)?],
         )?;
         Ok(())
@@ -278,8 +321,75 @@ impl Catalog {
         Ok(())
     }
 
+    pub fn purge_rollback(&self) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT purge_rollback FROM pending WHERE slot=1",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn begin_purge_rollback(&self) -> Result<()> {
+        if self
+            .0
+            .execute("UPDATE pending SET purge_rollback=1 WHERE slot=1", [])?
+            != 1
+        {
+            return Err(Error::Inconsistent);
+        }
+        Ok(())
+    }
+
+    pub fn finish_purge_rollback(&self, intent: &Intent, entry: &Entry) -> Result<()> {
+        if !intent.is_purge() || !intent.identity.matches_after_rename(entry) {
+            return Err(Error::Inconsistent);
+        }
+        let tx = self.0.unchecked_transaction()?;
+        let rolling_back: bool = tx.query_row(
+            "SELECT purge_rollback FROM pending WHERE slot=1",
+            [],
+            |row| row.get(0),
+        )?;
+        if !rolling_back {
+            return Err(Error::Inconsistent);
+        }
+        let updated = tx.execute(
+            "UPDATE entries SET identity=?1 WHERE id=?2 AND area=1 AND path=?3",
+            params![
+                serde_json::to_string(&Identity::new(entry))?,
+                intent.id,
+                intent.from.path
+            ],
+        )?;
+        if updated != 1 {
+            return Err(Error::Inconsistent);
+        }
+        tx.execute("DELETE FROM pending WHERE slot=1", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn finish(&self, intent: &Intent, entry: &Entry) -> Result<()> {
         let tx = self.0.unchecked_transaction()?;
+        if matches!(intent.action, Action::Removed) && intent.to.area == Area::Stage {
+            // Recheck the persisted thirty-day deadline after the rename. Only
+            // expiry-authorized trash can enter the irreversible purge queue.
+            if !self.purge_allowed(intent, unix_seconds())? {
+                return Err(Error::Conflict("rubbish-bin item has not expired"));
+            }
+            delete_subtree(&tx, &intent.from)?;
+            tx.execute(
+                "INSERT INTO purge_jobs (stage_name, identity) VALUES (?1, ?2)",
+                params![
+                    intent.to.path,
+                    serde_json::to_string(&Identity::new(entry))?
+                ],
+            )?;
+            record_change(&tx, &intent.id, Action::Removed)?;
+            tx.execute("DELETE FROM pending WHERE slot=1", [])?;
+            tx.commit()?;
+            return Ok(());
+        }
         delete_subtree(&tx, &intent.to)?;
         if intent.from.area.indexed() {
             tx.execute(
@@ -310,6 +420,23 @@ impl Catalog {
             ],
         )?;
         index::observe(&tx, &intent.id, &intent.to, entry)?;
+        if matches!(intent.action, Action::Trashed) {
+            let trashed_at = intent
+                .origin
+                .as_ref()
+                .and_then(|origin| origin.trashed_at)
+                .unwrap_or_else(unix_seconds);
+            tx.execute(
+                "INSERT INTO trash_retention (entry_id, expires_at) VALUES (?1, ?2)
+                ON CONFLICT(entry_id) DO UPDATE SET expires_at=excluded.expires_at, retry_at=0",
+                params![intent.id, trashed_at.saturating_add(30 * 24 * 60 * 60)],
+            )?;
+        } else if intent.to.area == Area::Files {
+            tx.execute(
+                "DELETE FROM trash_retention WHERE entry_id=?1",
+                [&intent.id],
+            )?;
+        }
         record_change(&tx, &intent.id, intent.action)?;
         if let Some(upload) = &intent.upload_id {
             tx.execute(
@@ -352,6 +479,98 @@ impl Catalog {
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+
+    pub fn expired_trash(&self, now: i64, limit: usize) -> Result<Vec<Record>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT e.id, e.area, e.path, e.identity, e.origin
+             FROM trash_retention t JOIN entries e ON e.id=t.entry_id
+             WHERE t.expires_at<=?1 AND t.retry_at<=?1 AND e.area=1 AND e.path=e.id
+             ORDER BY t.retry_at, t.expires_at, e.id LIMIT ?2",
+        )?;
+        query
+            .query_map(params![now, limit as i64], decode_record)?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .collect()
+    }
+
+    pub fn retry_trash(&self, id: &str, retry_at: i64) -> Result<()> {
+        self.0.execute(
+            "UPDATE trash_retention SET retry_at=?2 WHERE entry_id=?1",
+            params![id, retry_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn purge_jobs(&self, now: i64, limit: usize) -> Result<Vec<(String, Identity)>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT stage_name, identity FROM purge_jobs WHERE retry_at<=?1
+             ORDER BY retry_at, stage_name LIMIT ?2",
+        )?;
+        let rows = query
+            .query_map(params![now, limit as i64], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|(name, identity)| Ok((name, serde_json::from_str(&identity)?)))
+            .collect()
+    }
+
+    pub fn retry_purge(&self, name: &str, retry_at: i64) -> Result<()> {
+        self.0.execute(
+            "UPDATE purge_jobs SET retry_at=?2 WHERE stage_name=?1",
+            params![name, retry_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn has_purge_job(&self, name: &str) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM purge_jobs WHERE stage_name=?1)",
+            [name],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn finish_purge(&self, name: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM purge_jobs WHERE stage_name=?1", [name])?;
+        Ok(())
+    }
+
+    // Both the pre-rename and post-rename transactions call this deadline guard.
+    // A move into private staging alone does not authorize permanent deletion.
+    pub fn purge_allowed(&self, intent: &Intent, now: i64) -> Result<bool> {
+        if !intent.is_purge() {
+            return Ok(false);
+        }
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM entries e JOIN trash_retention t ON t.entry_id=e.id
+             WHERE e.id=?1 AND e.area=1 AND e.path=?2 AND t.expires_at<=?3)",
+            params![intent.id, intent.from.path, now],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn begin_expired_purge(&self, intent: &Intent, now: i64) -> Result<bool> {
+        let tx = self.0.unchecked_transaction()?;
+        if !self.purge_allowed(intent, now)? {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO pending (slot, intent) VALUES (1, ?1)",
+            [serde_json::to_string(intent)?],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+}
+
+pub(super) fn unix_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs() as i64)
 }
 
 fn by_path(conn: &Connection, location: &Location) -> Result<Option<Record>> {
@@ -450,6 +669,261 @@ mod tests {
     use arcdos_filesystem::Root;
 
     #[test]
+    fn purge_deadline_guard_rejects_live_items_and_preexpiry_staging() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("fixture"), "synthetic").unwrap();
+        let entry = Root::open(directory.path())
+            .unwrap()
+            .metadata("fixture")
+            .unwrap();
+        let catalog = Catalog::open(Path::new(":memory:")).unwrap();
+        catalog
+            .connection()
+            .execute_batch(
+                "INSERT INTO entries VALUES ('fixture', 1, 'fixture', '{}', '{}');
+             INSERT INTO trash_retention (entry_id, expires_at) VALUES ('fixture', 100);",
+            )
+            .unwrap();
+        let mut intent = Intent {
+            id: "fixture".into(),
+            from: Location::new(Area::Trash, "fixture"),
+            to: Location::new(Area::Stage, "purge-fixture"),
+            identity: Identity::new(&entry),
+            action: Action::Removed,
+            origin: None,
+            upload_id: None,
+        };
+        assert!(!catalog.purge_allowed(&intent, 99).unwrap());
+        assert!(catalog.purge_allowed(&intent, 100).unwrap());
+        assert!(catalog.purge_allowed(&intent, 101).unwrap());
+        intent.from.area = Area::Files;
+        assert!(!catalog.purge_allowed(&intent, 101).unwrap());
+        intent.from.area = Area::Trash;
+        catalog
+            .connection()
+            .execute("UPDATE entries SET area=0", [])
+            .unwrap();
+        assert!(!catalog.purge_allowed(&intent, 101).unwrap());
+    }
+
+    #[test]
+    fn legacy_trash_receives_one_persisted_thirty_day_grace_period() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("catalog.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute_batch(index::SCHEMA_V2).unwrap();
+        conn.execute_batch(index::SCHEMA_V3).unwrap();
+        conn.execute(
+            "INSERT INTO entries VALUES ('legacy', 1, 'legacy', '{}', ?1)",
+            [r#"{"parent_id":"parent","name":"old.txt"}"#],
+        )
+        .unwrap();
+        drop(conn);
+        let now = unix_seconds();
+        let catalog = Catalog::open(&path).unwrap();
+        let expires: i64 = catalog
+            .connection()
+            .query_row("SELECT expires_at FROM trash_retention", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!((now + 30 * 24 * 60 * 60..=unix_seconds() + 30 * 24 * 60 * 60).contains(&expires));
+        drop(catalog);
+        let catalog = Catalog::open(&path).unwrap();
+        assert_eq!(
+            catalog
+                .connection()
+                .query_row("SELECT expires_at FROM trash_retention", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            expires
+        );
+    }
+
+    #[test]
+    fn retention_retry_migration_preserves_v4_deadlines_jobs_and_pending_intents() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("catalog.db");
+        std::fs::write(directory.path().join("fixture"), "synthetic").unwrap();
+        let entry = Root::open(directory.path())
+            .unwrap()
+            .metadata("fixture")
+            .unwrap();
+        let identity = serde_json::to_string(&Identity::new(&entry)).unwrap();
+        let intent = Intent {
+            id: "legacy".into(),
+            from: Location::new(Area::Trash, "legacy"),
+            to: Location::new(Area::Stage, "purge-pending"),
+            identity: Identity::new(&entry),
+            action: Action::Removed,
+            origin: None,
+            upload_id: None,
+        };
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute_batch(index::SCHEMA_V2).unwrap();
+        conn.execute_batch(index::SCHEMA_V3).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE trash_retention (
+                 entry_id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+                 expires_at INTEGER NOT NULL
+             ) WITHOUT ROWID;
+             CREATE INDEX trash_retention_expiry ON trash_retention(expires_at);
+             CREATE TABLE purge_jobs (
+                 stage_name TEXT PRIMARY KEY,
+                 identity TEXT NOT NULL
+             ) WITHOUT ROWID;
+             PRAGMA user_version=4;",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entries VALUES ('legacy', 1, 'legacy', ?1, NULL)",
+            [&identity],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO trash_retention VALUES ('legacy', 100)", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO purge_jobs VALUES ('purge-existing', ?1)",
+            [&identity],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO pending VALUES (1, ?1)",
+            [serde_json::to_string(&intent).unwrap()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let catalog = Catalog::open(&path).unwrap();
+        assert_eq!(catalog.expired_trash(100, 8).unwrap()[0].id, "legacy");
+        assert_eq!(catalog.purge_jobs(100, 8).unwrap()[0].0, "purge-existing");
+        assert_eq!(catalog.pending().unwrap().unwrap().id, "legacy");
+        assert!(!catalog.purge_rollback().unwrap());
+        catalog.retry_trash("legacy", 160).unwrap();
+        catalog.retry_purge("purge-existing", 160).unwrap();
+        drop(catalog);
+
+        let catalog = Catalog::open(&path).unwrap();
+        assert!(catalog.expired_trash(159, 8).unwrap().is_empty());
+        assert!(catalog.purge_jobs(159, 8).unwrap().is_empty());
+        assert_eq!(catalog.expired_trash(160, 8).unwrap()[0].id, "legacy");
+        assert_eq!(catalog.purge_jobs(160, 8).unwrap()[0].0, "purge-existing");
+        assert_eq!(
+            catalog
+                .connection()
+                .query_row("SELECT expires_at FROM trash_retention", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            100
+        );
+    }
+
+    #[test]
+    fn retention_due_retries_stay_behind_items_that_have_not_failed() {
+        let catalog = Catalog::open(Path::new(":memory:")).unwrap();
+        let identity = serde_json::to_string(&Identity {
+            dev: 1,
+            ino: 1,
+            birth: None,
+            ctime: (0, 0),
+        })
+        .unwrap();
+        for (id, deadline, retry_at) in [("blocked", 1, 100), ("healthy", 2, 0)] {
+            catalog
+                .connection()
+                .execute(
+                    "INSERT INTO entries VALUES (?1, 1, ?1, ?2, NULL)",
+                    params![id, identity],
+                )
+                .unwrap();
+            catalog
+                .connection()
+                .execute(
+                    "INSERT INTO trash_retention (entry_id, expires_at, retry_at) VALUES (?1, ?2, ?3)",
+                    params![id, deadline, retry_at],
+                )
+                .unwrap();
+        }
+        assert_eq!(catalog.expired_trash(100, 1).unwrap()[0].id, "healthy");
+    }
+
+    #[test]
+    fn retention_rollback_atomically_refreshes_identity_without_birth_times() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("fixture"), "synthetic").unwrap();
+        let mut original = Root::open(directory.path())
+            .unwrap()
+            .metadata("fixture")
+            .unwrap();
+        // Model metadata from a filesystem without birth-time support, with
+        // ctime changed by the staging and rollback renames.
+        original.birth_time = None;
+        original.ctime_sec = 10;
+        let mut restored = original.clone();
+        restored.ctime_sec = 20;
+        let intent = Intent {
+            id: "fixture".into(),
+            from: Location::new(Area::Trash, "fixture"),
+            to: Location::new(Area::Stage, "purge-fixture"),
+            identity: Identity::new(&original),
+            action: Action::Removed,
+            origin: None,
+            upload_id: None,
+        };
+        let catalog = Catalog::open(Path::new(":memory:")).unwrap();
+        catalog
+            .connection()
+            .execute(
+                "INSERT INTO entries VALUES ('fixture', 1, 'fixture', ?1, NULL)",
+                [serde_json::to_string(&intent.identity).unwrap()],
+            )
+            .unwrap();
+        catalog
+            .connection()
+            .execute(
+                "INSERT INTO trash_retention (entry_id, expires_at) VALUES ('fixture', 100)",
+                [],
+            )
+            .unwrap();
+        catalog.begin(&intent).unwrap();
+        catalog.begin_purge_rollback().unwrap();
+        catalog
+            .connection()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_rollback BEFORE DELETE ON pending
+                 BEGIN SELECT RAISE(ABORT, 'synthetic rollback failure'); END;",
+            )
+            .unwrap();
+        assert!(matches!(
+            catalog.finish_purge_rollback(&intent, &restored),
+            Err(Error::Catalog(_))
+        ));
+        assert!(
+            catalog
+                .by_id("fixture")
+                .unwrap()
+                .unwrap()
+                .identity
+                .matches(&original)
+        );
+        assert!(catalog.pending().unwrap().is_some());
+        assert!(catalog.purge_rollback().unwrap());
+        catalog
+            .connection()
+            .execute_batch("DROP TRIGGER fail_rollback")
+            .unwrap();
+
+        catalog.finish_purge_rollback(&intent, &restored).unwrap();
+        let record = catalog.by_id("fixture").unwrap().unwrap();
+        assert!(record.identity.matches(&restored));
+        assert!(!record.identity.matches(&original));
+        assert!(catalog.pending().unwrap().is_none());
+        assert_eq!(catalog.expired_trash(100, 8).unwrap()[0].id, "fixture");
+    }
+
+    #[test]
     fn extraction_migration_preserves_existing_keyword_content_tags_and_ids() {
         let directory = tempfile::tempdir().unwrap();
         let db = directory.path().join("metadata.db");
@@ -484,7 +958,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            3
+            5
         );
     }
 

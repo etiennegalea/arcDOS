@@ -2,6 +2,8 @@
 
 For a Proxmox VM, start with the [Cloudflare Access guide](cloudflare-tunnel.md). It covers testing with authentication disabled, signed Access-token validation, optional inference, and [backup and restore](backup-restore.md). Authentik is shelved.
 
+For prebuilt images and a downloadable deployment bundle, use [GitHub releases](releases.md). The bundle preserves the same tunnel, data and optional worker configuration while avoiding builds on the VM.
+
 The tunnel stack binds to loopback. Add `deploy/compose.testing.yml` explicitly to disable authentication and use separate synthetic test storage. Remove that overlay to enable your configured Cloudflare authentication.
 
 The development image runs in Linux containers. Build and run it with Docker Compose from the repository root.

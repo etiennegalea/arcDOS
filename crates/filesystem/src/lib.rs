@@ -136,6 +136,28 @@ impl Root {
         after: Option<&str>,
         limit: usize,
     ) -> io::Result<Vec<NamedEntry>> {
+        self.list_page(path, after, limit, false)
+            .map(|(page, _)| page)
+    }
+
+    /// Return one bounded page and the total supported children in this directory,
+    /// including children before the cursor. Counting does not retain extra entries.
+    pub fn list_counted(
+        &self,
+        path: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> io::Result<(Vec<NamedEntry>, u64)> {
+        self.list_page(path, after, limit, true)
+    }
+
+    fn list_page(
+        &self,
+        path: &str,
+        after: Option<&str>,
+        limit: usize,
+        count_all: bool,
+    ) -> io::Result<(Vec<NamedEntry>, u64)> {
         if !(1..=MAX_LIST_LIMIT).contains(&limit) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -147,19 +169,21 @@ impl Root {
         }
         let mut dir = Dir::new(self.open_dir(path, OFlags::RDONLY)?)?;
         let mut page = BTreeMap::<String, Entry>::new();
+        let mut total = 0;
         while let Some(item) = dir.read() {
             let item = item?;
             let Ok(name) = item.file_name().to_str() else {
                 continue;
             };
-            if !valid_name(name) || after.is_some_and(|after| name <= after) {
+            if !valid_name(name) {
                 continue;
             }
-            if page.len() == limit
-                && page
-                    .last_key_value()
-                    .is_some_and(|(last, _)| name >= last.as_str())
-            {
+            let skip = after.is_some_and(|after| name <= after)
+                || (page.len() == limit
+                    && page
+                        .last_key_value()
+                        .is_some_and(|(last, _)| name >= last.as_str()));
+            if skip && !count_all {
                 continue;
             }
             if !matches!(
@@ -169,16 +193,22 @@ impl Root {
                 continue;
             }
             if let Some(entry) = read_entry(&mut dir, name)? {
+                total += 1;
+                if skip {
+                    continue;
+                }
                 page.insert(name.to_owned(), entry);
                 if page.len() > limit {
                     page.pop_last();
                 }
             }
         }
-        Ok(page
-            .into_iter()
-            .map(|(name, entry)| NamedEntry { name, entry })
-            .collect())
+        Ok((
+            page.into_iter()
+                .map(|(name, entry)| NamedEntry { name, entry })
+                .collect(),
+            total,
+        ))
     }
 
     /// Visit supported children in directory order without retaining the listing.
@@ -294,6 +324,26 @@ impl Root {
         Ok(())
     }
 
+    /// Remove at most `limit` private staging entries without following links.
+    /// Returns true once the named tree has gone. This is for retired data only;
+    /// callers must remove it from the live catalog before starting cleanup.
+    pub fn remove_tree_step(&self, path: &str, limit: usize) -> io::Result<bool> {
+        if !(1..=1024).contains(&limit) {
+            return Err(invalid_path());
+        }
+        let (parent, name) = self.open_parent(path)?;
+        let mut budget = limit;
+        remove_tree_at(
+            &parent,
+            std::ffi::CString::new(name)
+                .map_err(|_| invalid_path())?
+                .as_c_str(),
+            self.directory.metadata()?.dev(),
+            &mut budget,
+            0,
+        )
+    }
+
     /// Sync a directory after a journaled change to its entries.
     pub fn sync_dir(&self, path: &str) -> io::Result<()> {
         self.open_dir(path, OFlags::RDONLY)?.sync_all()
@@ -354,6 +404,72 @@ impl Root {
         }
         Ok(file)
     }
+}
+
+fn remove_tree_at(
+    parent: &File,
+    name: &std::ffi::CStr,
+    device: u64,
+    budget: &mut usize,
+    depth: usize,
+) -> io::Result<bool> {
+    if *budget == 0 {
+        return Ok(false);
+    }
+    if depth > 256 {
+        return Err(io::Error::other("staging tree nesting limit exceeded"));
+    }
+    let before = match fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => stat,
+        Err(Errno::NOENT) => return Ok(true),
+        Err(error) => return Err(error.into()),
+    };
+    if before.st_dev != device {
+        return Err(Errno::XDEV.into());
+    }
+    if FileType::from_raw_mode(before.st_mode) == FileType::Directory {
+        let child: File = fs::openat2(
+            parent,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            CONFINED,
+        )?
+        .into();
+        let opened = child.metadata()?;
+        if opened.dev() != before.st_dev || opened.ino() != before.st_ino {
+            return Err(io::Error::other("staging directory changed"));
+        }
+        let mut entries = Dir::new(child.try_clone()?)?;
+        while let Some(item) = entries.read() {
+            let item = item?;
+            let name = item.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            if !remove_tree_at(&child, name, device, budget, depth + 1)? {
+                return Ok(false);
+            }
+        }
+        if *budget == 0 {
+            return Ok(false);
+        }
+        let current = fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if current.st_dev != opened.dev() || current.st_ino != opened.ino() {
+            return Err(io::Error::other("staging directory changed"));
+        }
+        match fs::unlinkat(parent, name, AtFlags::REMOVEDIR) {
+            Ok(()) => {}
+            Err(Errno::NOTEMPTY) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        // unlinkat never follows the final component, including invalid UTF-8
+        // names, symlinks, hard links, FIFOs, and other private staging entries.
+        fs::unlinkat(parent, name, AtFlags::empty())?;
+    }
+    *budget -= 1;
+    Ok(true)
 }
 
 /// Validate a single name before combining it with a trusted parent path.

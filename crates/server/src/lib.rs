@@ -7,7 +7,7 @@ use arcdos_protocol::{
     proto::arcdos::account::v1::{CheckRequest, CheckResponse},
 };
 use connectrpc::{Limits, RequestContext, Response, ServiceRequest, ServiceResult};
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 #[cfg(target_os = "linux")]
 mod auth;
@@ -109,6 +109,11 @@ fn base_app(web_dir: &Path) -> axum::Router {
 
     axum::Router::new()
         .route_service(procedure, connect)
+        .route(
+            "/",
+            axum::routing::get(|| async { axum::response::Redirect::temporary("/files") }),
+        )
+        .route_service("/files/{*folder}", ServeFile::new(web_dir.join("200.html")))
         .fallback_service(ServeDir::new(web_dir))
 }
 

@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file arcdos/search/v1/search.proto.
  */
 export const file_arcdos_search_v1_search: GenFile = /*@__PURE__*/
-  fileDesc("Ch1hcmNkb3Mvc2VhcmNoL3YxL3NlYXJjaC5wcm90bxIQYXJjZG9zLnNlYXJjaC52MSIyChJTZWFyY2hGaWxlc1JlcXVlc3QSDQoFcXVlcnkYASABKAkSDQoFbGltaXQYAiABKA0iTgoJU2VhcmNoSGl0EiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5EgwKBHBhdGgYAiABKAkSDAoEdGFncxgDIAMoCSJSChNTZWFyY2hGaWxlc1Jlc3BvbnNlEikKBGhpdHMYASADKAsyGy5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEhpdBIQCghoYXNfbW9yZRgCIAEoCCJLCg5TZXRUYWdzUmVxdWVzdBIQCghlbnRyeV9pZBgBIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgCIAEoCRIMCgR0YWdzGAMgAygJIh8KD1NldFRhZ3NSZXNwb25zZRIMCgR0YWdzGAEgAygJMr8BCg1TZWFyY2hTZXJ2aWNlElwKC1NlYXJjaEZpbGVzEiQuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWxlc1JlcXVlc3QaJS5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEZpbGVzUmVzcG9uc2UiABJQCgdTZXRUYWdzEiAuYXJjZG9zLnNlYXJjaC52MS5TZXRUYWdzUmVxdWVzdBohLmFyY2Rvcy5zZWFyY2gudjEuU2V0VGFnc1Jlc3BvbnNlIgBCFwoTaW8uYXJjZG9zLnNlYXJjaC52MVABYgZwcm90bzM", [file_arcdos_files_v1_files]);
+  fileDesc("Ch1hcmNkb3Mvc2VhcmNoL3YxL3NlYXJjaC5wcm90bxIQYXJjZG9zLnNlYXJjaC52MSJmChJTZWFyY2hGaWxlc1JlcXVlc3QSDQoFcXVlcnkYASABKAkSDQoFbGltaXQYAiABKA0SHQoQc2VtYW50aWNfZW5hYmxlZBgDIAEoCEgAiAEBQhMKEV9zZW1hbnRpY19lbmFibGVkIk4KCVNlYXJjaEhpdBIlCgVlbnRyeRgBIAEoCzIWLmFyY2Rvcy5maWxlcy52MS5FbnRyeRIMCgRwYXRoGAIgASgJEgwKBHRhZ3MYAyADKAkiUgoTU2VhcmNoRmlsZXNSZXNwb25zZRIpCgRoaXRzGAEgAygLMhsuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hIaXQSEAoIaGFzX21vcmUYAiABKAgiGgoYR2V0SW5kZXhpbmdTdGF0dXNSZXF1ZXN0Ip0BChlHZXRJbmRleGluZ1N0YXR1c1Jlc3BvbnNlEhAKCHNjYW5uaW5nGAEgASgIEhUKDXBlbmRpbmdfaXRlbXMYAiABKAQSFwoPY29tcGxldGVkX2l0ZW1zGAMgASgEEhMKC3RvdGFsX2l0ZW1zGAQgASgEEhcKD3NlbWFudGljX2FjdGl2ZRgFIAEoCBIQCghyZXRyeWluZxgGIAEoCCJLCg5TZXRUYWdzUmVxdWVzdBIQCghlbnRyeV9pZBgBIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgCIAEoCRIMCgR0YWdzGAMgAygJIh8KD1NldFRhZ3NSZXNwb25zZRIMCgR0YWdzGAEgAygJMq8CCg1TZWFyY2hTZXJ2aWNlElwKC1NlYXJjaEZpbGVzEiQuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWxlc1JlcXVlc3QaJS5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEZpbGVzUmVzcG9uc2UiABJuChFHZXRJbmRleGluZ1N0YXR1cxIqLmFyY2Rvcy5zZWFyY2gudjEuR2V0SW5kZXhpbmdTdGF0dXNSZXF1ZXN0GisuYXJjZG9zLnNlYXJjaC52MS5HZXRJbmRleGluZ1N0YXR1c1Jlc3BvbnNlIgASUAoHU2V0VGFncxIgLmFyY2Rvcy5zZWFyY2gudjEuU2V0VGFnc1JlcXVlc3QaIS5hcmNkb3Muc2VhcmNoLnYxLlNldFRhZ3NSZXNwb25zZSIAQhcKE2lvLmFyY2Rvcy5zZWFyY2gudjFQAWIGcHJvdG8z", [file_arcdos_files_v1_files]);
 
 /**
  * @generated from message arcdos.search.v1.SearchFilesRequest
@@ -31,6 +31,13 @@ export type SearchFilesRequest = Message<"arcdos.search.v1.SearchFilesRequest"> 
    * @generated from field: uint32 limit = 2;
    */
   limit: number;
+
+  /**
+   * Include semantic matches when available. Omit to keep the default enabled.
+   *
+   * @generated from field: optional bool semantic_enabled = 3;
+   */
+  semanticEnabled?: boolean | undefined;
 };
 
 /**
@@ -100,6 +107,75 @@ export const SearchFilesResponseSchema: GenMessage<SearchFilesResponse> = /*@__P
   messageDesc(file_arcdos_search_v1_search, 2);
 
 /**
+ * @generated from message arcdos.search.v1.GetIndexingStatusRequest
+ */
+export type GetIndexingStatusRequest = Message<"arcdos.search.v1.GetIndexingStatusRequest"> & {
+};
+
+/**
+ * Describes the message arcdos.search.v1.GetIndexingStatusRequest.
+ * Use `create(GetIndexingStatusRequestSchema)` to create a new message.
+ */
+export const GetIndexingStatusRequestSchema: GenMessage<GetIndexingStatusRequest> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 3);
+
+/**
+ * Cached progress for observed live items; polling does not scan storage.
+ *
+ * @generated from message arcdos.search.v1.GetIndexingStatusResponse
+ */
+export type GetIndexingStatusResponse = Message<"arcdos.search.v1.GetIndexingStatusResponse"> & {
+  /**
+   * True while the filesystem observer is discovering or reconciling items.
+   *
+   * @generated from field: bool scanning = 1;
+   */
+  scanning: boolean;
+
+  /**
+   * Observed live items awaiting content/metadata indexing, including retries.
+   *
+   * @generated from field: uint64 pending_items = 2;
+   */
+  pendingItems: bigint;
+
+  /**
+   * Observed live items whose current revision has completed indexing.
+   *
+   * @generated from field: uint64 completed_items = 3;
+   */
+  completedItems: bigint;
+
+  /**
+   * Total observed live items, not an estimate of undiscovered files.
+   *
+   * @generated from field: uint64 total_items = 4;
+   */
+  totalItems: bigint;
+
+  /**
+   * True while semantic indexing is active. This phase has no exact percentage.
+   *
+   * @generated from field: bool semantic_active = 5;
+   */
+  semanticActive: boolean;
+
+  /**
+   * True when indexing is waiting to retry after a failure.
+   *
+   * @generated from field: bool retrying = 6;
+   */
+  retrying: boolean;
+};
+
+/**
+ * Describes the message arcdos.search.v1.GetIndexingStatusResponse.
+ * Use `create(GetIndexingStatusResponseSchema)` to create a new message.
+ */
+export const GetIndexingStatusResponseSchema: GenMessage<GetIndexingStatusResponse> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 4);
+
+/**
  * @generated from message arcdos.search.v1.SetTagsRequest
  */
 export type SetTagsRequest = Message<"arcdos.search.v1.SetTagsRequest"> & {
@@ -130,7 +206,7 @@ export type SetTagsRequest = Message<"arcdos.search.v1.SetTagsRequest"> & {
  * Use `create(SetTagsRequestSchema)` to create a new message.
  */
 export const SetTagsRequestSchema: GenMessage<SetTagsRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_search_v1_search, 3);
+  messageDesc(file_arcdos_search_v1_search, 5);
 
 /**
  * @generated from message arcdos.search.v1.SetTagsResponse
@@ -149,7 +225,7 @@ export type SetTagsResponse = Message<"arcdos.search.v1.SetTagsResponse"> & {
  * Use `create(SetTagsResponseSchema)` to create a new message.
  */
 export const SetTagsResponseSchema: GenMessage<SetTagsResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_search_v1_search, 4);
+  messageDesc(file_arcdos_search_v1_search, 6);
 
 /**
  * SearchService queries and tags entries on the shared filesystem.
@@ -164,6 +240,14 @@ export const SearchService: GenService<{
     methodKind: "unary";
     input: typeof SearchFilesRequestSchema;
     output: typeof SearchFilesResponseSchema;
+  },
+  /**
+   * @generated from rpc arcdos.search.v1.SearchService.GetIndexingStatus
+   */
+  getIndexingStatus: {
+    methodKind: "unary";
+    input: typeof GetIndexingStatusRequestSchema;
+    output: typeof GetIndexingStatusResponseSchema;
   },
   /**
    * @generated from rpc arcdos.search.v1.SearchService.SetTags

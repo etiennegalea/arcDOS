@@ -4,6 +4,7 @@ import {
   BeginUploadResponseSchema, CommitUploadResponseSchema, EntryKind, EntrySchema,
   GetEntryResponseSchema, ListChangesResponseSchema, ListEntriesResponseSchema, UploadSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
+import { GetIndexingStatusResponseSchema } from '../src/lib/gen/arcdos/search/v1/search_pb';
 
 const sessionCookie = 'arcdos_fixture_session=synthetic-session';
 const fileName = 'uploaded.txt';
@@ -37,6 +38,11 @@ async function mockSignedIn(page: Page, baseURL: string, mode: 'cloudflare' | 'd
     authenticated = false;
     await route.fulfill({ body: '<!doctype html><title>Signed out of Access</title>', contentType: 'text/html' });
   });
+  await page.route('**/arcdos.search.v1.SearchService/GetIndexingStatus', (route) => route.fulfill(
+    authenticated ? wire(GetIndexingStatusResponseSchema) : {
+      status: 401, json: { code: 'unauthenticated', message: 'Expired test session' }
+    }
+  ));
   await page.route(/\/arcdos\.files\.v1\.(FileService|TransferService)\/[A-Za-z]+$/, async (route) => {
     const procedure = new URL(route.request().url()).pathname.split('/').at(-1);
     calls.push({ operation: route.request().method() + ' ' + procedure, headers: await route.request().allHeaders() });
@@ -107,7 +113,7 @@ test('uses Access cookies and same-origin request headers and signs out through 
     name: fileName, mimeType: 'text/plain', buffer: Buffer.from('abc')
   });
   await page.getByRole('button', { name: fileName, exact: true }).click();
-  const preview = page.getByRole('dialog', { name: fileName });
+  const preview = page.getByRole('complementary', { name: fileName });
   await expect(preview.getByLabel('File contents')).toHaveText('abc');
   await preview.getByRole('button', { name: 'Close preview' }).click();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -151,7 +157,7 @@ test('clears the workspace after a rejected bulk session', async ({ page, baseUR
   revokeBulk();
   await page.getByRole('button', { name: fileName, exact: true }).click();
   await expect(page.getByRole('button', { name: login })).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: fileName })).toHaveCount(0);
 });
 
 test('keeps development access behind an explicit server mode', async ({ page }) => {

@@ -65,6 +65,10 @@ Compose attaches the server to the private worker network automatically. No manu
 
 ### Validate M6.1
 
+The sparkle icon beside **Search files** toggles semantic search for the current workspace page. It starts on. Turn it off to use keyword-only search, then turn it back on to include related concepts again. Changing it reruns the current query and leaves indexing and worker services running. Reloading the page restores the on default.
+
+The bottom-left indexing indicator replaces the former "Shared filesystem" label. It shows observed document progress, scanning, semantic updates, or retry waits, and reads "Index up to date" when background work is idle. Scans and semantic work use an indeterminate bar when a reliable total is unavailable. The page polls cached server state while visible; leaving semantic search off does not pause indexing.
+
 1. Through the authenticated web UI, upload a small UTF-8 `orchard-notes.txt` containing: `Apple trees grow in the orchard. The branches produce ripe fruit in autumn.` Give background indexing time to catch up.
 2. Search for `growing food`. Neither search term appears in the fixture, so a returned fixture is evidence of a semantic match. Ranking quality is model-dependent; use several representative documents and queries when assessing usefulness. Existing keyword and semantic candidates appear together in the normal search results.
    Also search for `work` and `money`. The orchard fixture should be absent unless its filename, path, tags, or other indexed content independently match. This checks that the worker can reject unrelated queries as well as rank related ones.
@@ -80,7 +84,7 @@ Semantic-only results require cosine similarity of at least 0.30 before rank fus
 
 A real-model RPC regression also stored that sentence in TXT, PDF, DOCX, and XLSX fixtures. `fruit cultivation` found all four; `work` found none; `money` found only a separate payroll fixture. Keyword search remained available with the AI worker stopped. `growing food` found TXT/PDF/DOCX but missed the XLSX version after its sheet/header context changed the embedding, illustrating the cutoff's recall tradeoff.
 
-To disable semantic search later, stop the worker, remove the AI overlay from the function, and run the base stack with `up --detach --remove-orphans`. Keep the model/token files private for reuse. Removing the overlay returns the server to keyword-only search and does not remove shared files.
+To disable semantic search for the deployment rather than an individual search session, stop the worker, remove the AI overlay from the function, and run the base stack with `up --detach --remove-orphans`. Keep the model/token files private for reuse. Removing the overlay returns the server to keyword-only search and does not remove shared files.
 
 ## Prepare the worker
 

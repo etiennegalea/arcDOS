@@ -76,8 +76,13 @@ flowchart LR
     Revision --> Passages["Private extracted passages"]
     Revision --> FTS
     Jobs --> FTS["SQLite FTS5 keyword index"]
+    Jobs --> Progress["Cached counts, scan and retry state"]
+    Progress -->|"Protected indexing status RPC"| API
+    State --> Bin["Private rubbish bin: 30-day deadlines"]
+    Bin -->|"Journaled expiry and bounded deletion"| Purge["Restart-safe staged cleanup"]
     FTS -.->|"Optional first eight text chunks"| Worker["Private ONNX embedding worker"]
     Worker -.-> Embeddings["Versioned embedding database and vector index"]
+    Worker -.->|"Background activity"| Progress
     FTS --> Search["Keyword or hybrid ranking"]
     Embeddings -.-> Search
     Search --> Validate["Recheck live file IDs and revisions"]
@@ -137,6 +142,26 @@ flowchart TB
         </pre></div>
         <p>No Authentik or PostgreSQL service, inbound web ports, or Let's Encrypt HTTP challenge is needed. Back up both VM disks, settings, and tunnel credentials. Cloudflare terminates public TLS and can process proxied traffic. The disabled test mode can run through an SSH forward before connecting the tunnel.</p>
       </section>
+      <section aria-labelledby="releases">
+        <h2 id="releases">5. Build and release</h2>
+        <p>Pull requests and main run CI. Version tags use the same checks before publishing. Manual release runs stop at reviewable artifacts.</p>
+        <div class="diagram"><pre class="mermaid">
+flowchart LR
+    Source["Pull request or main"] --> CI["Shared CI: schema, Rust, web, workers, browser, Android, bundle"]
+    Tag["Version tag on main"] --> Gate["Validate version and commit"]
+    Manual["Manual dry run"] --> Gate
+    Gate --> CI
+    CI --> Build["Build and smoke-test three amd64 images: read-only token"]
+    Build --> Artifacts["Exact tested images and deployment bundle"]
+    Artifacts --> Guard{"Version tag?"}
+    Guard -->|"Yes"| Publish["Separate publishing job: package and release write token"]
+    Publish --> Registry["GitHub Container Registry"]
+    Publish --> Release["GitHub Release: bundle, checksums, image digests"]
+    Registry --> Upgrade["Operator verifies, backs up and upgrades VM"]
+    Release --> Upgrade
+    Guard -->|"No"| Review["Download workflow artifacts for review"]
+        </pre></div>
+      </section>
     </main>
     <script type="module">
       const status = document.getElementById('render-status');
@@ -145,7 +170,7 @@ flowchart TB
         const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.esm.min.mjs');
         mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral' });
         await mermaid.run({ querySelector: '.mermaid' });
-        status.textContent = 'Four diagrams rendered with Mermaid 12.4.1. Scroll wide diagrams horizontally on smaller screens.';
+        status.textContent = 'Five diagrams rendered with Mermaid 12.4.1. Scroll wide diagrams horizontally on smaller screens.';
       } catch (error) {
         for (const { element, text } of sources) {
           element.removeAttribute('data-processed');

@@ -9,9 +9,18 @@ Use the generated clients for `arcdos.files.v1.FileService` and `arcdos.files.v1
 - Call `GetEntry` with an empty request to get the root ID and revision. Use `ListEntries` with an empty parent ID to list the root.
 - Use the returned IDs to fetch metadata or address a mutation. Use the returned revision as the mutation precondition. To rename an entry, use `MoveEntry` with its current parent ID and a new name.
 - Use `next_page_token` to continue the same listing. The default page size is 100 and the maximum is 500. Restart the listing if a directory change invalidates its token.
+- `ListEntries` and `ListTrash` include optional `total_entries`: all supported children in that listing, including entries before or after the current page. It does not recursively count descendants. The workspace shows this total at bottom right and appends the selected count in parentheses.
 - `CopyEntry` copies a regular file. Directory moves and trash operations preserve descendant IDs. Use `ListTrash` to discover trashed entries and `RestoreEntry` to return them to their original parent and name.
 - A stale revision returns Connect `aborted`. An occupied destination returns `already_exists` and leaves both objects intact. Refresh metadata before retrying.
 - Persist the `next_sequence` from `ListChanges` and send it as `after_sequence` on the next call. This journal records ArcDOS mutations and observed external changes. Listings and metadata reads consult the live filesystem. [Keyword search and indexing](search-v1.md)
+
+## Rubbish bin
+
+The **Rubbish bin** uses `TrashEntry`, `ListTrash`, and `RestoreEntry`. Items remain restorable for 30 days from the time they were moved into the bin. Source modification times do not set the deadline. The server persists deadlines and resumes background cleanup after a restart. Restoring an item before cleanup removes it from the expiry queue; trashing it again starts a new 30-day period.
+
+Expired items are permanently removed. Cleanup first moves an expired item into private staging and records its removal, then deletes staged contents in bounded background steps through confined filesystem handles. An interrupted purge resumes after restart. Legacy bin items without a recorded deadline receive a persisted 30-day grace period when this version first sees them.
+
+Expiry is checked on startup and roughly once a minute while the server runs. Blocked items keep their original deadline and receive an individual retry delay, allowing other expired items to proceed. Deletion refuses foreign-device mounts and trees deeper than 256 levels rather than crossing confinement limits. A rollback is persisted before returning an unexpired staged item to the bin, so interruption does not make it unrestorable.
 
 ## Download
 

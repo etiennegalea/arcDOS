@@ -14,6 +14,23 @@ use rustix::{fs as sys_fs, io::Errno};
 use tempfile::{tempdir, tempdir_in};
 
 #[test]
+fn counted_pages_report_all_supported_children_not_just_the_page() {
+    let temp = tempdir().unwrap();
+    let root = Root::open(temp.path()).unwrap();
+    fs::write(temp.path().join("a.txt"), b"fixture").unwrap();
+    fs::write(temp.path().join("b.txt"), b"fixture").unwrap();
+    fs::create_dir(temp.path().join("c-folder")).unwrap();
+    symlink("a.txt", temp.path().join("hidden-link")).unwrap();
+    let (first, total) = root.list_counted("", None, 1).unwrap();
+    assert_eq!(first[0].name, "a.txt");
+    assert_eq!(total, 3);
+    let (next, total) = root.list_counted("", Some("a.txt"), 1).unwrap();
+    assert_eq!(next[0].name, "b.txt");
+    assert_eq!(total, 3);
+    assert_eq!(root.list("", None, 1).unwrap(), first);
+}
+
+#[test]
 fn rejects_absolute_paths_and_traversal() {
     let temp = tempdir().unwrap();
     let base = temp.path().join("data");

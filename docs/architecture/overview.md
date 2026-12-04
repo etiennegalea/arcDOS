@@ -17,7 +17,7 @@ The Rust server serves both the static site and RPC from one origin. A browser c
 
 The M2 Linux file API uses the filesystem as the source of truth. A private SQLite WAL catalog maps relative locations to opaque IDs, records mutation intents, and assigns durable change sequence numbers. Connect handles structured operations. Separate HTTP routes stream uploads and downloads.
 
-The M3 workspace at `/files/` loads paged file metadata, renders virtual list and grid views, and uses the HTTP routes for transfers and previews. Browser history stores the active collection and folder ID. The browser checks the server change journal while the page is visible.
+The workspace opens at `/files`; folder routes use `/files/{opaque-folder-id}` and survive renames. The former status page lives at `/status/`. Paged metadata supplies exact folder totals, and virtual list/grid views retain bounded rendering. Single clicks open a nonmodal details and preview drawer on the right; double clicks or Enter open folders. Background drag selection and existing keyboard/checkbox controls update the selected count. The browser checks the server change journal and cached indexing progress while visible.
 
 Authentication now uses Cloudflare Access directly. With `ARCDOS_AUTH_ENABLED=true`, Axum validates the signed Access assertion's RS256 signature, issuer, audience, expiry, not-before time, subject, and email on every protected request. Signing keys refresh from the configured team endpoint and are cached locally. Cloudflare owns login, browser cookies, and logout; ArcDOS creates no additional login session. Writes require the configured same-origin and a custom request header. With authentication disabled and a data root configured, the workspace opens directly for testing. Authentik is shelved behind a non-default Rust feature. [Testing and Cloudflare setup](../deployment/cloudflare-tunnel.md)
 
@@ -32,6 +32,8 @@ Document extraction does not expand the current semantic coverage: embeddings st
 Future inference can propose file changes for user approval. The server owns validation, execution, and auditing.
 
 The retained M8 Android app uses generated Connect bindings and a Room change journal. Its former Authentik login is shelved and cannot authenticate against the main Cloudflare-only server. Native Cloudflare Access login is deferred. [Android status](../android.md)
+
+GitHub Actions runs the shared CI checks on pull requests, `main`, and release candidates. Version tags build and smoke-test Linux amd64 images with read-only permissions, then promote the exact tested images through a separate publishing job. GitHub Releases carry an image-only deployment bundle, checksums and immutable image references. Manual runs validate without publishing. VM upgrades remain an operator action. [Release pipeline](../deployment/releases.md)
 
 ## Architecture diagrams
 

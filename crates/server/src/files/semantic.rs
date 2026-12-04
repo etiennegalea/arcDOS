@@ -16,6 +16,7 @@ use tokio::{
 };
 
 use super::ai_client::{AiClient, AiError, EmbeddingModel, Embeddings};
+use super::progress::IndexingProgress;
 
 const PAGE: usize = 64;
 const CHUNK_CHARS: usize = 1024;
@@ -72,12 +73,14 @@ pub(super) struct SemanticIndex {
 }
 
 impl SemanticIndex {
-    pub fn start(data_root: &Path, worker: AiClient) -> Self {
+    pub fn start(data_root: &Path, worker: AiClient, progress: IndexingProgress) -> Self {
         let current = Current::default();
+        progress.semantic(true, false);
         let task = tokio::spawn(run(
             data_root.join("state"),
             worker.clone(),
             current.clone(),
+            progress,
         ));
         Self {
             worker,
@@ -132,22 +135,35 @@ impl Drop for SemanticIndex {
     }
 }
 
-async fn run(state: PathBuf, worker: AiClient, current: Current) {
+async fn run(state: PathBuf, worker: AiClient, current: Current, progress: IndexingProgress) {
     loop {
-        if let Err(error) = maintain(&state, &worker, &current).await {
+        if let Err(error) = maintain(&state, &worker, &current, &progress).await {
+            progress.semantic(true, true);
             tracing::debug!(%error, "semantic indexing will retry");
         }
         sleep(RETRY).await;
     }
 }
 
-async fn maintain(state: &Path, worker: &AiClient, current: &Current) -> Result<()> {
+async fn maintain(
+    state: &Path,
+    worker: &AiClient,
+    current: &Current,
+    progress: &IndexingProgress,
+) -> Result<()> {
     let mut model = worker.health().await?;
+    progress.semantic(true, false);
     let mut db = open(state.to_path_buf(), &model).await?;
     publish(&db, current).await?;
     let mut health_at = Instant::now() + MODEL_POLL;
     let mut publish_at = Instant::now() + SNAPSHOT_INTERVAL;
     let mut dirty = false;
+    // Keep retries visible until a complete subsequent pass has succeeded.
+    // A failed job can sit behind the scan cursor, so a later empty page alone
+    // must not report the index as complete.
+    let mut pass_failed = false;
+    let mut previous_pass_failed = false;
+    let mut pass_generation = progress.document_generation();
     loop {
         if Instant::now() >= health_at {
             let reported = worker.health().await?;
@@ -161,7 +177,13 @@ async fn maintain(state: &Path, worker: &AiClient, current: &Current) -> Result<
             }
             health_at = Instant::now() + MODEL_POLL;
         }
-        let (job, pruned, idle) = with_db(&db, IndexDb::next).await?;
+        let generation = progress.document_generation();
+        let (starting_pass, (job, pruned, idle)) =
+            with_db(&db, |db| Ok((db.after.is_empty(), db.next()?))).await?;
+        if starting_pass {
+            pass_generation = generation;
+        }
+        let had_job = job.is_some();
         dirty |= pruned;
         let mut wait = if idle {
             Duration::from_secs(2)
@@ -169,6 +191,7 @@ async fn maintain(state: &Path, worker: &AiClient, current: &Current) -> Result<
             Duration::from_millis(150)
         };
         if let Some(job) = job {
+            progress.semantic(true, pass_failed || previous_pass_failed);
             match worker.embed(&job.texts).await {
                 Ok(embeddings) => {
                     if !same_model(&model.model, model.dimensions, &embeddings, job.texts.len()) {
@@ -177,6 +200,7 @@ async fn maintain(state: &Path, worker: &AiClient, current: &Current) -> Result<
                     dirty |= with_db(&db, move |db| db.save(job, embeddings.vectors)).await?;
                 }
                 Err(error) => {
+                    pass_failed = true;
                     tracing::debug!(%error, "document embedding will retry on the next scan");
                     wait = RETRY;
                 }
@@ -187,6 +211,15 @@ async fn maintain(state: &Path, worker: &AiClient, current: &Current) -> Result<
             publish_at = Instant::now() + SNAPSHOT_INTERVAL;
             dirty = false;
         }
+        if idle {
+            previous_pass_failed = pass_failed;
+            pass_failed = false;
+        }
+        let retrying = pass_failed || previous_pass_failed;
+        if idle && !retrying {
+            progress.semantic_pass_complete(pass_generation);
+        }
+        progress.semantic(had_job || dirty || retrying, retrying);
         sleep(wait).await;
     }
 }

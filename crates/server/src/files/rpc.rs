@@ -33,6 +33,7 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
         service::TRANSFER_SERVICE_COMMIT_UPLOAD_SPEC.procedure,
         service::TRANSFER_SERVICE_CANCEL_UPLOAD_SPEC.procedure,
         search_service::SEARCH_SERVICE_SEARCH_FILES_SPEC.procedure,
+        search_service::SEARCH_SERVICE_GET_INDEXING_STATUS_SPEC.procedure,
         search_service::SEARCH_SERVICE_SET_TAGS_SPEC.procedure,
     ];
     let connect = service::FileServiceExt::register(api.clone(), connectrpc::Router::new());
@@ -70,14 +71,16 @@ impl search_service::SearchService for FileApi {
         };
         let expression = index::search_expression(&request.query)?;
         let candidates = match &self.semantic {
-            Some(index) if !expression.is_empty() => tokio::time::timeout(
-                Duration::from_secs(1),
-                index.candidates(request.query, 2 * (limit + 1)),
-            )
-            .await
-            .ok()
-            .and_then(std::result::Result::ok)
-            .unwrap_or_default(),
+            Some(index) if request.semantic_enabled.unwrap_or(true) && !expression.is_empty() => {
+                tokio::time::timeout(
+                    Duration::from_secs(1),
+                    index.candidates(request.query, 2 * (limit + 1)),
+                )
+                .await
+                .ok()
+                .and_then(std::result::Result::ok)
+                .unwrap_or_default()
+            }
             _ => Vec::new(),
         };
         let (hits, has_more) = self
@@ -107,6 +110,23 @@ impl search_service::SearchService for FileApi {
                 })
                 .collect(),
             has_more,
+            ..Default::default()
+        })
+    }
+
+    async fn get_indexing_status(
+        &self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, search_pb::GetIndexingStatusRequest>,
+    ) -> ServiceResult<search_pb::GetIndexingStatusResponse> {
+        let progress = self.indexing.snapshot();
+        Response::ok(search_pb::GetIndexingStatusResponse {
+            scanning: progress.scanning,
+            pending_items: progress.pending_items,
+            completed_items: progress.completed_items,
+            total_items: progress.total_items,
+            semantic_active: progress.semantic_active,
+            retrying: progress.retrying,
             ..Default::default()
         })
     }
@@ -184,6 +204,7 @@ impl service::FileService for FileApi {
         Response::ok(pb::ListEntriesResponse {
             entries: page.entries.into_iter().map(to_entry).collect(),
             next_page_token: page.next,
+            total_entries: Some(page.total),
             ..Default::default()
         })
     }
@@ -301,6 +322,7 @@ impl service::FileService for FileApi {
         Response::ok(pb::ListTrashResponse {
             entries: page.entries.into_iter().map(to_entry).collect(),
             next_page_token: page.next,
+            total_entries: Some(page.total),
             ..Default::default()
         })
     }

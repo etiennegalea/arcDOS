@@ -52,6 +52,7 @@ impl Resource {
 pub(super) struct Page {
     pub entries: Vec<Resource>,
     pub next: String,
+    pub total: u64,
 }
 
 pub(super) struct SearchHit {
@@ -67,6 +68,24 @@ pub(super) struct CopyJob {
     parent_revision: String,
     name: String,
     stage: StagedCopy,
+}
+
+pub(super) struct PurgeJob {
+    root: Arc<Root>,
+    name: String,
+    identity: Identity,
+}
+
+impl PurgeJob {
+    pub fn step(&self) -> Result<bool> {
+        match self.root.metadata(&self.name) {
+            Ok(entry) if self.identity.matches_after_rename(&entry) => {}
+            Ok(_) => return Err(Error::Stale),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+            Err(error) => return Err(error.into()),
+        }
+        Ok(self.root.remove_tree_step(&self.name, 128)?)
+    }
 }
 
 struct StagedCopy {
@@ -191,7 +210,7 @@ impl Store {
     ) -> Result<Page> {
         let limit = page_limit(size)?;
         let cursor = decode_cursor(token, parent_id, dir_revision)?;
-        let mut entries = self.root(location.area).list(
+        let (mut entries, total) = self.root(location.area).list_counted(
             &location.path,
             cursor.as_ref().map(|cursor| cursor.after.as_str()),
             limit + 1,
@@ -221,7 +240,11 @@ impl Store {
             .zip(page)
             .map(|(record, (_, entry))| resource(record, entry, parent_id.to_owned()))
             .collect();
-        Ok(Page { entries, next })
+        Ok(Page {
+            entries,
+            next,
+            total,
+        })
     }
 
     pub fn changes(&self, after: u64, size: u32) -> Result<Vec<Change>> {
@@ -356,6 +379,10 @@ impl Store {
 
     pub fn schedule_extraction(&self) -> Result<()> {
         index::schedule_extraction(self.catalog.connection())
+    }
+
+    pub fn indexing_progress(&self) -> Result<(u64, u64, bool)> {
+        index::progress(self.catalog.connection())
     }
 
     pub fn write_index_batch(&self, documents: Vec<(Job, Option<Document>)>) -> Result<()> {
@@ -502,6 +529,7 @@ impl Store {
             origin: Some(Origin {
                 parent_id: source.parent_id,
                 name: source.name,
+                trashed_at: Some(super::catalog::unix_seconds()),
             }),
             upload_id: None,
         })
@@ -526,6 +554,87 @@ impl Store {
             origin: None,
             upload_id: None,
         })
+    }
+
+    pub fn prepare_expired_trash(&self, now: i64) -> Result<bool> {
+        // Expiry is derived from the durable trash timestamp, never source mtime.
+        // A bounded batch of renames releases the Store lock before tree removal.
+        let expired = self.catalog.expired_trash(now, 8)?;
+        let more = expired.len() == 8;
+        for record in expired {
+            let entry = match self.optional_metadata(&record.location) {
+                Ok(Some(entry)) => entry,
+                Ok(None) => {
+                    self.catalog.remove_missing(&record.location)?;
+                    continue;
+                }
+                Err(error) => {
+                    self.catalog
+                        .retry_trash(&record.id, now.saturating_add(60))?;
+                    tracing::warn!(id = %record.id, %error, "rubbish-bin item expiry will retry");
+                    continue;
+                }
+            };
+            if !record.identity.matches(&entry) {
+                self.catalog
+                    .retry_trash(&record.id, now.saturating_add(60))?;
+                tracing::warn!(id = %record.id, "changed rubbish-bin item expiry will retry");
+                continue;
+            }
+            let intent = Intent {
+                id: record.id,
+                from: record.location,
+                to: Location::new(Area::Stage, format!("purge-{}", new_id())),
+                identity: Identity::new(&entry),
+                action: Action::Removed,
+                origin: None,
+                upload_id: None,
+            };
+            if !self.catalog.begin_expired_purge(&intent, now)? {
+                continue;
+            }
+            if let Err(error) = self
+                .trash
+                .rename(&intent.from.path, &self.stage, &intent.to.path)
+            {
+                self.recover()?;
+                self.catalog
+                    .retry_trash(&intent.id, now.saturating_add(60))?;
+                tracing::warn!(id = %intent.id, %error, "rubbish-bin item staging will retry");
+                continue;
+            }
+            self.recover()?;
+        }
+        Ok(more)
+    }
+
+    pub fn next_purge_job(&self) -> Result<Option<PurgeJob>> {
+        Ok(self
+            .catalog
+            .purge_jobs(super::catalog::unix_seconds(), 1)?
+            .into_iter()
+            .next()
+            .map(|(name, identity)| PurgeJob {
+                root: self.stage.clone(),
+                name,
+                identity,
+            }))
+    }
+
+    pub fn retry_purge_job(&self, job: &PurgeJob) -> Result<()> {
+        self.catalog
+            .retry_purge(&job.name, super::catalog::unix_seconds().saturating_add(60))
+    }
+
+    pub fn finish_purge_job(&self, job: &PurgeJob) -> Result<()> {
+        match self.stage.metadata(&job.name) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.stage.sync_dir("")?;
+                self.catalog.finish_purge(&job.name)
+            }
+            Err(error) => Err(error.into()),
+            Ok(_) => Err(Error::Conflict("rubbish-bin cleanup is incomplete")),
+        }
     }
 
     pub fn upload_target(
@@ -668,6 +777,9 @@ impl Store {
         let Some(intent) = self.catalog.pending()? else {
             return Ok(());
         };
+        if self.catalog.purge_rollback()? {
+            return self.recover_purge_rollback(&intent);
+        }
         if let Some(entry) = self.optional_metadata(&intent.from)? {
             if !intent.identity.matches(&entry) {
                 return Err(Error::Inconsistent);
@@ -682,19 +794,65 @@ impl Store {
             .optional_metadata(&intent.to)?
             .filter(|entry| intent.identity.matches_after_rename(entry))
             .ok_or(Error::Inconsistent)?;
+        if intent.is_purge()
+            && !self
+                .catalog
+                .purge_allowed(&intent, super::catalog::unix_seconds())?
+        {
+            // A backwards clock adjustment must not shorten retention. Put an
+            // unexpired staged item back before exposing normal operation again.
+            self.catalog.begin_purge_rollback()?;
+            return self.recover_purge_rollback(&intent);
+        }
         self.sync_parent(&intent.from)?;
         self.sync_parent(&intent.to)?;
         self.catalog.finish(&intent, &entry)?;
         Ok(())
     }
 
+    fn recover_purge_rollback(&self, intent: &Intent) -> Result<()> {
+        if !intent.is_purge() {
+            return Err(Error::Inconsistent);
+        }
+        let entry = match self.optional_metadata(&intent.from)? {
+            Some(entry) => {
+                if self.optional_metadata(&intent.to)?.is_some() {
+                    return Err(Error::Inconsistent);
+                }
+                entry
+            }
+            None => {
+                let staged = self.metadata(&intent.to)?;
+                if !intent.identity.matches_after_rename(&staged) {
+                    return Err(Error::Inconsistent);
+                }
+                self.stage
+                    .rename(&intent.to.path, &self.trash, &intent.from.path)?;
+                self.metadata(&intent.from)?
+            }
+        };
+        // The durable rollback phase permits rename-induced ctime changes even
+        // without birth times. Refresh identity and clear the intent atomically.
+        if !intent.identity.matches_after_rename(&entry) {
+            return Err(Error::Inconsistent);
+        }
+        self.sync_parent(&intent.from)?;
+        self.sync_parent(&intent.to)?;
+        self.catalog.finish_purge_rollback(intent, &entry)
+    }
+
     fn clean_stage(&self) -> Result<()> {
+        let mut after = None;
         loop {
-            let entries = self.stage.list("", None, MAX_PAGE_SIZE)?;
+            let entries = self.stage.list("", after.as_deref(), MAX_PAGE_SIZE)?;
             if entries.is_empty() {
                 break;
             }
+            after = entries.last().map(|entry| entry.name.clone());
             for named in entries {
+                if self.catalog.has_purge_job(&named.name)? {
+                    continue;
+                }
                 self.remove_staged(&named.name, named.entry.kind)?;
             }
         }
@@ -846,6 +1004,10 @@ fn private_directory(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "retention_tests.rs"]
+mod retention_tests;
 
 #[cfg(test)]
 mod tests {

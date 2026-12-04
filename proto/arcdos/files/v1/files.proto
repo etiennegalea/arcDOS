@@ -66,6 +66,9 @@ message ListEntriesResponse {
   repeated Entry entries = 1;
   // Present when more entries can be requested for the same parent.
   string next_page_token = 2;
+  // Total eligible entries in the parent, including entries outside this page.
+  // Absent only when talking to an older server that does not report totals.
+  optional uint64 total_entries = 3;
 }
 
 message CreateDirectoryRequest {
@@ -131,6 +134,9 @@ message ListTrashRequest {
 message ListTrashResponse {
   repeated Entry entries = 1;
   string next_page_token = 2;
+  // Total eligible entries in the rubbish bin, including later pages.
+  // Absent only when talking to an older server that does not report totals.
+  optional uint64 total_entries = 3;
 }
 
 enum ChangeKind {

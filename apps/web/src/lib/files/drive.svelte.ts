@@ -14,12 +14,18 @@ const MAX_RECENT = 60;
 const MAX_FAVORITES = 250;
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-export function locationFrom(url: { searchParams: Pick<URLSearchParams, 'get'> }): Location {
+export function locationFrom(url: { pathname?: string; searchParams: Pick<URLSearchParams, 'get'> }): Location {
   const view = url.searchParams.get('view');
   if (view === 'recent' || view === 'favorites' || view === 'trash') {
     return { section: view, folderId: '' };
   }
-  return { section: 'files', folderId: url.searchParams.get('folder') ?? '' };
+  const folder = /^\/files\/([^/]+)\/?$/.exec(url.pathname ?? '');
+  let folderId = url.searchParams.get('folder') ?? '';
+  if (folder) {
+    try { folderId = decodeURIComponent(folder[1]); }
+    catch { folderId = ''; }
+  }
+  return { section: 'files', folderId };
 }
 
 export function viewEntries(entries: Entry[], filter: string, sort: Sort, section: Section): Entry[] {
@@ -56,6 +62,8 @@ export class Drive {
   folder = $state.raw<Entry | null>(null);
   breadcrumbs = $state.raw<Entry[]>([]);
   next = $state('');
+  total = $state(0n);
+  totalKnown = $state(false);
   loading = $state(false);
   loadingMore = $state(false);
   connecting = $state(false);
@@ -193,6 +201,8 @@ export class Drive {
     this.breadcrumbs = [];
     this.entries = [];
     this.next = '';
+    this.total = 0n;
+    this.totalKnown = false;
     this.error = '';
     this.moreError = '';
     this.authError = '';
@@ -221,6 +231,8 @@ export class Drive {
       this.folder = null;
       this.breadcrumbs = [];
       this.next = '';
+      this.total = 0n;
+      this.totalKnown = false;
     }
     const options = rpcOptions(request.signal);
     try {
@@ -234,17 +246,23 @@ export class Drive {
         this.breadcrumbs = trail;
         this.entries = page.entries;
         this.next = page.nextPageToken;
+        this.total = page.totalEntries ?? BigInt(page.entries.length);
+        this.totalKnown = page.totalEntries !== undefined || !page.nextPageToken;
       } else if (location.section === 'trash') {
         const page = await client.files.listTrash({ pageSize: PAGE_SIZE }, options);
         if (request.signal.aborted) return;
         this.entries = page.entries;
         this.next = page.nextPageToken;
+        this.total = page.totalEntries ?? BigInt(page.entries.length);
+        this.totalKnown = page.totalEntries !== undefined || !page.nextPageToken;
       } else {
         const ids = location.section === 'favorites' ? this.favorites : this.recent;
         const entries = await getKnownEntries(client, ids, request.signal);
         if (request.signal.aborted) return;
         this.entries = entries;
         this.next = '';
+        this.total = BigInt(entries.length);
+        this.totalKnown = true;
       }
     } catch (error) {
       if (!request.signal.aborted) this.error = fileError(error);
@@ -275,6 +293,8 @@ export class Drive {
       if (page.nextPageToken === token) throw new Error('The server returned the same page cursor.');
       this.entries = [...this.entries, ...page.entries];
       this.next = page.nextPageToken;
+      this.total = page.totalEntries ?? BigInt(this.entries.length);
+      this.totalKnown = page.totalEntries !== undefined || !page.nextPageToken;
     } catch (error) {
       if (!navigation.signal.aborted) this.moreError = fileError(error);
     } finally {

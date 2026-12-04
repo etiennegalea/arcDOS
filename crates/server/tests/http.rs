@@ -73,15 +73,26 @@ async fn rejects_oversized_health_requests() {
 }
 
 #[tokio::test]
-async fn serves_the_static_index_and_returns_not_found_for_missing_assets() {
+async fn redirects_home_serves_folder_routes_and_preserves_asset_not_found() {
     let web_dir = tempdir().unwrap();
     let index = "<!doctype html><title>ArcDOS</title>";
-    fs::write(web_dir.path().join("index.html"), index).unwrap();
+    fs::write(web_dir.path().join("200.html"), index).unwrap();
     let app = arcdos_server::app(web_dir.path());
 
     let response = app
         .clone()
         .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(response.headers()["location"], "/files");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/files/opaque-folder-id")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);

@@ -70,6 +70,10 @@ Run ONNX inference in a separate, resource-limited process. The worker accepts b
 
 Enabling the worker adds semantic candidates to the existing Connect search and combines the keyword and semantic orderings with reciprocal rank fusion. Require cosine similarity of at least 0.30 before fusion so weak nearest neighbors do not become matches merely because they rank first in a small corpus. The cutoff is calibrated for the pinned MiniLM model and does not apply to keyword candidates. A short inference budget and a keyword fallback keep search usable during worker restarts or failures. Background indexing never waits for inference while holding the file store lock. [Local AI setup](../deployment/local-ai.md) · [Reqwest client configuration](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html)
 
+Allow callers to suppress semantic retrieval per request with the optional `semantic_enabled` Protobuf field. Omission retains semantic search for existing clients. An explicit false bypasses query embedding and semantic lookup, while extraction, background indexing, and keyword search stay independent. The browser exposes this as an accessible icon toggle that starts on and refreshes the current query.
+
+Expose background indexing progress through an authenticated Connect snapshot maintained by the indexers. Browser polls read cached counters and phase flags without scanning the catalog or triggering inference. Show known document counts as progress, and scans, semantic work, and retry waits as indeterminate phases. Per-request semantic preferences do not pause background indexing.
+
 ## ADR 010 · Terminate production HTTPS in Traefik
 
 **Status** Accepted
@@ -119,3 +123,21 @@ Use the extracted text for keyword search without requiring a model. If semantic
 Include the derived content hash in private embedding identity and validate it before saving embeddings or returning semantic hits. An extractor upgrade can change text without changing the source file's revision. Bump the private embedding format version for this change so existing vectors rebuild once.
 
 This private HTTP interface carries bounded file contents, following the existing file-transfer boundary. Public typed application calls remain Connect RPC, and search continues to return files. Passage citations and public schema changes need a separate increment. [Document extraction setup](../deployment/document-extraction.md) · [Search behavior](../api/search-v1.md)
+
+## ADR 016 · Route folders and retain rubbish for 30 days
+
+**Status** Accepted
+
+Make `/files` the landing page and use opaque folder IDs in `/files/{id}` routes so links survive renames and do not become filesystem paths. Serve the static app shell for folder deep links; keep missing assets as 404s and status at `/status/`. A shared workspace layout retains search preferences across folder navigation. Single-click inspection uses a right-side details drawer; double-click or Enter navigates folders. Selection supports a background marquee without replacing native item drag-to-move.
+
+Keep exact supported-child totals separate from paged entries. Return them as additive optional listing fields. Reuse the confined directory scan and retain bounded page memory.
+
+Extend the existing trash/restore mechanism with persisted 30-day deadlines set when an item enters the rubbish bin. Give legacy items a fresh persisted grace period. Expiry uses restart-safe staging and removal records before bounded physical cleanup outside the catalog lock. Never follow symlinks or cross a nested mount during purge, and never expire restored/live items. [Rubbish bin behavior](../api/files-v1.md#rubbish-bin)
+
+## ADR 017 · Publish tested container images and deployment bundles through GitHub
+
+**Status** Accepted
+
+Reuse the pull-request CI workflow as a release gate. Release only strict version tags; manual runs validate without publishing. Build and smoke-test the Linux amd64 server, semantic worker and extraction worker with read-only repository permissions, then transfer those exact images to a separate publishing job. Limit registry and release write credentials to that job. Use the repository's automatic GitHub token, pinned action commits, version tags, stable-only `latest`, and an image digest manifest.
+
+Attach an allowlisted, reproducible deployment bundle and checksums to the GitHub Release. Convert copies of the existing tunnel and worker Compose files to image-only deployment, preserving source-based development builds. Keep credentials, shared files and models outside release assets. Publishing never connects to the VM; operators verify, back up and explicitly upgrade their stack. [Release procedure](../deployment/releases.md)

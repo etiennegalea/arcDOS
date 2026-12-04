@@ -4,6 +4,7 @@ mod extract_client;
 mod http;
 mod index;
 mod observer;
+mod progress;
 mod rpc;
 mod semantic;
 mod store;
@@ -112,6 +113,7 @@ pub(super) struct FileApi {
     store: Arc<Mutex<Store>>,
     uploads: Uploads,
     semantic: Option<semantic::SemanticIndex>,
+    indexing: progress::IndexingProgress,
     _observer: observer::Observer,
 }
 
@@ -158,11 +160,19 @@ fn router_with_worker(
             tracing::warn!(%error, "Document extraction disabled");
             None
         });
-    let observer = observer::Observer::start(data_root.join("files"), store.clone(), extractor)?;
+    let indexing = progress::IndexingProgress::new();
+    let observer = observer::Observer::start(
+        data_root.join("files"),
+        store.clone(),
+        extractor,
+        indexing.clone(),
+    )?;
     let api = Arc::new(FileApi {
         store,
         uploads,
-        semantic: worker.map(|worker| semantic::SemanticIndex::start(&data_root, worker)),
+        semantic: worker
+            .map(|worker| semantic::SemanticIndex::start(&data_root, worker, indexing.clone())),
+        indexing,
         _observer: observer,
     });
     Ok(rpc::router(api.clone()).merge(http::router(api)))

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { SvelteMap } from 'svelte/reactivity';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import Icon from './Icon.svelte';
 
@@ -11,6 +11,8 @@
     selected: ReadonlySet<string>;
     favorites: ReadonlySet<string>;
     onOpen: (entry: Entry) => void;
+    onInspect?: (entry: Entry) => void;
+    onSelectionChange?: (ids: ReadonlySet<string>) => void;
     onSelect: (entry: Entry, event: MouseEvent | KeyboardEvent) => void;
     onFavorite: (entry: Entry) => void;
     onMoveDrop: (target: Entry, ids: string[]) => void;
@@ -27,7 +29,7 @@
   let {
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
-    readOnly = false, autoLoad = true, loadThumbnail
+    readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange
   }: Props = $props();
 
   const OVERSCAN = 4;
@@ -48,6 +50,11 @@
   let dropId = $state<string | null>(null);
   let draggedIds: string[] = [];
   let autoRequestedLength = -1;
+  type Rectangle = { left: number; top: number; width: number; height: number };
+  let marquee = $state<Rectangle | null>(null);
+  let gesture: { pointerId: number; x: number; y: number; clientX: number; clientY: number;
+    base: ReadonlySet<string>; moved: boolean; entry?: Entry } | undefined;
+  let selectionFrame: number | undefined;
 
   let columns = $derived(view === 'grid' ? Math.max(1, Math.floor(viewportWidth / GRID_COLUMN)) : 1);
   let rowHeight = $derived(view === 'grid' ? GRID_ROW : LIST_ROW);
@@ -66,6 +73,8 @@
     scrollTop = 0;
     dropId = null;
     autoRequestedLength = -1;
+    stopSelection();
+    return stopSelection;
   });
 
   $effect(() => {
@@ -112,10 +121,97 @@
 
   function openOrSelect(entry: Entry, event: MouseEvent) {
     if (event.ctrlKey || event.metaKey || event.shiftKey) onSelect(entry, event);
-    else onOpen(entry);
+    else {
+      onSelectionChange?.(new Set([entry.entryId]));
+      onInspect(entry);
+    }
+  }
+
+  function beginSelection(event: PointerEvent) {
+    if (!onSelectionChange || event.button !== 0 || event.pointerType === 'touch' ||
+        (event.target instanceof Element && event.target.closest('button, input, a, select, textarea'))) return;
+    const bounds = viewport.getBoundingClientRect();
+    const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-entry-index]') : null;
+    gesture = { pointerId: event.pointerId, x: event.clientX - bounds.left + viewport.scrollLeft,
+      y: event.clientY - bounds.top + viewport.scrollTop, clientX: event.clientX, clientY: event.clientY,
+      base: event.ctrlKey || event.metaKey || event.shiftKey ? new Set(selected) : new Set(), moved: false,
+      entry: row ? entries[Number(row.dataset.entryIndex)] : undefined };
+    viewport.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    selectionFrame = requestAnimationFrame(scrollSelection);
+  }
+
+  function updateSelection(event: PointerEvent) {
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    gesture.clientX = event.clientX;
+    gesture.clientY = event.clientY;
+    applySelection();
+  }
+
+  function applySelection() {
+    if (!gesture) return;
+    const bounds = viewport.getBoundingClientRect();
+    const x = Math.max(0, Math.min(viewport.clientWidth, gesture.clientX - bounds.left)) + viewport.scrollLeft;
+    const y = Math.max(0, Math.min(viewport.clientHeight, gesture.clientY - bounds.top)) + viewport.scrollTop;
+    if (!gesture.moved && Math.hypot(x - gesture.x, y - gesture.y) < 4) return;
+    gesture.moved = true;
+    const box = { left: Math.min(x, gesture.x), top: Math.min(y, gesture.y),
+      width: Math.abs(x - gesture.x), height: Math.abs(y - gesture.y) };
+    marquee = box;
+    const next = new SvelteSet(gesture.base);
+    const first = Math.max(0, Math.floor(box.top / rowHeight));
+    const last = Math.min(rows - 1, Math.floor((box.top + box.height) / rowHeight));
+    const windowElement = viewport.querySelector<HTMLElement>('.entry-window');
+    const firstItem = viewport.querySelector<HTMLElement>('.entry-item');
+    const padding = view === 'grid' && windowElement ? parseFloat(getComputedStyle(windowElement).paddingLeft) || 0 : 0;
+    const cellWidth = (viewport.clientWidth - 2 * padding) / columns;
+    const margin = view === 'grid' && firstItem ? parseFloat(getComputedStyle(firstItem).marginLeft) || 0 : 0;
+    for (let row = first; row <= last; row++) {
+      for (let column = 0; column < columns; column++) {
+        const entry = entries[row * columns + column];
+        if (!entry) continue;
+        const left = padding + column * cellWidth + margin;
+        const top = row * rowHeight + margin;
+        if (box.left < left + cellWidth - 2 * margin && box.left + box.width > left &&
+            box.top < top + rowHeight - 2 * margin && box.top + box.height > top) next.add(entry.entryId);
+      }
+    }
+    onSelectionChange?.(next);
+  }
+
+  function scrollSelection() {
+    if (!gesture) return;
+    const bounds = viewport.getBoundingClientRect();
+    const offset = gesture.clientY - bounds.top;
+    const delta = offset < 28 ? -12 : offset > viewport.clientHeight - 28 ? 12 : 0;
+    if (delta) {
+      viewport.scrollTop += delta;
+      scrollTop = viewport.scrollTop;
+      applySelection();
+    }
+    selectionFrame = requestAnimationFrame(scrollSelection);
+  }
+
+  function stopSelection() {
+    const previous = gesture;
+    gesture = undefined;
+    marquee = null;
+    if (selectionFrame !== undefined) cancelAnimationFrame(selectionFrame);
+    selectionFrame = undefined;
+    if (previous && viewport?.hasPointerCapture(previous.pointerId)) viewport.releasePointerCapture(previous.pointerId);
+  }
+
+  function finishSelection(event: PointerEvent) {
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    if (!gesture.moved) {
+      if (gesture.entry) openOrSelect(gesture.entry, event);
+      else onSelectionChange?.(gesture.base);
+    }
+    stopSelection();
   }
 
   async function navigateKey(index: number, entry: Entry, event: KeyboardEvent) {
+    if (event.key === 'Enter') { event.preventDefault(); onOpen(entry); return; }
     if (event.key === ' ') {
       event.preventDefault();
       onSelect(entry, event);
@@ -301,6 +397,7 @@
   <div
     class="entry-viewport"
     class:drop-zone={dropId === ''}
+    class:selecting={marquee !== null}
     role="region"
     aria-label="File entries"
     bind:this={viewport}
@@ -310,8 +407,17 @@
     ondragover={dragOver}
     ondragleave={dragLeave}
     ondrop={drop}
+    onpointerdown={beginSelection}
+    onpointermove={updateSelection}
+    onpointerup={finishSelection}
+    onpointercancel={stopSelection}
+    onlostpointercapture={stopSelection}
   >
     <div class="entry-space" style:height={`${rows * rowHeight}px`}>
+      {#if marquee}
+        <div class="selection-rectangle" aria-hidden="true" style:left={`${marquee.left}px`}
+          style:top={`${marquee.top}px`} style:width={`${marquee.width}px`} style:height={`${marquee.height}px`}></div>
+      {/if}
       <ul
         class:grid-view={view === 'grid'}
         class:list-view={view === 'list'}
@@ -354,6 +460,7 @@
               ondragstart={(event) => beginDrag(entry, event)}
               ondragend={endDrag}
               onclick={(event) => openOrSelect(entry, event)}
+              ondblclick={() => onOpen(entry)}
               onkeydown={(event) => { void navigateKey(index, entry, event); }}
             >
               <span class="entry-icon" class:folder-icon={icon === 'folder'} class:image-icon={icon === 'image'}>
@@ -439,6 +546,15 @@
   }
 
   .entry-space { position: relative; min-height: 100%; }
+  .entry-viewport.selecting { user-select: none; }
+  .selection-rectangle {
+    position: absolute;
+    z-index: 4;
+    box-sizing: border-box;
+    border: 1px solid var(--drive-accent, #3b6e52);
+    background: color-mix(in srgb, var(--drive-accent, #3b6e52) 15%, transparent);
+    pointer-events: none;
+  }
 
   .entry-window {
     position: absolute;

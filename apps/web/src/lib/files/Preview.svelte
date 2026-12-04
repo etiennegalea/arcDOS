@@ -9,29 +9,62 @@
     load: ContentLoader;
     onClose: () => void;
     onDownload: (entry: Entry) => void;
+    onOpenFolder: (entry: Entry) => void;
   }
 
   type PreviewState =
     | Extract<PreviewContent, { kind: 'text' | 'unavailable' }>
     | { kind: 'image' | 'pdf' | 'audio' | 'video'; url: string }
-    | { kind: 'loading' };
+    | { kind: 'loading' | 'folder' };
 
-  let { entry, load, onClose, onDownload }: Props = $props();
-  let dialog: HTMLDialogElement;
+  let { entry, load, onClose, onDownload, onOpenFolder }: Props = $props();
+  let panel: HTMLElement;
+  let previousFocus: HTMLElement | undefined;
   let preview: PreviewState = $state({ kind: 'loading' });
   let decodeError = $state(false);
   let mediaFallback: (() => void) | undefined;
   const titleId = $props.id();
+  const typeLabel = $derived(entry.kind === EntryKind.DIRECTORY ? 'Folder'
+    : entry.name.includes('.') ? `${entry.name.split('.').at(-1)?.toUpperCase()} file` : 'File');
+
+  function sizeLabel() {
+    if (entry.kind === EntryKind.DIRECTORY) return 'Not calculated';
+    const bytes = Number(entry.sizeBytes);
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
+    const unit = bytes ? Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1) : 0;
+    return `${(bytes / 1024 ** unit).toLocaleString(undefined, { maximumFractionDigits: unit ? 1 : 0 })} ${units[unit]}`;
+  }
+
+  function modifiedLabel() {
+    if (!entry.modifiedAt) return 'Unknown';
+    const date = new Date(Number(entry.modifiedAt.seconds) * 1000);
+    return Number.isNaN(date.valueOf()) ? 'Unknown'
+      : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  }
+
+  function close() {
+    onClose();
+    if (previousFocus?.isConnected) previousFocus.focus();
+  }
 
   onMount(() => {
-    dialog.showModal();
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+    window.addEventListener('keydown', escape, true);
     return () => {
-      if (dialog.open) dialog.close();
+      window.removeEventListener('keydown', escape, true);
     };
   });
 
   $effect(() => {
     const selected = entry;
+    if (document.activeElement instanceof HTMLElement && !panel?.contains(document.activeElement)) {
+      previousFocus = document.activeElement;
+    }
     const getContent = load;
     const controller = new AbortController();
     const stream = new AbortController();
@@ -61,6 +94,14 @@
     }
 
     async function startPreview() {
+      if (selected.kind === EntryKind.DIRECTORY) {
+        preview = { kind: 'folder' };
+        return;
+      }
+      if (selected.trashed) {
+        preview = { kind: 'unavailable', message: 'Restore this item to preview its contents.' };
+        return;
+      }
       const media = previewMedia(selected.name);
       if (selected.kind === EntryKind.FILE && !selected.trashed && (media?.kind === 'audio' || media?.kind === 'video')) {
         const url = await openMediaStream(selected.entryId, media.type, getContent, stream.signal)
@@ -95,28 +136,32 @@
     else decodeError = true;
   }
 
-  function cancel(event: Event) {
-    event.preventDefault();
-    onClose();
-  }
 </script>
 
-<dialog bind:this={dialog} class="preview" aria-labelledby={titleId} oncancel={cancel}>
+<aside bind:this={panel} class="preview" aria-labelledby={titleId}>
   <header>
     <div class="preview-title">
-      <p>Preview</p>
+      <p>Details</p>
       <h2 id={titleId}>{entry.name}</h2>
     </div>
-    <button type="button" class="close" aria-label="Close preview" onclick={onClose}>
+    <button type="button" class="close" aria-label="Close preview" onclick={close}>
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
         <path d="m6 6 12 12M18 6 6 18" />
       </svg>
     </button>
   </header>
 
+  <dl class="details">
+    <div><dt>Type</dt><dd>{typeLabel}</dd></div>
+    <div><dt>Size</dt><dd title={entry.kind === EntryKind.FILE ? `${entry.sizeBytes.toLocaleString()} bytes` : undefined}>{sizeLabel()}</dd></div>
+    <div><dt>Modified</dt><dd>{modifiedLabel()}</dd></div>
+  </dl>
+
   <div class="content" aria-busy={preview.kind === 'loading'}>
     {#if preview.kind === 'loading'}
       <p class="message" role="status">Loading preview…</p>
+    {:else if preview.kind === 'folder'}
+      <p class="message">{entry.trashed ? 'Restore this folder to open it.' : 'Open this folder to view its contents.'}</p>
     {:else if preview.kind === 'unavailable'}
       <p class="message" role="status">{preview.message}</p>
     {:else if decodeError}
@@ -140,30 +185,30 @@
   </div>
 
   <footer>
-    <button type="button" class="download" onclick={() => onDownload(entry)}>Download</button>
+    {#if entry.kind === EntryKind.DIRECTORY}
+      <button type="button" class="download" disabled={entry.trashed} onclick={() => onOpenFolder(entry)}>Open folder</button>
+    {:else}
+      <button type="button" class="download" disabled={entry.trashed} onclick={() => onDownload(entry)}>Download</button>
+    {/if}
   </footer>
-</dialog>
+</aside>
 
 <style>
   .preview {
     box-sizing: border-box;
-    width: min(54rem, calc(100vw - 2rem));
-    max-height: calc(100dvh - 2rem);
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: min(23rem, 40vw);
+    min-width: 17rem;
+    min-height: 0;
+    max-height: 100%;
     padding: 0;
-    border: 1px solid var(--drive-border, #dce2db);
-    border-radius: 1rem;
+    border: 0;
+    border-left: 1px solid var(--drive-border, #dce2db);
     color: var(--drive-text, #24342b);
     background: var(--drive-surface, #fff);
-    box-shadow: 0 24px 72px #182a2052;
-  }
-
-  .preview[open] {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .preview::backdrop {
-    background: #14251dc2;
+    box-shadow: -8px 0 24px #182a200a;
   }
 
   header, footer {
@@ -236,7 +281,8 @@
 
   .content {
     display: grid;
-    min-height: min(12rem, 40dvh);
+    flex: 1;
+    min-height: 0;
     align-items: center;
     overflow: auto;
     background: var(--drive-background, #f3f6f2);
@@ -282,8 +328,19 @@
   iframe {
     display: block;
     width: 100%;
-    height: 67dvh;
+    height: 100%;
+    min-height: 18rem;
     border: 0;
     background: #fff;
+  }
+
+  .details { display: grid; flex: none; gap: 0.55rem; margin: 0; padding: 1rem; border-bottom: 1px solid var(--drive-border, #dce2db); }
+  .details div { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 0.5rem; }
+  dt { color: var(--drive-muted, #55665d); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  button:disabled { opacity: 0.5; cursor: default; }
+
+  @media (max-width: 630px) {
+    .preview { position: fixed; inset: 3rem 0 0 auto; z-index: 25; width: min(25rem, calc(100vw - 1rem)); min-width: 0; max-height: none; box-shadow: -12px 0 36px #182a2029; }
   }
 </style>

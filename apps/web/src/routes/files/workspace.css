@@ -180,6 +180,9 @@ body:has(.arc-workspace) { margin: 0; }
   min-height: 0;
 }
 .drive-content, .drive-entries { flex: 1; }
+.drive-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.drive-body > .drive-content { min-width: 0; }
+.drive-bin-notice { margin: 0.6rem 0; padding: 0.55rem 0.7rem; border-radius: 0.4rem; background: var(--drive-bg); color: var(--drive-muted); }
 .drive-main { background: var(--drive-surface); }
 .drive-top {
   display: flex;
@@ -238,6 +241,25 @@ body:has(.arc-workspace) { margin: 0; }
   border: 1px solid var(--drive-border);
   border-radius: 0.25rem;
   font-size: 0.65rem;
+}
+.drive-semantic-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid var(--drive-border);
+  border-radius: 0.35rem;
+  background: var(--drive-surface);
+  color: var(--drive-muted);
+}
+.drive-semantic-toggle:hover { background: var(--drive-hover); color: var(--drive-text); }
+.drive-semantic-toggle[aria-pressed='true'] {
+  border-color: var(--drive-accent);
+  background: var(--drive-selected);
+  color: var(--drive-deep);
 }
 .arc-workspace .drive-mobile-disconnect { display: none; }
 .drive-content { padding: 0 clamp(0.75rem, 3vw, 1.8rem) 0.4rem; }
@@ -353,6 +375,8 @@ body:has(.arc-workspace) { margin: 0; }
 .drive-placeholder { margin: auto; color: var(--drive-muted); }
 .drive-footer {
   display: flex;
+  align-items: center;
+  flex: none;
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.35rem 0;
@@ -387,7 +411,7 @@ body:has(.arc-workspace) { margin: 0; }
   .drive-sidebar nav button { justify-content: center; gap: 0.22rem; padding-inline: 0.18rem; font-size: 0.76rem; white-space: nowrap; }
   .drive-sidebar nav svg { width: 0.85rem; }
   .drive-top { gap: 0.45rem; min-height: 3rem; }
-  .drive-filter { width: min(8rem, 34vw); }
+  .drive-filter { width: min(12rem, 48vw); }
   .arc-workspace .drive-mobile-disconnect { display: inline-flex; min-height: 1.9rem; font-size: 0.7rem; padding-inline: 0.35rem; }
   .drive-heading { min-height: 3.5rem; padding-block: 0.55rem; gap: 0.4rem; }
   .drive-heading h1 { font-size: 1.45rem; }
@@ -397,5 +421,6 @@ body:has(.arc-workspace) { margin: 0; }
   .drive-toolbar { flex-wrap: wrap; }
   .drive-display { margin-left: auto; }
   .drive-sort select { max-width: 7.75rem; font-size: 0.75rem; }
-  .drive-footer span:last-child { display: none; }
+  .drive-footer { flex-wrap: wrap; }
+  .drive-footer-details { margin-left: auto; }
 }
