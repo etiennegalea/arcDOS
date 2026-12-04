@@ -1,7 +1,7 @@
 import type { ContentLoader } from './preview';
 
 const SCOPE = '/files/';
-const WORKER_PATH = `${SCOPE}media-worker.js`;
+const WORKER_PATH = '/media-worker.js';
 const MEDIA_PATH = `${SCOPE}_media/`;
 const HANDSHAKE_MS = 3_000;
 const forwardedHeaders = ['accept-ranges', 'content-length', 'content-range', 'etag'];

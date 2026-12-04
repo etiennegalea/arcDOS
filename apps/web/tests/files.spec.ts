@@ -42,7 +42,7 @@ test.describe('file manager against synthetic storage', () => {
     const folder = newName();
     await createFolder(page, folder);
     await openFolder(page, folder);
-    await expect(page).toHaveURL(/\/files\/[^/?]+$/);
+    await expect(page).toHaveURL(new RegExp(`/files/${folder}$`));
     await page.goBack();
     await expect(page.getByRole('heading', { name: 'My files' })).toBeVisible();
     await page.goForward();
@@ -71,23 +71,23 @@ test.describe('file manager against synthetic storage', () => {
     await openFolder(page, folder);
 
     await createFolder(page, 'Destination');
-    await page.getByRole('checkbox', { name: 'Select hello.txt' }).click();
+    await page.getByRole('button', { name: 'hello.txt', exact: true }).press('Space');
     await page.getByRole('button', { name: 'Copy', exact: true }).click();
     await openFolder(page, 'Destination');
     await page.getByRole('button', { name: 'Paste', exact: true }).click();
-    await page.getByRole('checkbox', { name: 'Select hello.txt' }).click();
+    await page.getByRole('button', { name: 'hello.txt', exact: true }).press('Space');
     await page.getByRole('button', { name: 'Rename', exact: true }).click();
     const rename = page.getByRole('dialog', { name: 'Rename item' });
     await rename.getByLabel('Name', { exact: true }).fill('renamed.txt');
     await rename.getByRole('button', { name: 'Save name' }).click();
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeVisible();
-    await page.getByRole('checkbox', { name: 'Select renamed.txt' }).click();
+    await page.getByRole('button', { name: 'renamed.txt', exact: true }).press('Space');
     await page.getByRole('button', { name: 'Trash', exact: true }).last().click();
     await page.getByRole('dialog', { name: 'Move to trash' }).getByRole('button', { name: 'Move to trash' }).click();
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeHidden();
     await workspace.getByRole('button', { name: 'Rubbish bin' }).click();
     await expect(page.getByText('Items are permanently deleted after 30 days.', { exact: true })).toBeVisible();
-    await page.getByRole('checkbox', { name: 'Select renamed.txt' }).click();
+    await page.getByRole('button', { name: 'renamed.txt', exact: true }).press('Space');
     await page.getByRole('button', { name: 'Restore', exact: true }).click();
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeHidden();
 
@@ -102,6 +102,90 @@ test.describe('file manager against synthetic storage', () => {
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (token) expect(await page.evaluate((secret) => JSON.stringify(localStorage).includes(secret), token)).toBe(false);
+  });
+
+  test('opens named file paths and confirms upload replacement', async ({ page }) => {
+    await connect(page);
+    const folder = `${newName()} 資料`;
+    const name = 'report #1 100%.txt';
+    await createFolder(page, folder);
+    await openFolder(page, folder);
+    await createFolder(page, 'Nested');
+    await openFolder(page, 'Nested');
+    const path = `/files/${encodeURIComponent(folder)}/Nested/${encodeURIComponent(name)}`;
+    const upload = (contents: string) => page.locator('input[type="file"]').setInputFiles({
+      name, mimeType: 'text/plain', buffer: Buffer.from(contents)
+    });
+    await upload('original fixture');
+    const item = page.getByRole('button', { name, exact: true });
+    await item.dblclick();
+    await expect.poll(() => new URL(page.url()).pathname).toBe(path);
+    await page.reload();
+    if (!withoutAuth) {
+      await page.getByLabel('Development token').fill(token);
+      await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    }
+    const preview = page.getByRole('complementary', { name });
+    await expect(preview.getByLabel('File contents')).toHaveText('original fixture');
+    await preview.getByRole('button', { name: 'Close preview' }).click();
+    await expect(preview).toBeHidden();
+
+    const cancel = page.waitForEvent('dialog').then((dialog) => dialog.dismiss());
+    await upload('declined fixture');
+    await cancel;
+    await expect(page.getByText('Canceled', { exact: true })).toBeVisible();
+    await item.click();
+    await expect(preview.getByLabel('File contents')).toHaveText('original fixture');
+    await preview.getByRole('button', { name: 'Close preview' }).click();
+
+    const confirm = page.waitForEvent('dialog').then(async (dialog) => {
+      expect(dialog.message()).toContain(`Nested/${name}`);
+      await dialog.accept();
+    });
+    await upload('replacement fixture');
+    await confirm;
+    await expect(page.getByText('Complete', { exact: true }).last()).toBeVisible();
+    await item.dblclick();
+    await expect(preview.getByLabel('File contents')).toHaveText('replacement fixture');
+    await expect(item).toHaveCount(1);
+  });
+
+  test('selects folders on click and offers preview, rename, and delete in the context menu', async ({ page }) => {
+    await connect(page);
+    const name = newName();
+    await createFolder(page, name);
+    const folder = page.getByRole('button', { name, exact: true });
+    const actions = page.getByRole('menu', { name: `Actions for ${name}` });
+    const preview = page.getByRole('complementary', { name, exact: true });
+    await folder.click();
+    await expect(folder).toHaveAttribute('aria-pressed', 'true');
+    await expect(preview).toHaveCount(0);
+
+    await folder.press('Shift+F10');
+    await expect(actions.getByRole('menuitem', { name: 'Preview' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(actions).toBeHidden();
+    await expect(folder).toBeFocused();
+    await folder.click({ button: 'right' });
+    await actions.getByRole('menuitem', { name: 'Preview' }).click();
+    await expect(preview).toBeVisible();
+    await preview.getByRole('button', { name: 'Close preview' }).click();
+
+    await folder.dblclick();
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+    await page.goBack();
+    await folder.click({ button: 'right' });
+    await actions.getByRole('menuitem', { name: 'Rename' }).click();
+    const rename = page.getByRole('dialog', { name: 'Rename item' });
+    const newFolder = `${name}-renamed`;
+    await rename.getByLabel('Name', { exact: true }).fill(newFolder);
+    await rename.getByRole('button', { name: 'Save name' }).click();
+    const renamed = page.getByRole('button', { name: newFolder, exact: true });
+    await renamed.click({ button: 'right' });
+    await page.getByRole('menu', { name: `Actions for ${newFolder}` }).getByRole('menuitem', { name: 'Delete' }).click();
+    const trash = page.getByRole('dialog', { name: 'Move to trash' });
+    await trash.getByRole('button', { name: 'Move to trash' }).click();
+    await expect(renamed).toHaveCount(0);
   });
 
   test('notifies when a second client changes the folder', async ({ page, request }) => {

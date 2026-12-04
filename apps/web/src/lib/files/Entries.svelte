@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
+  import type { EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
 
   type ThumbnailLoader = (entry: Entry, signal: AbortSignal) => Promise<Blob | null>;
@@ -12,7 +13,8 @@
     favorites: ReadonlySet<string>;
     onOpen: (entry: Entry) => void;
     onInspect?: (entry: Entry) => void;
-    onSelectionChange?: (ids: ReadonlySet<string>) => void;
+    onSelectionChange?: (ids: ReadonlySet<string>, anchor?: string) => void;
+    onContext?: (target: EntryMenuTarget) => void;
     onSelect: (entry: Entry, event: MouseEvent | KeyboardEvent) => void;
     onFavorite: (entry: Entry) => void;
     onMoveDrop: (target: Entry, ids: string[]) => void;
@@ -29,7 +31,7 @@
   let {
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
-    readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange
+    readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange, onContext
   }: Props = $props();
 
   const OVERSCAN = 4;
@@ -122,8 +124,8 @@
   function openOrSelect(entry: Entry, event: MouseEvent) {
     if (event.ctrlKey || event.metaKey || event.shiftKey) onSelect(entry, event);
     else {
-      onSelectionChange?.(new Set([entry.entryId]));
-      onInspect(entry);
+      onSelectionChange?.(new Set([entry.entryId]), entry.entryId);
+      if (entry.kind !== EntryKind.DIRECTORY) onInspect(entry);
     }
   }
 
@@ -210,7 +212,19 @@
     stopSelection();
   }
 
-  async function navigateKey(index: number, entry: Entry, event: KeyboardEvent) {
+  function contextMenu(entry: Entry, event: MouseEvent & { currentTarget: HTMLLIElement }) {
+    const anchor = event.currentTarget.querySelector<HTMLButtonElement>('.entry-name');
+    if (!onContext || !anchor) return;
+    event.preventDefault();
+    onContext({ entry, anchor, point: { x: event.clientX, y: event.clientY } });
+  }
+
+  async function navigateKey(index: number, entry: Entry, event: KeyboardEvent & { currentTarget: HTMLButtonElement }) {
+    if (onContext && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      event.preventDefault();
+      onContext({ entry, anchor: event.currentTarget });
+      return;
+    }
     if (event.key === 'Enter') { event.preventDefault(); onOpen(entry); return; }
     if (event.key === ' ') {
       event.preventDefault();
@@ -386,7 +400,6 @@
 <div class="entries">
   {#if view === 'list' && entries.length}
     <div class="entry-header" aria-hidden="true">
-      <span></span>
       <span>Name</span>
       <span class="modified">Modified</span>
       <span class="size">Size</span>
@@ -440,21 +453,14 @@
             data-entry-index={index}
             aria-posinset={index + 1}
             aria-setsize={hasMore ? -1 : entries.length}
+            oncontextmenu={(event) => contextMenu(entry, event)}
           >
-            <button
-              type="button"
-              class="entry-select"
-              role="checkbox"
-              aria-checked={marked}
-              aria-label={`Select ${entry.name}`}
-              onclick={(event) => onSelect(entry, event)}
-            >
-              <span class="selection-mark">{#if marked}<Icon name="check" size={12} />{/if}</span>
-            </button>
             <button
               type="button"
               class="entry-name"
               aria-label={entry.name}
+              aria-pressed={marked}
+              aria-haspopup={onContext ? 'menu' : undefined}
               title={entry.name}
               draggable={!readOnly && !entry.trashed}
               ondragstart={(event) => beginDrag(entry, event)}
@@ -513,7 +519,7 @@
 
   .entry-header, .list-view .entry-item {
     display: grid;
-    grid-template-columns: 2.25rem minmax(0, 1fr) 8.5rem 5rem 2.25rem;
+    grid-template-columns: minmax(0, 1fr) 8.5rem 5rem 2.25rem;
     align-items: center;
     column-gap: 0.65rem;
     padding-inline: 0.4rem 0.6rem;
@@ -598,32 +604,15 @@
     outline-offset: 2px;
   }
 
-  .entry-select, .entry-star {
+  .entry-star {
     width: 2.1rem;
     height: 2.1rem;
     padding: 0;
     color: var(--drive-muted, #65736a);
   }
 
-  .entry-select:hover, .entry-star:hover { background: var(--drive-control-hover, #dce9df); }
+  .entry-star:hover { background: var(--drive-control-hover, #dce9df); }
   .entry-star[aria-pressed='true'] { color: var(--drive-star, #8f6120); }
-
-  .selection-mark {
-    display: grid;
-    place-items: center;
-    width: 0.95rem;
-    height: 0.95rem;
-    box-sizing: border-box;
-    border: 1px solid var(--drive-control-border, #87978a);
-    border-radius: 0.24rem;
-    background: var(--drive-surface, #fff);
-  }
-
-  .entry-select[aria-checked='true'] .selection-mark {
-    border-color: var(--drive-accent, #3b6e52);
-    background: var(--drive-accent, #3b6e52);
-    color: var(--drive-on-accent, #fff);
-  }
 
   .entry-item .entry-name {
     min-width: 0;
@@ -633,6 +622,7 @@
     padding: 0;
     font-weight: 550;
     text-align: left;
+    touch-action: manipulation;
   }
 
   .entry-icon {
@@ -706,17 +696,16 @@
 
   .grid-view .entry-title { padding-inline: 0.14rem; }
   .grid-view .modified, .grid-view .size { display: none; }
-  .grid-view .entry-select, .grid-view .entry-star {
+  .grid-view .entry-star {
     position: absolute;
     z-index: 1;
     top: 0.34rem;
+    right: 0.36rem;
     background: var(--drive-surface, #fff);
   }
-  .grid-view .entry-select:hover, .grid-view .entry-star:hover {
+  .grid-view .entry-star:hover {
     background: var(--drive-control-hover, #dce9df);
   }
-  .grid-view .entry-select { left: 0.36rem; }
-  .grid-view .entry-star { right: 0.36rem; }
 
   .entry-pagination {
     display: flex;
@@ -737,14 +726,14 @@
 
   @container (max-width: 38rem) {
     .entry-header, .list-view .entry-item {
-      grid-template-columns: 2.25rem minmax(0, 1fr) 5rem 2.25rem;
+      grid-template-columns: minmax(0, 1fr) 5rem 2.25rem;
     }
     .modified { display: none; }
   }
 
   @container (max-width: 24rem) {
     .entry-header, .list-view .entry-item {
-      grid-template-columns: 2.25rem minmax(0, 1fr) 2.25rem;
+      grid-template-columns: minmax(0, 1fr) 2.25rem;
       gap: 0.4rem;
     }
     .size { display: none; }

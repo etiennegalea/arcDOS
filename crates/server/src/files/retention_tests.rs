@@ -99,7 +99,7 @@ fn rubbish_bin_retention_starts_at_trash_time_and_enforces_exact_deadline() {
 fn restoring_an_item_cancels_retention_and_never_deletes_the_live_file() {
     let (data, store, item) = fixture();
     let trashed = store.trash(&item.id, &item.revision).unwrap();
-    let restored = store.restore(&trashed.id, &trashed.revision).unwrap();
+    let restored = store.restore(&trashed.id, &trashed.revision, &[]).unwrap();
     assert_eq!(restored.id, item.id);
     assert_eq!(
         store
@@ -326,7 +326,9 @@ fn purge_rollback_recovers_crashes_before_and_after_the_return_rename() {
         assert!(store.next_purge_job().unwrap().is_none());
         assert_eq!(expiry(&store, &item.id), 0);
         let returned = store.get(&item.id).unwrap();
-        store.restore(&returned.id, &returned.revision).unwrap();
+        store
+            .restore(&returned.id, &returned.revision, &[])
+            .unwrap();
         assert_eq!(
             fs::read_to_string(data.path().join("files/note.txt")).unwrap(),
             "synthetic content"

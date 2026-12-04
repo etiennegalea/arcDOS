@@ -15,6 +15,7 @@ use uuid::Uuid;
 fn spec(content: &[u8]) -> UploadSpec {
     UploadSpec {
         target: UploadTarget {
+            replace_revision: String::new(),
             parent_id: "parent".to_owned(),
             name: "résumé.pdf".to_owned(),
             parent_revision: "revision".to_owned(),

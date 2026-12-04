@@ -41,7 +41,8 @@ test('keeps a 100,000-entry directory virtualized while navigating, resizing, an
   await expect(last).toBeFocused();
   expect(await rows.count()).toBeLessThan(50);
   await last.press('Space');
-  await expect(page.getByRole('checkbox', { name: 'Select Entry 099999.png' })).toBeChecked();
+  await expect(last).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
   await last.press('Enter');
   await expect(page.locator('#opened')).toHaveText('99999');
 

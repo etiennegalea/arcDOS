@@ -1,7 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type { Entry, Upload } from '../gen/arcdos/files/v1/files_pb';
-import type { FileClient } from './client';
+import { withReplacement, type FileClient } from './client';
 
 const hashChunk = 1024 * 1024;
 const uploadChunk = 8 * 1024 * 1024;
@@ -178,7 +178,7 @@ export function createTransferQueue(
       update(job, { status: 'completed', bytes: job.view.total, message: undefined });
       if (entry && jobs.has(job.view.id)) onUpload(entry);
     } catch (error) {
-      if (job.cancelRequested) await finishCancellation(job);
+      if (job.cancelRequested || ConnectError.from(error).code === Code.Canceled) await finishCancellation(job);
       else update(job, { status: 'failed', message: transferError(error) });
     } finally {
       job.controller = undefined;
@@ -256,13 +256,14 @@ async function uploadFile(task: UploadTask, signal: AbortSignal, progress: Progr
     const revision = await parentRevision(client, parentId, signal);
     signal.throwIfAborted();
     // Keep the request alive on cancellation long enough to obtain the upload ID.
-    const { upload } = await client.transfers.beginUpload({
+    const { upload } = await withReplacement(([replaceRevision]) => client.transfers.beginUpload({
       parentId,
       name: file.name,
       expectedParentRevision: revision,
       sizeBytes: BigInt(file.size),
-      sha256: task.digest
-    }, { timeoutMs: rpcTimeout });
+      sha256: task.digest,
+      replaceRevision
+    }, { timeoutMs: rpcTimeout }), signal);
     if (!upload?.uploadId) throw new Error('The server did not return an upload ID.');
     task.uploadId = upload.uploadId;
     initialOffset = uploadOffset(upload, task.uploadId, file.size);
@@ -304,10 +305,11 @@ async function uploadFile(task: UploadTask, signal: AbortSignal, progress: Progr
     signal.throwIfAborted();
     progress('committing', file.size, file.size);
     try {
-      const { entry } = await client.transfers.commitUpload({
+      const { entry } = await withReplacement(([replaceRevision]) => client.transfers.commitUpload({
         uploadId: task.uploadId,
-        expectedParentRevision: revision
-      }, { timeoutMs: commitTimeout });
+        expectedParentRevision: revision,
+        replaceRevision
+      }, { timeoutMs: commitTimeout }), signal);
       if (!entry) throw new Error('The server did not return the published file.');
       return entry;
     } catch (error) {

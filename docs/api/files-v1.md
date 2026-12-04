@@ -7,11 +7,14 @@ Use the generated clients for `arcdos.files.v1.FileService` and `arcdos.files.v1
 ## Entries and changes
 
 - Call `GetEntry` with an empty request to get the root ID and revision. Use `ListEntries` with an empty parent ID to list the root.
+- Use `GetEntry.path` with exact name segments to resolve an entry below the supplied ID or the storage root.
 - Use the returned IDs to fetch metadata or address a mutation. Use the returned revision as the mutation precondition. To rename an entry, use `MoveEntry` with its current parent ID and a new name.
 - Use `next_page_token` to continue the same listing. The default page size is 100 and the maximum is 500. Restart the listing if a directory change invalidates its token.
 - `ListEntries` and `ListTrash` include optional `total_entries`: all supported children in that listing, including entries before or after the current page. It does not recursively count descendants. The workspace shows this total at bottom right and appends the selected count in parentheses.
 - `CopyEntry` copies a regular file. Directory moves and trash operations preserve descendant IDs. Use `ListTrash` to discover trashed entries and `RestoreEntry` to return them to their original parent and name.
-- A stale revision returns Connect `aborted`. An occupied destination returns `already_exists` and leaves both objects intact. Refresh metadata before retrying.
+- Creating a folder that already exists returns that folder. Moving or restoring a folder to an occupied folder merges their contents recursively, keeping the destination folder ID. A file and a folder with the same name conflict.
+- An unconfirmed file replacement returns `already_exists` with a `ReplacementRequired` detail containing each affected path and revision. After user confirmation, pass the listed revisions in `replace_revisions` for moves and restores or `replace_revision` for copies and uploads. The server verifies the revisions again before moving displaced files to the rubbish bin. A stale mutation precondition returns `aborted`.
+- A folder merge can review up to 100 file replacements in one request.
 - Persist the `next_sequence` from `ListChanges` and send it as `after_sequence` on the next call. This journal records ArcDOS mutations and observed external changes. Listings and metadata reads consult the live filesystem. [Keyword search and indexing](search-v1.md)
 
 ## Rubbish bin
@@ -31,6 +34,6 @@ Expiry is checked on startup and roughly once a minute while the server runs. Bl
 1. Call `BeginUpload` with the destination parent, name, parent revision, total byte length, and raw SHA-256 digest. In ProtoJSON, encode the digest as base64 and send the length as a decimal string.
 2. Send each chunk as the body of `PATCH /api/files/v1/uploads/{upload_id}`. Include `Upload-Offset` and `Content-Length`. A successful chunk returns `204` and the new `Upload-Offset`. Each chunk can carry up to 16 MiB.
 3. Call `GetUpload` after interruption to recover the committed offset. If a chunk uses a stale offset, `409` includes the authoritative `Upload-Offset` header. Resume from that offset.
-4. Call `CommitUpload` to verify the whole-file SHA-256 and publish the staged inode. If the parent revision changed, check the destination and retry with the current revision in `expected_parent_revision`. An occupied name remains a conflict. Retrying a successful commit returns the published entry without writing a duplicate.
+4. Call `CommitUpload` to verify the whole-file SHA-256 and publish the staged inode. If the parent revision changed, check the destination and retry with the current revision in `expected_parent_revision`. If a file now occupies the name or its revision changed, confirm the new revision before sending it in `replace_revision`. Retrying a successful commit returns the published entry without writing a duplicate.
 
-`CancelUpload` discards unpublished staging data. Uploads create new entries and preserve existing files.
+`CancelUpload` discards unpublished staging data. A confirmed upload replacement publishes a new entry and preserves the previous file in the rubbish bin.

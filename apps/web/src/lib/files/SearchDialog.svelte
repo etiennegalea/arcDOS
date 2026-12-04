@@ -5,13 +5,16 @@
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { SearchFiltersSchema, SearchHit, SearchLink } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
+  import EntryMenu, { type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
   import SearchGraph from './SearchGraph.svelte';
 
-  let { client, folderId, semanticEnabled = $bindable(true), onOpen, onClose }: {
+  let { client, folderId, semanticEnabled = $bindable(true), allowChanges, onAction, onOpen, onClose }: {
     client: FileClient;
     folderId: string;
     semanticEnabled?: boolean;
+    allowChanges: boolean;
+    onAction: (action: EntryAction, entry: Entry) => void;
     onOpen: (entry: Entry) => void;
     onClose: () => void;
   } = $props();
@@ -29,8 +32,10 @@
 
   let modal: HTMLDialogElement;
   let searchInput: HTMLInputElement;
+  let pressedBackdrop = false;
   let results: HTMLOListElement | undefined = $state();
   let query = $state('');
+  let entryMenu = $state.raw<EntryMenuTarget>();
   let withinFolder = $state(false);
   let category = $state<(typeof categories)[number]>(categories[0]);
   let exactTags = $state('');
@@ -97,6 +102,7 @@
     searching = ready;
     error = '';
     editing = null;
+    entryMenu = undefined;
     saving = false;
     if (!ready) return;
     const request = new AbortController();
@@ -132,6 +138,7 @@
   }
 
   function navigateResults(event: KeyboardEvent) {
+    if (event.defaultPrevented || entryMenu) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       closeSearch();
@@ -155,9 +162,30 @@
     onClose();
   }
 
+  function isBackdrop(event: MouseEvent) {
+    if (event.target !== modal) return false;
+    const bounds = modal.getBoundingClientRect();
+    return event.clientX < bounds.left || event.clientX >= bounds.right
+      || event.clientY < bounds.top || event.clientY >= bounds.bottom;
+  }
+
   function openHit(entry: Entry) {
     modal.close();
     onOpen(entry);
+  }
+
+  function contextMenu(entry: Entry, event: MouseEvent & { currentTarget: HTMLLIElement }) {
+    const anchor = event.currentTarget.querySelector<HTMLButtonElement>('.hit-open');
+    if (!anchor) return;
+    event.preventDefault();
+    entryMenu = { entry, anchor, point: { x: event.clientX, y: event.clientY } };
+  }
+
+  function contextMenuKey(entry: Entry, event: KeyboardEvent & { currentTarget: HTMLButtonElement }) {
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      event.preventDefault();
+      entryMenu = { entry, anchor: event.currentTarget };
+    }
   }
 
   async function load(activeClient: FileClient, term: string, useSemantic: boolean, filters: MessageInitShape<typeof SearchFiltersSchema> | undefined, signal: AbortSignal) {
@@ -223,7 +251,9 @@
   }
 </script>
 
-<dialog class="drive-search-dialog" bind:this={modal} aria-labelledby="search-title" oncancel={closeSearch}
+<dialog class="drive-search-dialog" bind:this={modal} aria-labelledby="search-title" closedby="any" oncancel={closeSearch}
+  onpointerdown={(event) => { pressedBackdrop = !('closedBy' in HTMLDialogElement.prototype) && isBackdrop(event); }}
+  onclick={(event) => { if (pressedBackdrop && isBackdrop(event)) closeSearch(); }}
   onkeydown={navigateResults}>
   <div class="search-shell">
     <header class="search-controls">
@@ -297,9 +327,12 @@
         {#each hits as hit (hit.entry?.entryId)}
           {#if hit.entry}
             {@const entry = hit.entry}
-            <li>
+            <li oncontextmenu={(event) => contextMenu(entry, event)}>
               <div class="hit">
-                <button class="hit-open" type="button" onclick={() => openHit(entry)}>
+                <button class="hit-open" type="button" aria-haspopup="menu"
+                  onclick={(event) => { if (entry.kind !== EntryKind.DIRECTORY || event.detail === 0) openHit(entry); }}
+                  ondblclick={() => { if (entry.kind === EntryKind.DIRECTORY) openHit(entry); }}
+                  onkeydown={(event) => contextMenuKey(entry, event)}>
                   <Icon name={entry.kind === EntryKind.DIRECTORY ? 'folder' : 'file'} size={18} />
                   <strong>{entry.name}</strong>
                 </button>
@@ -330,10 +363,16 @@
     </div>
     <footer class="search-footer">
       <span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span>
-      <span><kbd>Enter</kbd> Preview</span>
+      <span><kbd>Enter</kbd> Open</span>
       <span><kbd>Esc</kbd> Close</span>
     </footer>
   </div>
+  {#if entryMenu}
+    {#key entryMenu}
+      <EntryMenu target={entryMenu} {allowChanges} onDismiss={() => { entryMenu = undefined; }}
+        onAction={(action, entry) => { modal.close(); onAction(action, entry); }} />
+    {/key}
+  {/if}
 </dialog>
 
 <style>

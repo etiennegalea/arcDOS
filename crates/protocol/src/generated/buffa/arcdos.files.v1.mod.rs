@@ -58,6 +58,8 @@ pub mod __buffa {
         reg.register_json_any(super::__COMMIT_UPLOAD_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__CANCEL_UPLOAD_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CANCEL_UPLOAD_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__REPLACEMENT_REQUIRED_JSON_ANY);
+        reg.register_json_any(super::__REPLACEMENT_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -204,5 +206,13 @@ pub use self::__buffa::view::CancelUploadRequestOwnedView;
 pub use self::__buffa::view::CancelUploadResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::CancelUploadResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ReplacementRequiredView;
+#[doc(inline)]
+pub use self::__buffa::view::ReplacementRequiredOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ReplacementView;
+#[doc(inline)]
+pub use self::__buffa::view::ReplacementOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

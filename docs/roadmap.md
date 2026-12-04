@@ -24,7 +24,7 @@ Exit when the essential operations pass backend-only tests for symlink races, Un
 
 ## M3 · Svelte file manager
 
-- [x] Use `/files` as the landing page, opaque folder routes, and `/status/` for health information.
+- [x] Use `/files` as the landing page, named file and folder routes, and `/status/` for health information.
 - [x] Provide file/folder details in a right drawer, background drag selection, and exact folder totals with selected counts.
 - [x] Expose the rubbish bin with restore and restart-safe automatic cleanup after 30 days.
 - [x] Add explicitly configured local workspaces, password-protected private storage, and per-filesystem usage indicators. Cloud provider connections are deferred at the user's request.

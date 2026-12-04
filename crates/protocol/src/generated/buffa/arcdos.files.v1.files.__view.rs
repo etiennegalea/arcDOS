@@ -2582,10 +2582,14 @@ impl ::serde::Serialize for EntryOwnedView {
 }
 #[derive(Clone, Debug, Default)]
 pub struct GetEntryRequestView<'a> {
-    /// Omit to retrieve the storage root.
+    /// Omit to start at the storage root.
     ///
     /// Field 1: `entry_id`
     pub entry_id: &'a str,
+    /// Resolve exact names below the supplied entry or storage root.
+    ///
+    /// Field 2: `path`
+    pub path: ::buffa::RepeatedView<'a, &'a str>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for GetEntryRequestView<'a> {
@@ -2625,6 +2629,17 @@ impl<'a> ::buffa::MessageView<'a> for GetEntryRequestView<'a> {
                 )?;
                 view.entry_id = ::buffa::types::borrow_str(&mut cur)?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.path.push(__elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -2648,6 +2663,7 @@ impl<'a> ::buffa::MessageView<'a> for GetEntryRequestView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::GetEntryRequest {
             entry_id: self.entry_id.to_string(),
+            path: self.path.iter().map(|s| s.to_string()).collect(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -2662,6 +2678,9 @@ impl<'a> ::buffa::ViewEncode<'a> for GetEntryRequestView<'a> {
         if !self.entry_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.entry_id) as u64;
         }
+        for v in &self.path {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2675,6 +2694,9 @@ impl<'a> ::buffa::ViewEncode<'a> for GetEntryRequestView<'a> {
         use ::buffa::Enumeration as _;
         if !self.entry_id.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.entry_id, buf);
+        }
+        for v in &self.path {
+            ::buffa::types::put_string_field(2u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2699,6 +2721,9 @@ impl<'__a> ::serde::Serialize for GetEntryRequestView<'__a> {
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
         if !::buffa::json_helpers::skip_if::is_empty_str(self.entry_id) {
             __map.serialize_entry("entryId", self.entry_id)?;
+        }
+        if !self.path.is_empty() {
+            __map.serialize_entry("path", &*self.path)?;
         }
         __map.end()
     }
@@ -2793,12 +2818,19 @@ impl GetEntryRequestOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Omit to retrieve the storage root.
+    /// Omit to start at the storage root.
     ///
     /// Field 1: `entry_id`
     #[must_use]
     pub fn entry_id(&self) -> &'_ str {
         self.0.reborrow().entry_id
+    }
+    /// Resolve exact names below the supplied entry or storage root.
+    ///
+    /// Field 2: `path`
+    #[must_use]
+    pub fn path(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().path
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<GetEntryRequestView<'static>>>
@@ -4366,7 +4398,7 @@ impl ::serde::Serialize for CreateDirectoryResponseOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// MoveEntryRequest renames or moves an entry without replacing an existing one.
+/// MoveEntryRequest renames or moves an entry and merges matching directories.
 #[derive(Clone, Debug, Default)]
 pub struct MoveEntryRequestView<'a> {
     /// Field 1: `entry_id`
@@ -4379,6 +4411,8 @@ pub struct MoveEntryRequestView<'a> {
     pub name: &'a str,
     /// Field 5: `expected_parent_revision`
     pub expected_parent_revision: &'a str,
+    /// Field 6: `replace_revisions`
+    pub replace_revisions: ::buffa::RepeatedView<'a, &'a str>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for MoveEntryRequestView<'a> {
@@ -4446,6 +4480,17 @@ impl<'a> ::buffa::MessageView<'a> for MoveEntryRequestView<'a> {
                 )?;
                 view.expected_parent_revision = ::buffa::types::borrow_str(&mut cur)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.replace_revisions.push(__elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -4473,6 +4518,11 @@ impl<'a> ::buffa::MessageView<'a> for MoveEntryRequestView<'a> {
             destination_parent_id: self.destination_parent_id.to_string(),
             name: self.name.to_string(),
             expected_parent_revision: self.expected_parent_revision.to_string(),
+            replace_revisions: self
+                .replace_revisions
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -4507,6 +4557,9 @@ impl<'a> ::buffa::ViewEncode<'a> for MoveEntryRequestView<'a> {
                     + ::buffa::types::string_encoded_len(&self.expected_parent_revision)
                         as u64;
         }
+        for v in &self.replace_revisions {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4532,6 +4585,9 @@ impl<'a> ::buffa::ViewEncode<'a> for MoveEntryRequestView<'a> {
         }
         if !self.expected_parent_revision.is_empty() {
             ::buffa::types::put_string_field(5u32, &self.expected_parent_revision, buf);
+        }
+        for v in &self.replace_revisions {
+            ::buffa::types::put_string_field(6u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4572,6 +4628,9 @@ impl<'__a> ::serde::Serialize for MoveEntryRequestView<'__a> {
                     "expectedParentRevision",
                     self.expected_parent_revision,
                 )?;
+        }
+        if !self.replace_revisions.is_empty() {
+            __map.serialize_entry("replaceRevisions", &*self.replace_revisions)?;
         }
         __map.end()
     }
@@ -4690,6 +4749,11 @@ impl MoveEntryRequestOwnedView {
     #[must_use]
     pub fn expected_parent_revision(&self) -> &'_ str {
         self.0.reborrow().expected_parent_revision
+    }
+    /// Field 6: `replace_revisions`
+    #[must_use]
+    pub fn replace_revisions(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().replace_revisions
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<MoveEntryRequestView<'static>>>
@@ -5007,7 +5071,7 @@ impl ::serde::Serialize for MoveEntryResponseOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// CopyEntryRequest creates a new copy of a file without replacing an existing entry.
+/// CopyEntryRequest creates a new copy of a file.
 #[derive(Clone, Debug, Default)]
 pub struct CopyEntryRequestView<'a> {
     /// Field 1: `entry_id`
@@ -5020,6 +5084,8 @@ pub struct CopyEntryRequestView<'a> {
     pub name: &'a str,
     /// Field 5: `expected_parent_revision`
     pub expected_parent_revision: &'a str,
+    /// Field 6: `replace_revision`
+    pub replace_revision: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for CopyEntryRequestView<'a> {
@@ -5087,6 +5153,13 @@ impl<'a> ::buffa::MessageView<'a> for CopyEntryRequestView<'a> {
                 )?;
                 view.expected_parent_revision = ::buffa::types::borrow_str(&mut cur)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.replace_revision = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -5114,6 +5187,7 @@ impl<'a> ::buffa::MessageView<'a> for CopyEntryRequestView<'a> {
             destination_parent_id: self.destination_parent_id.to_string(),
             name: self.name.to_string(),
             expected_parent_revision: self.expected_parent_revision.to_string(),
+            replace_revision: self.replace_revision.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -5148,6 +5222,11 @@ impl<'a> ::buffa::ViewEncode<'a> for CopyEntryRequestView<'a> {
                     + ::buffa::types::string_encoded_len(&self.expected_parent_revision)
                         as u64;
         }
+        if !self.replace_revision.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.replace_revision) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5173,6 +5252,9 @@ impl<'a> ::buffa::ViewEncode<'a> for CopyEntryRequestView<'a> {
         }
         if !self.expected_parent_revision.is_empty() {
             ::buffa::types::put_string_field(5u32, &self.expected_parent_revision, buf);
+        }
+        if !self.replace_revision.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.replace_revision, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5213,6 +5295,9 @@ impl<'__a> ::serde::Serialize for CopyEntryRequestView<'__a> {
                     "expectedParentRevision",
                     self.expected_parent_revision,
                 )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.replace_revision) {
+            __map.serialize_entry("replaceRevision", self.replace_revision)?;
         }
         __map.end()
     }
@@ -5331,6 +5416,11 @@ impl CopyEntryRequestOwnedView {
     #[must_use]
     pub fn expected_parent_revision(&self) -> &'_ str {
         self.0.reborrow().expected_parent_revision
+    }
+    /// Field 6: `replace_revision`
+    #[must_use]
+    pub fn replace_revision(&self) -> &'_ str {
+        self.0.reborrow().replace_revision
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<CopyEntryRequestView<'static>>>
@@ -6215,6 +6305,8 @@ pub struct RestoreEntryRequestView<'a> {
     pub entry_id: &'a str,
     /// Field 2: `expected_revision`
     pub expected_revision: &'a str,
+    /// Field 3: `replace_revisions`
+    pub replace_revisions: ::buffa::RepeatedView<'a, &'a str>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for RestoreEntryRequestView<'a> {
@@ -6261,6 +6353,17 @@ impl<'a> ::buffa::MessageView<'a> for RestoreEntryRequestView<'a> {
                 )?;
                 view.expected_revision = ::buffa::types::borrow_str(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.replace_revisions.push(__elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -6291,6 +6394,11 @@ impl<'a> ::buffa::MessageView<'a> for RestoreEntryRequestView<'a> {
         ::core::result::Result::Ok(super::super::RestoreEntryRequest {
             entry_id: self.entry_id.to_string(),
             expected_revision: self.expected_revision.to_string(),
+            replace_revisions: self
+                .replace_revisions
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -6310,6 +6418,9 @@ impl<'a> ::buffa::ViewEncode<'a> for RestoreEntryRequestView<'a> {
                 += 1u64
                     + ::buffa::types::string_encoded_len(&self.expected_revision) as u64;
         }
+        for v in &self.replace_revisions {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -6326,6 +6437,9 @@ impl<'a> ::buffa::ViewEncode<'a> for RestoreEntryRequestView<'a> {
         }
         if !self.expected_revision.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.expected_revision, buf);
+        }
+        for v in &self.replace_revisions {
+            ::buffa::types::put_string_field(3u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6353,6 +6467,9 @@ impl<'__a> ::serde::Serialize for RestoreEntryRequestView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.expected_revision) {
             __map.serialize_entry("expectedRevision", self.expected_revision)?;
+        }
+        if !self.replace_revisions.is_empty() {
+            __map.serialize_entry("replaceRevisions", &*self.replace_revisions)?;
         }
         __map.end()
     }
@@ -6458,6 +6575,11 @@ impl RestoreEntryRequestOwnedView {
     #[must_use]
     pub fn expected_revision(&self) -> &'_ str {
         self.0.reborrow().expected_revision
+    }
+    /// Field 3: `replace_revisions`
+    #[must_use]
+    pub fn replace_revisions(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().replace_revisions
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<RestoreEntryRequestView<'static>>>
@@ -8670,6 +8792,8 @@ pub struct BeginUploadRequestView<'a> {
     ///
     /// Field 5: `sha256`
     pub sha256: &'a [u8],
+    /// Field 6: `replace_revision`
+    pub replace_revision: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for BeginUploadRequestView<'a> {
@@ -8737,6 +8861,13 @@ impl<'a> ::buffa::MessageView<'a> for BeginUploadRequestView<'a> {
                 )?;
                 view.sha256 = ::buffa::types::borrow_bytes(&mut cur)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.replace_revision = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -8764,6 +8895,7 @@ impl<'a> ::buffa::MessageView<'a> for BeginUploadRequestView<'a> {
             expected_parent_revision: self.expected_parent_revision.to_string(),
             size_bytes: self.size_bytes,
             sha256: (self.sha256).to_vec(),
+            replace_revision: self.replace_revision.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -8793,6 +8925,11 @@ impl<'a> ::buffa::ViewEncode<'a> for BeginUploadRequestView<'a> {
         if !self.sha256.is_empty() {
             size += 1u64 + ::buffa::types::bytes_encoded_len(&self.sha256) as u64;
         }
+        if !self.replace_revision.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.replace_revision) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -8818,6 +8955,9 @@ impl<'a> ::buffa::ViewEncode<'a> for BeginUploadRequestView<'a> {
         }
         if !self.sha256.is_empty() {
             ::buffa::types::put_shared_bytes_field(5u32, &self.sha256, buf);
+        }
+        if !self.replace_revision.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.replace_revision, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -8866,6 +9006,9 @@ impl<'__a> ::serde::Serialize for BeginUploadRequestView<'__a> {
                     "sha256",
                     &::buffa::json_helpers::BytesJson(self.sha256),
                 )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.replace_revision) {
+            __map.serialize_entry("replaceRevision", self.replace_revision)?;
         }
         __map.end()
     }
@@ -8988,6 +9131,11 @@ impl BeginUploadRequestOwnedView {
     #[must_use]
     pub fn sha256(&self) -> &'_ [u8] {
         self.0.reborrow().sha256
+    }
+    /// Field 6: `replace_revision`
+    #[must_use]
+    pub fn replace_revision(&self) -> &'_ str {
+        self.0.reborrow().replace_revision
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<BeginUploadRequestView<'static>>>
@@ -9851,6 +9999,10 @@ pub struct CommitUploadRequestView<'a> {
     ///
     /// Field 2: `expected_parent_revision`
     pub expected_parent_revision: &'a str,
+    /// Omit to use the replacement revision supplied when beginning the upload.
+    ///
+    /// Field 3: `replace_revision`
+    pub replace_revision: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for CommitUploadRequestView<'a> {
@@ -9897,6 +10049,13 @@ impl<'a> ::buffa::MessageView<'a> for CommitUploadRequestView<'a> {
                 )?;
                 view.expected_parent_revision = ::buffa::types::borrow_str(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.replace_revision = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -9927,6 +10086,7 @@ impl<'a> ::buffa::MessageView<'a> for CommitUploadRequestView<'a> {
         ::core::result::Result::Ok(super::super::CommitUploadRequest {
             upload_id: self.upload_id.to_string(),
             expected_parent_revision: self.expected_parent_revision.to_string(),
+            replace_revision: self.replace_revision.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -9947,6 +10107,11 @@ impl<'a> ::buffa::ViewEncode<'a> for CommitUploadRequestView<'a> {
                     + ::buffa::types::string_encoded_len(&self.expected_parent_revision)
                         as u64;
         }
+        if !self.replace_revision.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.replace_revision) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -9963,6 +10128,9 @@ impl<'a> ::buffa::ViewEncode<'a> for CommitUploadRequestView<'a> {
         }
         if !self.expected_parent_revision.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.expected_parent_revision, buf);
+        }
+        if !self.replace_revision.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.replace_revision, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -9994,6 +10162,9 @@ impl<'__a> ::serde::Serialize for CommitUploadRequestView<'__a> {
                     "expectedParentRevision",
                     self.expected_parent_revision,
                 )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.replace_revision) {
+            __map.serialize_entry("replaceRevision", self.replace_revision)?;
         }
         __map.end()
     }
@@ -10101,6 +10272,13 @@ impl CommitUploadRequestOwnedView {
     #[must_use]
     pub fn expected_parent_revision(&self) -> &'_ str {
         self.0.reborrow().expected_parent_revision
+    }
+    /// Omit to use the replacement revision supplied when beginning the upload.
+    ///
+    /// Field 3: `replace_revision`
+    #[must_use]
+    pub fn replace_revision(&self) -> &'_ str {
+        self.0.reborrow().replace_revision
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<CommitUploadRequestView<'static>>>
@@ -10903,6 +11081,564 @@ impl ::buffa::HasMessageView for super::super::CancelUploadResponse {
     type ViewHandle = CancelUploadResponseOwnedView;
 }
 impl ::serde::Serialize for CancelUploadResponseOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// Attached to already_exists when the operation can replace the listed files.
+/// Retry with their exact revisions after the user confirms the replacements.
+#[derive(Clone, Debug, Default)]
+pub struct ReplacementRequiredView<'a> {
+    /// Field 1: `files`
+    pub files: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::ReplacementView<'a>,
+    >,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for ReplacementRequiredView<'a> {
+    type Owned = super::super::ReplacementRequired;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::ReplacementView,
+                    >(),
+                )?;
+                view.files
+                    .push(
+                        <super::super::__buffa::view::ReplacementView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::ReplacementRequired,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::ReplacementRequired,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::ReplacementRequired {
+            files: self
+                .files
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ReplacementRequiredView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        for v in &self.files {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.files {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ReplacementRequiredView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !self.files.is_empty() {
+            __map.serialize_entry("files", &*self.files)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ReplacementRequiredView<'a> {
+    const PACKAGE: &'static str = "arcdos.files.v1";
+    const NAME: &'static str = "ReplacementRequired";
+    const FULL_NAME: &'static str = "arcdos.files.v1.ReplacementRequired";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.ReplacementRequired";
+}
+::buffa::impl_default_view_instance!(ReplacementRequiredView);
+::buffa::impl_view_reborrow!(ReplacementRequiredView);
+/** Self-contained, `'static` owned view of a `ReplacementRequired` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ReplacementRequiredView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ReplacementRequiredView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ReplacementRequiredOwnedView(
+    ::buffa::OwnedView<ReplacementRequiredView<'static>>,
+);
+impl ReplacementRequiredOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ReplacementRequiredOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ReplacementRequiredOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::ReplacementRequired,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ReplacementRequiredOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ReplacementRequiredView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ReplacementRequiredView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::ReplacementRequired {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `files`
+    #[must_use]
+    pub fn files(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::ReplacementView<'_>> {
+        &self.0.reborrow().files
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ReplacementRequiredView<'static>>>
+for ReplacementRequiredOwnedView {
+    fn from(inner: ::buffa::OwnedView<ReplacementRequiredView<'static>>) -> Self {
+        ReplacementRequiredOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ReplacementRequiredOwnedView>
+for ::buffa::OwnedView<ReplacementRequiredView<'static>> {
+    fn from(wrapper: ReplacementRequiredOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ReplacementRequiredView<'static>>>
+for ReplacementRequiredOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ReplacementRequiredView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::ReplacementRequired {
+    type View<'a> = ReplacementRequiredView<'a>;
+    type ViewHandle = ReplacementRequiredOwnedView;
+}
+impl ::serde::Serialize for ReplacementRequiredOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct ReplacementView<'a> {
+    /// Field 1: `path`
+    pub path: &'a str,
+    /// Field 2: `revision`
+    pub revision: &'a str,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for ReplacementView<'a> {
+    type Owned = super::super::Replacement;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.path = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.revision = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::Replacement, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::Replacement, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::Replacement {
+            path: self.path.to_string(),
+            revision: self.revision.to_string(),
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ReplacementView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.path.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.path) as u64;
+        }
+        if !self.revision.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.revision) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.path.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.path, buf);
+        }
+        if !self.revision.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.revision, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ReplacementView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.path) {
+            __map.serialize_entry("path", self.path)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.revision) {
+            __map.serialize_entry("revision", self.revision)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ReplacementView<'a> {
+    const PACKAGE: &'static str = "arcdos.files.v1";
+    const NAME: &'static str = "Replacement";
+    const FULL_NAME: &'static str = "arcdos.files.v1.Replacement";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.Replacement";
+}
+::buffa::impl_default_view_instance!(ReplacementView);
+::buffa::impl_view_reborrow!(ReplacementView);
+/** Self-contained, `'static` owned view of a `Replacement` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ReplacementView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ReplacementView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ReplacementOwnedView(::buffa::OwnedView<ReplacementView<'static>>);
+impl ReplacementOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ReplacementOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ReplacementOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::Replacement,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ReplacementOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ReplacementView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ReplacementView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::Replacement {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `path`
+    #[must_use]
+    pub fn path(&self) -> &'_ str {
+        self.0.reborrow().path
+    }
+    /// Field 2: `revision`
+    #[must_use]
+    pub fn revision(&self) -> &'_ str {
+        self.0.reborrow().revision
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ReplacementView<'static>>>
+for ReplacementOwnedView {
+    fn from(inner: ::buffa::OwnedView<ReplacementView<'static>>) -> Self {
+        ReplacementOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ReplacementOwnedView>
+for ::buffa::OwnedView<ReplacementView<'static>> {
+    fn from(wrapper: ReplacementOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ReplacementView<'static>>>
+for ReplacementOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ReplacementView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::Replacement {
+    type View<'a> = ReplacementView<'a>;
+    type ViewHandle = ReplacementOwnedView;
+}
+impl ::serde::Serialize for ReplacementOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

@@ -6,9 +6,10 @@
   import { SvelteSet } from 'svelte/reactivity';
   import ThemeControl from '../ThemeControl.svelte';
   import { EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
-  import { fileError, requireEntry, rpcOptions, type FileClient } from './client';
+  import { fileError, requireEntry, rpcOptions, withReplacement, type FileClient } from './client';
   import { Drive, locationFrom, viewEntries, type Section, type Sort } from './drive.svelte';
   import Entries from './Entries.svelte';
+  import EntryMenu, { type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
   import IndexingStatus from './IndexingStatus.svelte';
   import Preview from './Preview.svelte';
@@ -19,6 +20,9 @@
   import { createTransferQueue, type TransferJob } from './transfers';
 
   const drive = new Drive();
+  const sidebarPreference = 'arcdos.sidebar-width';
+  const minSidebarWidth = 160;
+  const maxSidebarWidth = 400;
   const sections = [
     { id: 'files', label: 'My files', icon: 'folder' },
     { id: 'recent', label: 'Recent', icon: 'clock' },
@@ -33,6 +37,10 @@
   let token = $state('');
   let filter = $state('');
   let searchOpen = $state(false);
+  let entryMenu = $state.raw<EntryMenuTarget>();
+  let sidebarWidth = $state<number>();
+  let sidebarActualWidth = $state(0);
+  let windowWidth = $state(0);
   let semanticEnabled = $state(true);
   let sort = $state<Sort>('default');
   let selected = $state.raw<ReadonlySet<string>>(new Set());
@@ -51,7 +59,9 @@
   let activeWorkspace = $state.raw<Workspace | undefined>();
   let storagePanel = $state<{ lock(): void }>();
   let activeOperation: AbortController | undefined;
+  let navigation: AbortController | undefined;
   let inspectTimer: ReturnType<typeof setTimeout> | undefined;
+  let sidebarDrag: { pointerId: number; x: number; width: number } | undefined;
 
   const queue = createTransferQueue((items) => { jobs = items; }, (entry) => {
     drive.remember(entry);
@@ -59,6 +69,7 @@
   });
 
   const section = $derived(drive.location.section);
+  const drawer = $derived(preview ?? drive.openedFile);
   const account = $derived(drive.session?.mode === 'cloudflare' ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
     ? drive.folder?.name || activeWorkspace?.name || 'My files'
@@ -74,8 +85,13 @@
   const dialogTitle = $derived(dialog?.kind === 'create' ? 'New folder'
     : dialog?.kind === 'rename' ? 'Rename item' : 'Move to trash');
   const pageOptions = $derived(sort === 'default' && section === 'recent' ? 'Recently opened' : 'Name A–Z');
+  const sidebarMaximum = $derived(Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Math.round(windowWidth * 0.42))));
 
   onMount(() => {
+    try {
+      const saved = Number(localStorage.getItem(sidebarPreference));
+      if (saved >= minSidebarWidth && saved <= maxSidebarWidth) sidebarWidth = saved;
+    } catch { /* Storage is optional for layout preferences. */ }
     drive.onWorkspaceLocked = () => {
       storagePanel?.lock();
       if (activeWorkspace?.secure) void chooseWorkspace();
@@ -102,15 +118,16 @@
         clearWorkspace();
         drive.entries = [];
         drive.folder = null;
+        drive.openedFile = null;
         drive.breadcrumbs = [];
       });
       return;
     }
     untrack(() => {
-      clearTimeout(inspectTimer);
       clearSelection();
       filter = '';
       searchOpen = false;
+      entryMenu = undefined;
       preview = null;
       notice = '';
       warning = '';
@@ -130,13 +147,14 @@
   }
 
   function clearWorkspace() {
-    clearTimeout(inspectTimer);
+    navigation?.abort();
     activeOperation?.abort();
     activeOperation = undefined;
     queue.dispose();
     clearSelection();
     token = '';
     searchOpen = false;
+    entryMenu = undefined;
     clipboard = null;
     preview = null;
     dialog = null;
@@ -159,45 +177,107 @@
     }
   }
 
-  async function navigate(destination: Section, folderId = '') {
+  async function navigate(destination: Section, entry?: Entry, replaceState = false) {
     clearTimeout(inspectTimer);
     searchOpen = false;
-    if (drive.location.section === destination && drive.location.folderId === folderId) return;
+    entryMenu = undefined;
+    navigation?.abort();
+    const request = new AbortController();
+    navigation = request;
     try {
-      const path = destination === 'files' && folderId ? resolve('/files/[folderId]', { folderId }) : resolve('files/');
+      const names = destination === 'files' && entry ? await drive.pathFor(entry, request.signal) : [];
+      if (request.signal.aborted) return;
+      const path = names.length
+        ? resolve('/files/[...path]', { path: names.map(encodeURIComponent).join('/') })
+        : resolve('files/');
       const url = new URL(path, window.location.origin);
       if (destination !== 'files') url.searchParams.set('view', destination);
       if (activeWorkspace && !activeWorkspace.defaultWorkspace) url.searchParams.set('workspace', activeWorkspace.workspaceId);
       // Both path branches use resolve() above; only query parameters change here.
       // eslint-disable-next-line svelte/no-navigation-without-resolve
-      await goto(url);
+      if (url.pathname !== page.url.pathname || url.search !== page.url.search) await goto(url, { replaceState });
     } catch (error) {
-      warning = fileError(error);
+      if (!request.signal.aborted) warning = fileError(error);
     }
   }
 
   function openEntry(entry: Entry) {
-    clearTimeout(inspectTimer);
     if (entry.trashed) {
       warning = 'Restore the item to open it.';
-    } else if (entry.kind === EntryKind.DIRECTORY) {
-      void navigate('files', entry.entryId);
     } else {
-      drive.remember(entry);
-      preview = entry;
+      void navigate('files', entry);
     }
   }
 
   function inspectEntry(entry: Entry) {
-    selectionAnchor = entry.entryId;
     clearTimeout(inspectTimer);
-    const show = () => {
-      if (!entry.trashed && entry.kind === EntryKind.FILE) drive.remember(entry);
-      preview = entry;
-    };
-    // Let a double-click enter a folder before opening a drawer changes the grid width.
-    if (preview) show();
-    else inspectTimer = setTimeout(show, 250);
+    if (!entry.trashed && entry.kind === EntryKind.FILE) drive.remember(entry);
+    preview = entry;
+  }
+
+  function scheduleInspection(entry: Entry) {
+    clearTimeout(inspectTimer);
+    // Let a double-click open the file before the drawer resizes the entry list.
+    inspectTimer = setTimeout(() => inspectEntry(entry), 250);
+  }
+
+  function runEntryAction(action: EntryAction, entry: Entry) {
+    entryMenu = undefined;
+    searchOpen = false;
+    if (action === 'preview') inspectEntry(entry);
+    else if (!entry.trashed && !operationBusy) {
+      pickDialog(action === 'rename' ? { kind: 'rename', entry } : { kind: 'trash', entries: [entry] });
+    }
+  }
+
+  function setSidebarWidth(width: number) {
+    sidebarWidth = Math.min(sidebarMaximum, Math.max(minSidebarWidth, width));
+  }
+
+  function saveSidebarWidth() {
+    if (sidebarWidth === undefined) return;
+    try {
+      localStorage.setItem(sidebarPreference, String(sidebarWidth));
+    } catch { /* The new width still applies to the current page. */ }
+  }
+
+  function beginSidebarResize(event: PointerEvent & { currentTarget: HTMLDivElement }) {
+    if (event.button !== 0 || sidebarDrag) return;
+    event.preventDefault();
+    event.currentTarget.focus();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    sidebarDrag = { pointerId: event.pointerId, x: event.clientX, width: sidebarActualWidth };
+  }
+
+  function moveSidebarResize(event: PointerEvent) {
+    if (sidebarDrag?.pointerId === event.pointerId) {
+      setSidebarWidth(sidebarDrag.width + event.clientX - sidebarDrag.x);
+    }
+  }
+
+  function endSidebarResize(event: PointerEvent) {
+    if (sidebarDrag?.pointerId !== event.pointerId) return;
+    sidebarDrag = undefined;
+    saveSidebarWidth();
+  }
+
+  function resizeSidebarByKey(event: KeyboardEvent) {
+    let width: number;
+    switch (event.key) {
+      case 'ArrowLeft': width = sidebarActualWidth - 16; break;
+      case 'ArrowRight': width = sidebarActualWidth + 16; break;
+      case 'Home': width = minSidebarWidth; break;
+      case 'End': width = sidebarMaximum; break;
+      default: return;
+    }
+    event.preventDefault();
+    setSidebarWidth(width);
+    saveSidebarWidth();
+  }
+
+  function closePreview() {
+    preview = null;
+    if (drive.openedFile && drive.folder) void navigate('files', drive.folder, true);
   }
 
   function clearSelection() {
@@ -279,10 +359,11 @@
         const entry = active.entry;
         const destination = parent?.entryId === entry.parentId
           ? parent : await getParent(client, entry.parentId, signal);
-        await client.files.moveEntry({
+        await withReplacement((replaceRevisions) => client.files.moveEntry({
           entryId: entry.entryId, expectedRevision: entry.revision, name,
-          destinationParentId: destination.entryId, expectedParentRevision: destination.revision
-        }, rpcOptions(signal));
+          destinationParentId: destination.entryId, expectedParentRevision: destination.revision,
+          replaceRevisions
+        }, rpcOptions(signal)), signal);
       } else if (active.kind === 'trash') {
         for (const entry of active.entries) {
           try {
@@ -327,8 +408,15 @@
             entryId: item.entryId, expectedRevision: item.revision, name: item.name,
             destinationParentId: parent.entryId, expectedParentRevision: parent.revision
           };
-          if (mode === 'move') await client.files.moveEntry(request, rpcOptions(signal));
-          else await client.files.copyEntry(request, rpcOptions(signal));
+          if (mode === 'move') {
+            await withReplacement((replaceRevisions) => client.files.moveEntry({
+              ...request, replaceRevisions
+            }, rpcOptions(signal)), signal);
+          } else {
+            await withReplacement(([replaceRevision]) => client.files.copyEntry({
+              ...request, replaceRevision
+            }, rpcOptions(signal)), signal);
+          }
           completed.add(item.entryId);
         } catch (error) {
           if (completed.size) throw new Error(`${completed.size} of ${items.length} finished. ${fileError(error)}`, { cause: error });
@@ -355,9 +443,9 @@
       let count = 0;
       for (const item of items) {
         try {
-          await client.files.restoreEntry({
-            entryId: item.entryId, expectedRevision: item.revision
-          }, rpcOptions(signal));
+          await withReplacement((replaceRevisions) => client.files.restoreEntry({
+            entryId: item.entryId, expectedRevision: item.revision, replaceRevisions
+          }, rpcOptions(signal)), signal);
           count += 1;
         } catch (error) {
           if (count) throw new Error(`${count} of ${items.length} restored. ${fileError(error)}`, { cause: error });
@@ -395,14 +483,14 @@
   }
 
   function shortcuts(event: KeyboardEvent) {
-    if (!drive.client || dialog || operationBusy || event.defaultPrevented || event.repeat) return;
+    if (!drive.client || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       searchOpen = true;
       return;
     }
-    if (searchOpen || (preview && event.key === 'Escape')) return;
+    if (searchOpen || (drawer && event.key === 'Escape')) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('.preview')) return;
     if (target instanceof HTMLElement && (target.isContentEditable
@@ -440,9 +528,10 @@
   <title>Files · ArcDOS</title>
   <meta name="description" content="Browse and manage your shared ArcDOS files." />
 </svelte:head>
-<svelte:window onkeydown={shortcuts} />
+<svelte:window onkeydown={shortcuts} bind:innerWidth={windowWidth} />
 
-<div class="arc-workspace" style:--drive-preview-width={preview ? 'clamp(17rem, 40vw, 23rem)' : '0px'}>
+<div class="arc-workspace" style:--drive-preview-width={drawer ? 'clamp(17rem, 40vw, 23rem)' : '0px'}
+  style:--drive-sidebar-width={sidebarWidth === undefined ? undefined : `${sidebarWidth}px`}>
   {#if !drive.client}
     <main class="drive-gate">
       <section class="drive-connect" aria-labelledby="connect-title">
@@ -485,7 +574,7 @@
       </section>
     </main>
   {:else}
-    <aside class="drive-sidebar">
+    <aside class="drive-sidebar" id="drive-sidebar" bind:offsetWidth={sidebarActualWidth}>
       <div class="drive-brand"><span class="drive-brand-mark"><Icon name="folder" size={21} /></span> ArcDOS</div>
       <span class="drive-eyebrow drive-sidebar-label">Workspace</span>
       <nav aria-label="Workspace">
@@ -514,6 +603,12 @@
         {/if}
       </div>
     </aside>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable separator is a keyboard-focusable window splitter.) -->
+    <div class="drive-sidebar-resize" role="separator" tabindex="0" aria-label="Resize sidebar"
+      aria-controls="drive-sidebar" aria-orientation="vertical" aria-valuemin={minSidebarWidth}
+      aria-valuemax={sidebarMaximum} aria-valuenow={sidebarActualWidth}
+      onpointerdown={beginSidebarResize} onpointermove={moveSidebarResize} onlostpointercapture={endSidebarResize}
+      onkeydown={resizeSidebarByKey}></div>
 
     <main class="drive-main" aria-busy={drive.loading}>
       <header class="drive-top">
@@ -524,17 +619,16 @@
               {#if index === drive.breadcrumbs.length - 1}
                 <span aria-current="page">{crumb.name || 'My files'}</span>
               {:else}
-                <button type="button" onclick={() => navigate('files', index ? crumb.entryId : '')}>{crumb.name || 'My files'}</button>
+                <button type="button" onclick={() => navigate('files', index ? crumb : undefined)}>{crumb.name || 'My files'}</button>
               {/if}
             {/each}
           {:else}
             <span aria-current="page">{heading}</span>
           {/if}
         </nav>
-        <button class="drive-search-launch" type="button" aria-haspopup="dialog" onclick={() => { searchOpen = true; }}>
-          <Icon name="search" size={16} />
-          <span>Search files</span>
-          <kbd aria-hidden="true">Ctrl K</kbd>
+        <button class="drive-search-launch" type="button" aria-label="Search files" title="Search files (Ctrl or Cmd + K)"
+          aria-haspopup="dialog" onclick={() => { entryMenu = undefined; searchOpen = true; }}>
+          <Icon name="search" size={18} />
         </button>
         <ThemeControl />
         {#if drive.session?.mode !== 'disabled'}
@@ -634,7 +728,9 @@
               resetKey={`${section}/${drive.location.folderId}/${sort}/${filter}`}
               readOnly={!writable} hasMore={!!drive.next && !drive.moreError} loadingMore={drive.loadingMore}
               autoLoad={!filter.trim()} onLoadMore={() => drive.loadMore()}
-              onOpen={openEntry} onInspect={inspectEntry} onSelectionChange={(ids) => { clearTimeout(inspectTimer); selected = ids; }}
+              onOpen={openEntry} onInspect={scheduleInspection}
+              onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}
+              onContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
               onSelect={selectEntry} onFavorite={(entry) => drive.toggleFavorite(entry)}
               onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} />
           {/if}
@@ -648,17 +744,25 @@
           <TransferPanel {jobs} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
         {/if}
       </div>
-      {#if preview}
-        <Preview entry={preview} load={drive.client.content} onClose={() => { preview = null; }}
-          onDownload={download} onOpenFolder={(entry) => { preview = null; void navigate('files', entry.entryId); }} />
+      {#if drawer}
+        <Preview entry={drawer} load={drive.client.content} onClose={closePreview}
+          onDownload={download} onOpenFolder={openEntry} />
       {/if}
       </div>
     </main>
+    {#if entryMenu}
+      {#key entryMenu}
+        <EntryMenu target={entryMenu} allowChanges={!operationBusy} onAction={runEntryAction}
+          onDismiss={() => { entryMenu = undefined; }} />
+      {/key}
+    {/if}
     {#if searchOpen}
       <SearchDialog client={drive.client} folderId={section === 'files' ? drive.location.folderId : ''}
-        bind:semanticEnabled onClose={() => { searchOpen = false; }} onOpen={(entry) => {
+        bind:semanticEnabled allowChanges={!operationBusy} onAction={runEntryAction}
+        onClose={() => { searchOpen = false; }} onOpen={(entry) => {
           searchOpen = false;
-          inspectEntry(entry);
+          if (entry.kind === EntryKind.DIRECTORY) openEntry(entry);
+          else inspectEntry(entry);
         }} />
     {/if}
   {/if}

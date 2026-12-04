@@ -159,3 +159,11 @@ Read capacity through anchored filesystem descriptors and deduplicate disk cards
 Use paired local CLIP text and vision ONNX encoders in the optional private embedding worker. Send at most 16 MiB of image bytes through the existing authenticated worker connection. Decode the first frame of supported raster formats with a 16-million-pixel limit. Keep the shared file tree outside the worker and keep secure workspace files out of worker requests. Index current image revisions separately from document chunks, retry temporary failures, and remember unsupported inputs until their revisions or the model change.
 
 Rank keyword, document, and visual matches independently and fuse their ranks. Return optional query distances and sparse same-model similarity links for the final authorized results. Keep model vectors in private state. [Search API](../api/search-v1.md) · [Worker setup](../deployment/local-ai.md#enable-image-search)
+
+## ADR 022 · Resolve named workspace URLs and confirm file replacements
+
+**Status** Accepted. Supersedes the route decision in ADR 016.
+
+Open files and folders at their exact named path under `/files/`. Resolve URL segments inside the chosen workspace through authorized Connect metadata reads. Opaque IDs continue to identify entries in the catalog and API. Named links follow locations, so an item's URL changes when it moves or its name changes.
+
+Merge matching folders on move and restore, retaining the destination folder's ID and moving each unique child with its existing ID. Require confirmation of the current destination revision for each file replacement. Use the existing rubbish bin and durable rename journal to preserve displaced files. A multi-file merge can make partial progress if storage or an external writer interrupts it. Already moved items remain at the destination, and the remaining source contents can be retried. [File API](../api/files-v1.md)

@@ -1,6 +1,6 @@
 import { Code, ConnectError, createClient, type Client } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
-import { FileService, TransferService, WorkspaceService, type Entry } from '../gen/arcdos/files/v1/files_pb';
+import { FileService, ReplacementRequiredSchema, TransferService, WorkspaceService, type Entry } from '../gen/arcdos/files/v1/files_pb';
 import { SearchService } from '../gen/arcdos/search/v1/search_pb';
 
 export interface FileClient {
@@ -74,6 +74,25 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
 }
 
 export const rpcOptions = (signal?: AbortSignal) => ({ signal, timeoutMs: 12_000 });
+
+export async function withReplacement<T>(
+  operation: (revisions: string[]) => Promise<T>, signal: AbortSignal
+): Promise<T> {
+  try {
+    return await operation([]);
+  } catch (error) {
+    signal.throwIfAborted();
+    const failure = ConnectError.from(error);
+    const files = failure.findDetails(ReplacementRequiredSchema)[0]?.files;
+    if (failure.code !== Code.AlreadyExists || !files?.length) throw error;
+    const list = files.map(({ path }) => path).join('\n');
+    const question = files.length === 1 ? 'Replace this file?' : `Replace these ${files.length} files?`;
+    if (!window.confirm(`${question}\n\n${list}\n\nThe previous versions will move to the rubbish bin.`)) {
+      throw new ConnectError('Replacement cancelled.', Code.Canceled);
+    }
+    return operation(files.map(({ revision }) => revision));
+  }
+}
 
 export function requireEntry(entry: Entry | undefined): Entry {
   if (!entry) throw new Error('The server returned no file metadata.');

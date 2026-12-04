@@ -92,6 +92,198 @@ async fn root(app: &Router) -> Value {
 }
 
 #[tokio::test]
+async fn named_entries_merge_recursively_after_confirming_current_files() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let files = fixture.data.join("files");
+    let source_path = files.join("Outgoing/Plans/資料");
+    let target_path = files.join("Incoming/Plans/資料");
+    fs::create_dir_all(&source_path).unwrap();
+    fs::create_dir_all(&target_path).unwrap();
+    fs::write(source_path.join("report #1.txt"), "incoming").unwrap();
+    fs::write(source_path.join("independent.txt"), "other source file").unwrap();
+    fs::write(target_path.join("report #1.txt"), "existing").unwrap();
+    fs::write(target_path.join("untouched.txt"), "other destination file").unwrap();
+
+    let source = file(&app, "GetEntry", json!({"path": ["Outgoing", "Plans"]})).await;
+    let child = file(
+        &app,
+        "GetEntry",
+        json!({"path": ["Outgoing", "Plans", "資料", "report #1.txt"]}),
+    )
+    .await;
+    let parent = file(&app, "GetEntry", json!({"path": ["Incoming"]})).await;
+    let target = file(&app, "GetEntry", json!({"path": ["Incoming", "Plans"]})).await;
+    let duplicate = file(
+        &app,
+        "CreateDirectory",
+        json!({
+            "parentId": parent["entry"]["entryId"],
+            "expectedParentRevision": parent["entry"]["revision"],
+            "name": "Plans",
+        }),
+    )
+    .await;
+    assert_eq!(target["entry"]["entryId"], duplicate["entry"]["entryId"]);
+
+    let mut request = json!({
+        "entryId": source["entry"]["entryId"],
+        "expectedRevision": source["entry"]["revision"],
+        "destinationParentId": parent["entry"]["entryId"],
+        "expectedParentRevision": parent["entry"]["revision"],
+        "name": "Plans",
+    });
+    let (status, error) = rpc(&app, "FileService", "MoveEntry", request.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["code"], "already_exists");
+    assert_eq!(
+        error["details"][0]["type"],
+        "arcdos.files.v1.ReplacementRequired"
+    );
+    assert!(source_path.join("independent.txt").exists());
+    assert!(!target_path.join("independent.txt").exists());
+
+    let path = json!({"path": ["Incoming", "Plans", "資料", "report #1.txt"]});
+    let old = file(&app, "GetEntry", path.clone()).await;
+    request["replaceRevisions"] = json!([old["entry"]["revision"]]);
+    fs::write(target_path.join("report #1.txt"), "changed after review").unwrap();
+    assert_eq!(
+        rpc(&app, "FileService", "MoveEntry", request.clone())
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert!(source_path.join("report #1.txt").exists());
+    assert_eq!(
+        fs::read_to_string(target_path.join("report #1.txt")).unwrap(),
+        "changed after review"
+    );
+
+    let current = file(&app, "GetEntry", path.clone()).await;
+    request["replaceRevisions"] = json!([current["entry"]["revision"]]);
+    let merged = file(&app, "MoveEntry", request).await;
+    assert_eq!(merged["entry"]["entryId"], target["entry"]["entryId"]);
+    assert!(!files.join("Outgoing/Plans").exists());
+    assert!(target_path.join("independent.txt").exists());
+    assert!(target_path.join("untouched.txt").exists());
+    assert_eq!(
+        fs::read_to_string(target_path.join("report #1.txt")).unwrap(),
+        "incoming"
+    );
+    let replacement = file(&app, "GetEntry", path).await;
+    assert_eq!(replacement["entry"]["entryId"], child["entry"]["entryId"]);
+    let trash = file(&app, "ListTrash", json!({})).await;
+    assert_eq!(trash["entries"][0]["entryId"], old["entry"]["entryId"]);
+    assert_eq!(
+        fs::read_to_string(
+            fixture
+                .data
+                .join("state/trash")
+                .join(old["entry"]["entryId"].as_str().unwrap())
+        )
+        .unwrap(),
+        "changed after review"
+    );
+
+    for path in [json!(["..", "state"]), json!(["Incoming/Plans"])] {
+        assert_eq!(
+            rpc(&app, "FileService", "GetEntry", json!({"path": path}))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+}
+
+#[tokio::test]
+async fn upload_replacement_checks_staged_bytes_and_the_reviewed_destination() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let path = fixture.data.join("files/test.txt");
+    fs::write(&path, "original").unwrap();
+    let lookup = json!({"path": ["test.txt"]});
+    let original = file(&app, "GetEntry", lookup.clone()).await;
+    let mut begin = json!({
+        "name": "test.txt",
+        "expectedParentRevision": root(&app).await["revision"],
+        "sizeBytes": "3",
+        "sha256": STANDARD.encode(Sha256::digest(b"new")),
+    });
+    assert_eq!(
+        rpc(&app, "TransferService", "BeginUpload", begin.clone())
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    begin["replaceRevision"] = original["entry"]["revision"].clone();
+    let stage = ok(&app, "TransferService", "BeginUpload", begin.clone()).await;
+    let id = stage["upload"]["uploadId"].as_str().unwrap();
+    let route = format!("/api/files/v1/uploads/{id}");
+    assert_eq!(
+        patch(&app, &route, 0, b"bad").await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        rpc(
+            &app,
+            "TransferService",
+            "CommitUpload",
+            json!({"uploadId": id})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+
+    let stage = ok(&app, "TransferService", "BeginUpload", begin).await;
+    let id = stage["upload"]["uploadId"].as_str().unwrap();
+    let route = format!("/api/files/v1/uploads/{id}");
+    assert_eq!(
+        patch(&app, &route, 0, b"new").await.0,
+        StatusCode::NO_CONTENT
+    );
+    fs::write(&path, "edited").unwrap();
+    let (status, error) = rpc(
+        &app,
+        "TransferService",
+        "CommitUpload",
+        json!({"uploadId": id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        error["details"][0]["type"],
+        "arcdos.files.v1.ReplacementRequired"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "edited");
+
+    let current = file(&app, "GetEntry", lookup).await;
+    let published = ok(
+        &app,
+        "TransferService",
+        "CommitUpload",
+        json!({
+            "uploadId": id, "replaceRevision": current["entry"]["revision"]
+        }),
+    )
+    .await;
+    assert_eq!(fs::read_to_string(path).unwrap(), "new");
+    let retry = ok(
+        &app,
+        "TransferService",
+        "CommitUpload",
+        json!({"uploadId": id}),
+    )
+    .await;
+    assert_eq!(retry["entry"]["entryId"], published["entry"]["entryId"]);
+    assert_eq!(
+        file(&app, "ListTrash", json!({})).await["entries"][0]["entryId"],
+        original["entry"]["entryId"]
+    );
+}
+
+#[tokio::test]
 async fn file_routes_are_opt_in_and_require_the_token() {
     let fixture = Fixture::new();
     let get_entry = "/arcdos.files.v1.FileService/GetEntry";

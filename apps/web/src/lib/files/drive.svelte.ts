@@ -6,7 +6,7 @@ import { getSession, type Session } from './session';
 export type Section = 'files' | 'recent' | 'favorites' | 'trash';
 export type Layout = 'list' | 'grid';
 export type Sort = 'default' | 'name' | 'newest' | 'largest';
-export interface Location { section: Section; folderId: string }
+export interface Location { section: Section; folderId: string; path?: string[] }
 
 const PAGE_SIZE = 120;
 const PREFERENCES = 'arcdos.files.preferences.v1';
@@ -19,13 +19,12 @@ export function locationFrom(url: { pathname?: string; searchParams: Pick<URLSea
   if (view === 'recent' || view === 'favorites' || view === 'trash') {
     return { section: view, folderId: '' };
   }
-  const folder = /^\/files\/([^/]+)\/?$/.exec(url.pathname ?? '');
-  let folderId = url.searchParams.get('folder') ?? '';
-  if (folder) {
-    try { folderId = decodeURIComponent(folder[1]); }
-    catch { folderId = ''; }
+  const suffix = /^\/files\/(.+?)\/?$/.exec(url.pathname ?? '')?.[1];
+  if (suffix) {
+    try { return { section: 'files', folderId: '', path: suffix.split('/').map(decodeURIComponent) }; }
+    catch { return { section: 'files', folderId: '', path: [''] }; }
   }
-  return { section: 'files', folderId };
+  return { section: 'files', folderId: url.searchParams.get('folder') ?? '' };
 }
 
 export function viewEntries(entries: Entry[], filter: string, sort: Sort, section: Section): Entry[] {
@@ -60,6 +59,7 @@ export class Drive {
   location = $state.raw<Location>({ section: 'files', folderId: '' });
   entries = $state.raw<Entry[]>([]);
   folder = $state.raw<Entry | null>(null);
+  openedFile = $state.raw<Entry | null>(null);
   breadcrumbs = $state.raw<Entry[]>([]);
   next = $state('');
   total = $state(0n);
@@ -89,6 +89,7 @@ export class Drive {
     this.#subscription?.abort();
     this.entries = [];
     this.folder = null;
+    this.openedFile = null;
     this.breadcrumbs = [];
     this.next = '';
     this.total = 0n;
@@ -263,6 +264,7 @@ export class Drive {
     if (!refresh) {
       this.entries = [];
       this.folder = null;
+      this.openedFile = null;
       this.breadcrumbs = [];
       this.next = '';
       this.total = 0n;
@@ -271,12 +273,18 @@ export class Drive {
     const options = rpcOptions(request.signal);
     try {
       if (location.section === 'files') {
+        const opened = location.path ? await resolvePath(client, location.path, request.signal) : null;
+        const file = opened?.kind === EntryKind.FILE ? opened : null;
+        const folderId = file?.parentId ?? opened?.entryId ?? location.folderId;
         const [trail, page] = await Promise.all([
-          getTrail(client, location.folderId, request.signal),
-          client.files.listEntries({ parentId: location.folderId, pageSize: PAGE_SIZE }, options)
+          getTrail(client, folderId, request.signal),
+          client.files.listEntries({ parentId: folderId, pageSize: PAGE_SIZE }, options)
         ]);
         if (request.signal.aborted) return;
+        this.location = { ...location, folderId: trail.length > 1 ? folderId : '' };
         this.folder = trail[trail.length - 1];
+        if (file && !refresh) this.remember(file);
+        this.openedFile = file;
         this.breadcrumbs = trail;
         this.entries = page.entries;
         this.next = page.nextPageToken;
@@ -307,6 +315,17 @@ export class Drive {
 
   refresh() {
     return this.open(this.location, true);
+  }
+
+  async pathFor(entry: Entry, signal: AbortSignal): Promise<string[]> {
+    const client = this.client;
+    if (!client || entry.trashed) throw new Error('This item is no longer available.');
+    const index = this.breadcrumbs.findIndex((folder) => folder.entryId === entry.entryId);
+    if (index >= 0) return this.breadcrumbs.slice(1, index + 1).map((folder) => folder.name);
+    const trail = this.folder?.entryId === entry.parentId
+      ? this.breadcrumbs
+      : await getTrail(client, entry.parentId, signal);
+    return [...trail.slice(1).map((folder) => folder.name), entry.name];
   }
 
   async loadMore() {
@@ -391,6 +410,19 @@ export class Drive {
     };
     signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
     void poll();
+  }
+}
+
+async function resolvePath(client: FileClient, path: string[], signal: AbortSignal): Promise<Entry> {
+  const options = rpcOptions(signal);
+  try {
+    return requireEntry((await client.files.getEntry({ path }, options)).entry);
+  } catch (error) {
+    const legacyId = path.length === 1 && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(path[0]);
+    if (!legacyId || ConnectError.from(error).code !== Code.NotFound) throw error;
+    const entry = requireEntry((await client.files.getEntry({ entryId: path[0] }, options)).entry);
+    if (entry.trashed || entry.kind !== EntryKind.DIRECTORY) throw error;
+    return entry;
   }
 }
 

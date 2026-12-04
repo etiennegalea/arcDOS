@@ -43,13 +43,13 @@ for (const layout of ['list', 'grid'] as const) {
     await page.mouse.move(first.x + 5, first.y + 5, { steps: 8 });
     await expect(page.locator('.selection-rectangle')).toBeVisible();
     await page.mouse.up();
-    const selected = page.getByRole('checkbox', { checked: true });
+    const selected = page.getByRole('button', { name: /^note-\d+\.txt$/, pressed: true });
     expect(await selected.count()).toBeGreaterThanOrEqual(2);
     await expect(page.locator('.drive-footer-details')).toHaveText(/8 items \(\d+ selected\)/);
     await expect(page.locator('.selection-rectangle')).toHaveCount(0);
     // A blank click clears the selection without opening a preview drawer.
     await page.mouse.click(bounds.x + bounds.width - 4, bounds.y + bounds.height - 8);
-    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0);
+    await expect(selected).toHaveCount(0);
     await expect(page.locator('.drive-footer-details')).toHaveText('8 items');
     await expect(page.getByRole('complementary', { name: /^note-/ })).toHaveCount(0);
   });

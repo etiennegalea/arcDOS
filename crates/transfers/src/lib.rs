@@ -58,6 +58,8 @@ pub struct UploadTarget {
     pub parent_id: String,
     pub name: String,
     pub parent_revision: String,
+    #[serde(default)]
+    pub replace_revision: String,
 }
 
 impl UploadTarget {
@@ -65,6 +67,7 @@ impl UploadTarget {
         [&self.parent_id, &self.name, &self.parent_revision]
             .into_iter()
             .all(|value| !value.is_empty() && value.len() <= 255)
+            && self.replace_revision.len() <= 255
             && !self.name.contains(['/', '\\', '\0'])
             && !matches!(self.name.as_str(), "." | "..")
     }

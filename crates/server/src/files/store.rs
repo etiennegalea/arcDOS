@@ -23,6 +23,8 @@ use super::{
 const DEFAULT_PAGE_SIZE: usize = 100;
 const MAX_PAGE_SIZE: usize = 500;
 const MAX_TOKEN_BYTES: usize = 2048;
+const MAX_REPLACEMENTS: usize = 100;
+const MAX_MERGE_DEPTH: usize = 256;
 
 pub(super) struct Store {
     files: Arc<Root>,
@@ -67,6 +69,7 @@ pub(super) struct CopyJob {
     source: Resource,
     parent_id: String,
     parent_revision: String,
+    replace_revision: String,
     name: String,
     stage: StagedCopy,
 }
@@ -188,6 +191,21 @@ impl Store {
             self.catalog.register(&parent, &self.metadata(&parent)?)?.id
         };
         Ok(resource(record, entry, parent_id))
+    }
+
+    pub fn get_path(&self, id: &str, path: &[String]) -> Result<Resource> {
+        let mut current = self.get(id)?;
+        for name in path {
+            validate_name(name)?;
+            if current.trashed() || current.entry.kind != Kind::Directory {
+                return Err(Error::NotFound);
+            }
+            let location = current.location.child(name);
+            let entry = self.metadata(&location)?;
+            let record = self.catalog.register(&location, &entry)?;
+            current = resource(record, entry, current.id);
+        }
+        Ok(current)
     }
 
     pub fn list(&self, id: &str, size: u32, token: &str) -> Result<Page> {
@@ -458,10 +476,17 @@ impl Store {
     ) -> Result<Resource> {
         let parent = self.live_parent(parent_id, expected_parent)?;
         validate_name(name)?;
+        let target = parent.location.child(name);
+        if let Some(entry) = self.optional_metadata(&target)? {
+            if entry.kind != Kind::Directory {
+                return Err(Error::Exists);
+            }
+            return self.get_path(&parent.id, &[name.to_owned()]);
+        }
         let id = new_id();
         let stage = Location::new(Area::Stage, &id);
         self.stage.create_dir(&stage.path)?;
-        self.publish_staged(id, stage, parent.location.child(name), Action::Created)
+        self.publish_staged(id, stage, target, Action::Created, "")
     }
 
     pub fn move_entry(
@@ -471,6 +496,7 @@ impl Store {
         parent_id: &str,
         name: &str,
         expected_parent: &str,
+        replace_revisions: &[String],
     ) -> Result<Resource> {
         let source = self.live_entry(id, expected)?;
         let parent = self.live_parent(parent_id, expected_parent)?;
@@ -487,15 +513,7 @@ impl Store {
         {
             return Err(Error::Invalid("cannot move a directory into itself"));
         }
-        self.mutate(Intent {
-            id: source.id,
-            from: source.location,
-            to: target,
-            identity: Identity::new(&source.entry),
-            action: Action::Moved,
-            origin: None,
-            upload_id: None,
-        })
+        self.relocate(source, target, Action::Moved, replace_revisions)
     }
 
     pub fn plan_copy(
@@ -505,6 +523,7 @@ impl Store {
         parent_id: &str,
         name: &str,
         expected_parent: &str,
+        replace_revision: &str,
     ) -> Result<CopyJob> {
         let source = self.live_entry(id, expected)?;
         let parent = self.live_parent(parent_id, expected_parent)?;
@@ -512,17 +531,19 @@ impl Store {
         if source.entry.kind != Kind::File {
             return Err(Error::Invalid("copy requires a regular file"));
         }
-        if self
-            .optional_metadata(&parent.location.child(name))?
-            .is_some()
-        {
-            return Err(Error::Exists);
+        let target = parent.location.child(name);
+        if source.location.path == target.path {
+            return Err(Error::Conflict(
+                "choose a different destination for the copy",
+            ));
         }
+        self.check_file_target(&target, replace_revision)?;
         Ok(CopyJob {
             files: self.files.clone(),
             source,
             parent_id: parent.id,
             parent_revision: expected_parent.to_owned(),
+            replace_revision: replace_revision.to_owned(),
             name: name.to_owned(),
             stage: StagedCopy {
                 root: self.stage.clone(),
@@ -535,15 +556,21 @@ impl Store {
     pub fn finish_copy(&self, mut job: CopyJob) -> Result<Resource> {
         self.live_entry(&job.source.id, &job.source.revision)?;
         let parent = self.live_parent(&job.parent_id, &job.parent_revision)?;
+        let target = parent.location.child(&job.name);
+        self.check_file_target(&target, &job.replace_revision)?;
         let id = job.stage.name.clone();
         let stage = Location::new(Area::Stage, &id);
         // Once an intent can refer to this stage, recovery owns its lifecycle.
         job.stage.cleanup = false;
-        self.publish_staged(id, stage, parent.location.child(&job.name), Action::Copied)
+        self.publish_staged(id, stage, target, Action::Copied, &job.replace_revision)
     }
 
     pub fn trash(&self, id: &str, expected: &str) -> Result<Resource> {
         let source = self.live_entry(id, expected)?;
+        self.trash_resource(source)
+    }
+
+    fn trash_resource(&self, source: Resource) -> Result<Resource> {
         let slot = Location::new(Area::Trash, &source.id);
         self.mutate(Intent {
             id: source.id,
@@ -560,25 +587,224 @@ impl Store {
         })
     }
 
-    pub fn restore(&self, id: &str, expected: &str) -> Result<Resource> {
+    pub fn restore(
+        &self,
+        id: &str,
+        expected: &str,
+        replace_revisions: &[String],
+    ) -> Result<Resource> {
         let source = self.get(id)?;
         check_revision(expected, &source.revision)?;
         let origin = source
             .origin
+            .as_ref()
             .ok_or(Error::Invalid("entry is not a trash item"))?;
         let parent = self.directory(&origin.parent_id)?;
         if parent.trashed() {
             return Err(Error::Conflict("restore the original parent first"));
         }
-        self.mutate(Intent {
-            id: source.id,
-            from: source.location,
-            to: parent.location.child(&origin.name),
-            identity: Identity::new(&source.entry),
-            action: Action::Restored,
-            origin: None,
-            upload_id: None,
-        })
+        let target = parent.location.child(&origin.name);
+        self.relocate(source, target, Action::Restored, replace_revisions)
+    }
+
+    fn relocate(
+        &self,
+        source: Resource,
+        target: Location,
+        action: Action,
+        approved: &[String],
+    ) -> Result<Resource> {
+        if source.location.area == target.area
+            && source
+                .location
+                .path
+                .strip_prefix(&target.path)
+                .is_some_and(|suffix| suffix.starts_with('/'))
+        {
+            return Err(Error::Invalid("cannot merge a directory with its ancestor"));
+        }
+        let mut conflicts = Vec::new();
+        self.collect_replacements(
+            &source.location,
+            source.entry.kind,
+            &target,
+            0,
+            &mut conflicts,
+        )?;
+        if conflicts
+            .iter()
+            .any(|(_, revision)| !approved.contains(revision))
+        {
+            return Err(Error::ReplacementRequired(conflicts));
+        }
+        if approved.len() != conflicts.len() {
+            return Err(Error::Stale);
+        }
+        self.move_or_merge(source, target, action, approved)
+    }
+
+    fn collect_replacements(
+        &self,
+        source: &Location,
+        kind: Kind,
+        target: &Location,
+        depth: usize,
+        conflicts: &mut Vec<(String, String)>,
+    ) -> Result<()> {
+        let Some(existing) = self.optional_metadata(target)? else {
+            return Ok(());
+        };
+        match (kind, existing.kind) {
+            (Kind::File, Kind::File) => {
+                if conflicts.len() == MAX_REPLACEMENTS {
+                    return Err(Error::Conflict(
+                        "move or restore smaller groups to review the file replacements",
+                    ));
+                }
+                let record = self.catalog.register(target, &existing)?;
+                conflicts.push((target.path.clone(), revision(&record.id, &existing)));
+            }
+            (Kind::Directory, Kind::Directory) => {
+                if depth == MAX_MERGE_DEPTH {
+                    return Err(Error::Conflict("folder merge exceeds maximum depth"));
+                }
+                let mut after = None;
+                loop {
+                    let page = self.root(source.area).list(
+                        &source.path,
+                        after.as_deref(),
+                        MAX_PAGE_SIZE,
+                    )?;
+                    if page.is_empty() {
+                        break;
+                    }
+                    after = page.last().map(|child| child.name.clone());
+                    for child in page {
+                        self.collect_replacements(
+                            &source.child(&child.name),
+                            child.entry.kind,
+                            &target.child(&child.name),
+                            depth + 1,
+                            conflicts,
+                        )?;
+                    }
+                }
+            }
+            _ => return Err(Error::Exists),
+        }
+        Ok(())
+    }
+
+    fn move_or_merge(
+        &self,
+        source: Resource,
+        target: Location,
+        action: Action,
+        approved: &[String],
+    ) -> Result<Resource> {
+        let mut replace_revision = String::new();
+        if let Some(existing) = self.optional_metadata(&target)? {
+            match (source.entry.kind, existing.kind) {
+                (Kind::Directory, Kind::Directory) => {
+                    let destination = self.catalog.register(&target, &existing)?;
+                    let root = self.root(source.location.area);
+                    let identity = Identity::new(&source.entry);
+                    if !identity.unchanged(&self.metadata(&source.location)?) {
+                        return Err(Error::Stale);
+                    }
+                    let mut after = None;
+                    loop {
+                        let page =
+                            root.list(&source.location.path, after.as_deref(), MAX_PAGE_SIZE)?;
+                        if page.is_empty() {
+                            break;
+                        }
+                        after = page.last().map(|child| child.name.clone());
+                        for child in page {
+                            let location = source.location.child(&child.name);
+                            let record = self.catalog.register(&location, &child.entry)?;
+                            let item = resource(record, child.entry, source.id.clone());
+                            self.move_or_merge(item, target.child(&child.name), action, approved)?;
+                        }
+                    }
+                    // This only removes an empty folder. External or unsupported
+                    // children left behind keep the source directory in place.
+                    if !identity.matches_after_rename(&self.metadata(&source.location)?) {
+                        return Err(Error::Stale);
+                    }
+                    root.remove_dir(&source.location.path).map_err(|error| {
+                        if error.kind() == io::ErrorKind::DirectoryNotEmpty {
+                            Error::Conflict(
+                                "remaining entries prevented removal of the source folder",
+                            )
+                        } else {
+                            error.into()
+                        }
+                    })?;
+                    self.sync_parent(&source.location)?;
+                    self.catalog.remove_missing(&source.location)?;
+                    return self.get(&destination.id);
+                }
+                (Kind::File, Kind::File) => {
+                    let record = self.catalog.register(&target, &existing)?;
+                    replace_revision = revision(&record.id, &existing);
+                    if !approved.contains(&replace_revision) {
+                        return Err(Error::Stale);
+                    }
+                }
+                _ => return Err(Error::Exists),
+            }
+        }
+        self.publish(
+            Intent {
+                id: source.id,
+                from: source.location,
+                to: target,
+                identity: Identity::new(&source.entry),
+                action,
+                origin: None,
+                upload_id: None,
+            },
+            &replace_revision,
+        )
+    }
+
+    fn check_file_target(&self, target: &Location, approved: &str) -> Result<Option<Resource>> {
+        let Some(existing) = self.optional_metadata(target)? else {
+            return Ok(None);
+        };
+        if existing.kind != Kind::File {
+            return Err(Error::Exists);
+        }
+        let record = self.catalog.register(target, &existing)?;
+        let existing = self.get(&record.id)?;
+        if approved != existing.revision {
+            return Err(Error::ReplacementRequired(vec![(
+                target.path.clone(),
+                existing.revision,
+            )]));
+        }
+        Ok(Some(existing))
+    }
+
+    fn publish(&self, intent: Intent, approved: &str) -> Result<Resource> {
+        if !approved.is_empty()
+            && let Some(existing) = self.check_file_target(&intent.to, approved)?
+        {
+            let source = self.metadata(&intent.from)?;
+            if !intent.identity.unchanged(&source) || source.kind != Kind::File {
+                return Err(Error::Stale);
+            }
+            if source.ino == existing.entry.ino && source.dev == existing.entry.dev {
+                return Err(Error::Conflict(
+                    "source and destination refer to the same file",
+                ));
+            }
+            // Both moves use the durable mutation journal, and NOREPLACE keeps
+            // an external writer's new file safe if it occupies the name.
+            self.trash_resource(existing)?;
+        }
+        self.mutate(intent)
     }
 
     pub fn prepare_expired_trash(&self, now: i64) -> Result<bool> {
@@ -667,19 +893,16 @@ impl Store {
         parent_id: &str,
         name: &str,
         expected: &str,
+        replace_revision: &str,
     ) -> Result<UploadTarget> {
         let parent = self.live_parent(parent_id, expected)?;
         validate_name(name)?;
-        if self
-            .optional_metadata(&parent.location.child(name))?
-            .is_some()
-        {
-            return Err(Error::Exists);
-        }
+        self.check_file_target(&parent.location.child(name), replace_revision)?;
         Ok(UploadTarget {
             parent_id: parent.id,
             name: name.to_owned(),
             parent_revision: expected.to_owned(),
+            replace_revision: replace_revision.to_owned(),
         })
     }
 
@@ -697,6 +920,7 @@ impl Store {
         expected_parent: &str,
         staging_name: &str,
         verified: &StageIdentity,
+        replace_revision: &str,
     ) -> Result<Resource> {
         if let Some(entry) = self.committed_upload(id)? {
             return Ok(entry);
@@ -714,15 +938,20 @@ impl Store {
         {
             return Err(Error::Stale);
         }
-        self.mutate(Intent {
-            id: new_id(),
-            from,
-            to: parent.location.child(&target.name),
-            identity: Identity::new(&entry),
-            action: Action::Uploaded,
-            origin: None,
-            upload_id: Some(id.to_owned()),
-        })
+        let to = parent.location.child(&target.name);
+        self.check_file_target(&to, replace_revision)?;
+        self.publish(
+            Intent {
+                id: new_id(),
+                from,
+                to,
+                identity: Identity::new(&entry),
+                action: Action::Uploaded,
+                origin: None,
+                upload_id: Some(id.to_owned()),
+            },
+            replace_revision,
+        )
     }
 
     pub fn download(&self, id: &str) -> Result<(File, Resource)> {
@@ -768,6 +997,7 @@ impl Store {
         stage: Location,
         to: Location,
         action: Action,
+        replace_revision: &str,
     ) -> Result<Resource> {
         let entry = self.metadata(&stage)?;
         self.stage.sync_dir("")?;
@@ -780,7 +1010,7 @@ impl Store {
             origin: None,
             upload_id: None,
         };
-        self.mutate(intent)
+        self.publish(intent, replace_revision)
     }
 
     fn mutate(&self, intent: Intent) -> Result<Resource> {

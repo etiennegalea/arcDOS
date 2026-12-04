@@ -111,7 +111,7 @@ test('cancels a pending body read when the preview closes', async () => {
 test('streams native audio ranges through its owning page', async ({ page }) => {
   const [source, worker] = await Promise.all([
     readFile(new URL('../src/lib/files/media.ts', import.meta.url), 'utf8'),
-    readFile(new URL('../static/files/media-worker.js', import.meta.url), 'utf8')
+    readFile(new URL('../static/media-worker.js', import.meta.url), 'utf8')
   ]);
   const client = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
@@ -139,9 +139,9 @@ test('streams native audio ranges through its owning page', async ({ page }) => 
     if (path === '/files/') {
       response.setHeader('Content-Type', 'text/html');
       response.end('<!doctype html><title>ArcDOS media test</title>');
-    } else if (path === '/files/media-worker.js' || path === '/test-media-client.js') {
+    } else if (path === '/media-worker.js' || path === '/test-media-client.js') {
       response.setHeader('Content-Type', 'text/javascript');
-      response.end(path === '/files/media-worker.js' ? worker : client);
+      response.end(path === '/media-worker.js' ? worker : client);
     } else if (path === '/test-content') {
       authorizations.push(request.headers.authorization ?? '');
       const range = request.headers.range ?? '';

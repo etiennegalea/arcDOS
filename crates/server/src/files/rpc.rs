@@ -11,7 +11,9 @@ use arcdos_protocol::{
 };
 use arcdos_transfers::{TransferError, Upload, UploadSpec};
 use buffa_types::google::protobuf::Timestamp;
-use connectrpc::{ConnectError, Limits, RequestContext, Response, ServiceRequest, ServiceResult};
+use connectrpc::{
+    ConnectError, ErrorDetail, Limits, RequestContext, Response, ServiceRequest, ServiceResult,
+};
 use uuid::Uuid;
 
 use super::{
@@ -302,8 +304,10 @@ impl service::FileService for FileApi {
         _ctx: RequestContext,
         request: ServiceRequest<'_, pb::GetEntryRequest>,
     ) -> ServiceResult<pb::GetEntryResponse> {
-        let id = request.entry_id.to_owned();
-        let entry = self.run(move |store| store.get(&id)).await?;
+        let request = request.to_owned_message();
+        let entry = self
+            .run(move |store| store.get_path(&request.entry_id, &request.path))
+            .await?;
         Response::ok(pb::GetEntryResponse {
             entry: to_entry(entry).into(),
             ..Default::default()
@@ -364,6 +368,7 @@ impl service::FileService for FileApi {
                     &request.destination_parent_id,
                     &request.name,
                     &request.expected_parent_revision,
+                    &request.replace_revisions,
                 )
             })
             .await?;
@@ -387,6 +392,7 @@ impl service::FileService for FileApi {
                     &request.destination_parent_id,
                     &request.name,
                     &request.expected_parent_revision,
+                    &request.replace_revision,
                 )
             })
             .await?;
@@ -422,7 +428,13 @@ impl service::FileService for FileApi {
     ) -> ServiceResult<pb::RestoreEntryResponse> {
         let request = request.to_owned_message();
         let entry = self
-            .run(move |store| store.restore(&request.entry_id, &request.expected_revision))
+            .run(move |store| {
+                store.restore(
+                    &request.entry_id,
+                    &request.expected_revision,
+                    &request.replace_revisions,
+                )
+            })
             .await?;
         Response::ok(pb::RestoreEntryResponse {
             entry: to_entry(entry).into(),
@@ -482,6 +494,7 @@ impl service::TransferService for FileApi {
                     &request.parent_id,
                     &request.name,
                     &request.expected_parent_revision,
+                    &request.replace_revision,
                 )
             })
             .await?;
@@ -520,7 +533,8 @@ impl service::TransferService for FileApi {
     ) -> ServiceResult<pb::CommitUploadResponse> {
         let id = upload_id(request.upload_id)?;
         let expected = request.expected_parent_revision.to_owned();
-        let entry = self.commit(id, expected).await?;
+        let replacement = request.replace_revision.to_owned();
+        let entry = self.commit(id, expected, replacement).await?;
         Response::ok(pb::CommitUploadResponse {
             entry: to_entry(entry).into(),
             ..Default::default()
@@ -539,7 +553,7 @@ impl service::TransferService for FileApi {
 }
 
 impl FileApi {
-    async fn commit(&self, id: Uuid, expected: String) -> Result<Resource> {
+    async fn commit(&self, id: Uuid, expected: String, replacement: String) -> Result<Resource> {
         let upload_id = id.to_string();
         let prepared = match self.uploads.prepare_commit(id).await {
             Ok(prepared) => prepared,
@@ -565,6 +579,11 @@ impl FileApi {
                         expected,
                         prepared.staging_name(),
                         &prepared.identity(),
+                        if replacement.is_empty() {
+                            &target.replace_revision
+                        } else {
+                            &replacement
+                        },
                     )?
                 } else {
                     store
@@ -651,6 +670,23 @@ impl From<Error> for ConnectError {
             Error::Invalid(_) => Self::invalid_argument(message),
             Error::NotFound => Self::not_found(message),
             Error::Exists => Self::already_exists(message),
+            Error::ReplacementRequired(files) => {
+                let detail = pb::ReplacementRequired {
+                    files: files
+                        .into_iter()
+                        .map(|(path, revision)| pb::Replacement {
+                            path,
+                            revision,
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                };
+                Self::already_exists(message).with_detail(ErrorDetail::from_message(
+                    "arcdos.files.v1.ReplacementRequired",
+                    &detail,
+                ))
+            }
             Error::Stale => Self::aborted(message),
             Error::Conflict(_) => Self::failed_precondition(message),
             Error::Forbidden => Self::permission_denied(message),

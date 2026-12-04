@@ -37,7 +37,9 @@ async function mockWorkspace(page: Page, baseURL: string) {
   }));
   await page.route('**/arcdos.files.v1.FileService/GetEntry', (route) => {
     const request = fromBinary(GetEntryRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
-    return route.fulfill(wire(GetEntryResponseSchema, { entry: request.entryId === folder.entryId ? folder : root }));
+    return route.fulfill(wire(GetEntryResponseSchema, {
+      entry: request.entryId === folder.entryId || request.path.join('/') === folder.name ? folder : root
+    }));
   });
   await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) => route.fulfill(wire(ListEntriesResponseSchema)));
   await page.route('**/arcdos.files.v1.FileService/ListChanges', (route) => route.fulfill(wire(ListChangesResponseSchema)));
@@ -156,20 +158,25 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
     folderContentRequests += 1;
     return route.abort();
   });
-  await page.getByRole('button', { name: 'Field notes', exact: true }).click();
+  const folderResult = page.getByRole('button', { name: 'Field notes', exact: true });
   const folderDetails = page.getByRole('complementary', { name: 'Field notes', exact: true });
+  await folderResult.click();
+  await expect(search).toBeVisible();
+  await expect(folderDetails).toHaveCount(0);
+  await folderResult.click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Actions for Field notes' }).getByRole('menuitem', { name: 'Preview' }).click();
   await expect(folderDetails).toBeVisible();
   await expect(folderDetails.getByText('Folder', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/files\/$/);
   expect(folderContentRequests).toBe(0);
   await folderDetails.getByRole('button', { name: 'Open folder', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Field notes' })).toBeVisible();
-  await expect(page).toHaveURL(/\/files\/fixture-folder$/);
+  await expect(page).toHaveURL(/\/files\/Field%20notes$/);
   await expect(search).toHaveCount(0);
   await expect(page.getByRole('searchbox', { name: 'Filter files' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Field notes', exact: true })).toBeVisible();
-  await expect(page).toHaveURL(/\/files\/fixture-folder$/);
+  await expect(page).toHaveURL(/\/files\/Field%20notes$/);
 });
 
 test('shows indexing phases and polls less often when idle', async ({ page, baseURL }) => {
@@ -339,9 +346,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await expect(page.getByText('keyword/Field notes', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'updated', enabled: false });
 
-  await page.getByRole('button', { name: 'Field notes', exact: true }).click();
-  await page.getByRole('complementary', { name: 'Field notes', exact: true })
-    .getByRole('button', { name: 'Open folder', exact: true }).click();
+  await page.getByRole('button', { name: 'Field notes', exact: true }).dblclick();
   await expect(page.getByRole('heading', { name: 'Field notes' })).toBeVisible();
   await openSearch(page);
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
@@ -448,7 +453,8 @@ test('cancels stale search results when the query changes and returns to browsin
   await page.getByRole('button', { name: 'Clear search' }).click();
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('');
-  await page.keyboard.press('Escape');
+  await page.mouse.click(4, 4);
+  await expect(search).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'My files' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Search files', exact: true })).toBeFocused();
 });
@@ -465,7 +471,7 @@ test('combines modal filters without a query and navigates to a result with the 
     }));
   });
 
-  await page.goto('/files/fixture-folder');
+  await page.goto('/files/Field%20notes');
   const modal = await openSearch(page);
   await modal.getByRole('button', { name: 'This folder', exact: true }).click();
   await modal.getByRole('button', { name: 'Docs', exact: true }).click();
@@ -497,9 +503,11 @@ test('follows the system theme, remembers an override, and holds the colorful ri
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
   await mockWorkspace(page, baseURL);
   await page.goto('/files/');
-  const appearance = page.getByRole('combobox', { name: 'Appearance' });
+  const appearance = page.getByRole('button', { name: /^Appearance:/ });
+  const options = page.getByRole('group', { name: 'Appearance options' });
   const root = page.locator('html');
-  await expect(appearance).toHaveValue('system');
+  await expect(appearance).toHaveAccessibleName('Appearance: System');
+  await expect(appearance).toHaveText('');
   const modal = await openSearch(page);
   await expect(modal).toHaveCSS('color', 'rgb(240, 239, 247)');
   await expect(modal).toHaveCSS('animation-name', 'drive-search-sweep');
@@ -510,16 +518,45 @@ test('follows the system theme, remembers an override, and holds the colorful ri
   await expect(modal).toHaveCSS('background-image', /conic-gradient/);
   await page.keyboard.press('Escape');
 
-  await appearance.selectOption('light');
+  await appearance.click();
+  await expect(options.getByRole('button', { name: 'System' })).toHaveAttribute('aria-pressed', 'true');
+  await options.getByRole('button', { name: 'Light' }).click();
   await expect(root).toHaveAttribute('data-theme', 'light');
   await page.reload();
-  await expect(appearance).toHaveValue('light');
+  await expect(appearance).toHaveAccessibleName('Appearance: Light');
   await expect(root).toHaveCSS('color', 'rgb(36, 48, 42)');
-  await appearance.selectOption('dark');
+  await appearance.click();
+  await options.getByRole('button', { name: 'Dark' }).click();
   await page.goto('/status/');
-  await expect(appearance).toHaveValue('dark');
+  await expect(appearance).toHaveAccessibleName('Appearance: Dark');
   await expect(root).toHaveCSS('color', 'rgb(240, 239, 247)');
-  await appearance.selectOption('system');
+  await appearance.click();
+  await options.getByRole('button', { name: 'System' }).click();
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(root).toHaveCSS('color', 'rgb(36, 48, 42)');
+});
+
+test('resizes the sidebar by pointer and keyboard and remembers the width', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/files/');
+  const handle = page.getByRole('separator', { name: 'Resize sidebar' });
+  await expect(handle).toBeVisible();
+  await expect(handle).toHaveAttribute('aria-valuenow', '212');
+  const bounds = await handle.boundingBox();
+  if (!bounds) throw new Error('Expected sidebar resize bounds.');
+  const y = bounds.y + bounds.height / 2;
+  const x = bounds.x + bounds.width / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 80, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(handle).toHaveAttribute('aria-valuenow', '292');
+  await handle.press('ArrowLeft');
+  await expect(handle).toHaveAttribute('aria-valuenow', '276');
+  await page.reload();
+  await expect(handle).toHaveAttribute('aria-valuenow', '276');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(handle).toBeHidden();
 });

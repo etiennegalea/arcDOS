@@ -6,21 +6,22 @@ Open `/files`, the landing page. With `ARCDOS_AUTH_ENABLED=false` and a data roo
 
 The storage sidebar shows the total and used capacity of configured filesystems. Select another configured workspace to browse its files. **Unlock secure workspace** requires the preset password; **Lock secure workspace** clears its visible files and revokes that session. Unlock sessions last 15 minutes and are not saved across reloads. [Setup](deployment/workspaces.md)
 
-- Single-click a file or folder to select it and open its details in the right drawer. Double-click or press Enter to open a folder. Folder URLs use opaque IDs, so you can bookmark them and use browser back and forward.
+- Single-click a folder to select it or a file to preview it. Double-click or press Enter to open an entry at its named URL, such as `/files/Projects/Notes.txt`. Right-click an entry or press Shift+F10 for **Preview**, **Rename**, or **Delete**. **Delete** opens the rubbish bin confirmation. Renaming or moving an item changes its URL.
+- Drag the sidebar divider left or right to resize it on desktop, or focus it and use the arrow keys. The browser remembers the width.
 - Switch between list and grid. Filtering and sort order apply to the loaded pages. Scroll toward the end or choose **Load more** to continue the directory listing.
-- Use checkboxes or drag a selection rectangle from the list background to select multiple items. Shift-selection includes the entries between the current item and the previous selection. The bottom-right counter shows the folder total and the selected count in parentheses.
-- Choose **Copy** for regular files or **Cut** for files and folders, open the destination, and choose **Paste**. You can also drag selected entries onto a folder. Moves and copies preserve occupied destinations.
+- Use Ctrl/Cmd-click, Shift-click, or a selection rectangle from the list background to select multiple items. Shift-selection includes the entries between the current item and the previous selection. The bottom-right counter shows the folder total and the selected count in parentheses.
+- Choose **Copy** for regular files or **Cut** for files and folders, open the destination, and choose **Paste**. You can also drag selected entries onto a folder. Folders with the same name merge recursively. File replacements prompt for confirmation and send the previous files to the rubbish bin.
 - Use **New folder**, **Rename**, and **Trash** for changes. Open **Rubbish bin**, select an entry, and choose **Restore** to return it to its original location. Contents expire 30 days after entering the bin and are permanently deleted automatically. Restoring cancels expiry. Existing bin contents receive a fresh 30-day grace period when retention is first enabled.
 - Star files and folders to see them under **Favorites**. **Recent** tracks files opened, downloaded, or uploaded from this browser. Both views keep opaque IDs in browser preferences.
 - The workspace checks the server change journal while the page is visible and offers a refresh when it detects a change.
 
-Use **Search files** to find items across the shared drive by name, path, tag, or indexed text. Open a search result to browse its folder or preview its file. Choose **Edit tags** on a result and enter one label per line. **Filter files** narrows the loaded rows in the current folder. [Keyword search and indexing](api/search-v1.md)
+Use the magnifying glass in the toolbar to open **Search files**. Click outside the dialog or press Escape to close it. Double-click a folder result to browse it, or click a file result to preview it. Choose **Edit tags** on a result and enter one label per line. **Filter files** narrows the loaded rows in the current folder. [Keyword search and indexing](api/search-v1.md)
 
 The **Semantic search** icon starts on. Turn it off to use only keyword matches for the current search. This preference lasts while the workspace is open and does not stop background indexing. The bottom-left indicator shows indexing counts where available, or an indeterminate bar during scanning, semantic updates and retry waits.
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl or Command + K | Focus global search |
+| Ctrl or Command + K | Open global search |
 | Arrow keys, Page Up, Page Down, Home, End | Move focus within file entries |
 | Enter | Open the focused entry |
 | Space | Toggle selection for the focused entry |

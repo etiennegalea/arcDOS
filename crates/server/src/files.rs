@@ -33,6 +33,8 @@ pub(super) enum Error {
     NotFound,
     #[error("destination already exists")]
     Exists,
+    #[error("file replacement requires confirmation")]
+    ReplacementRequired(Vec<(String, String)>),
     #[error("revision or page token is stale")]
     Stale,
     #[error("{0}")]
@@ -56,7 +58,9 @@ impl Error {
         match self {
             Self::Invalid(_) => StatusCode::BAD_REQUEST,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Exists | Self::Stale | Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Exists | Self::ReplacementRequired(_) | Self::Stale | Self::Conflict(_) => {
+                StatusCode::CONFLICT
+            }
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::Exhausted => StatusCode::INSUFFICIENT_STORAGE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -68,6 +72,7 @@ impl Error {
             Self::Invalid(message) | Self::Conflict(message) => message,
             Self::NotFound => "entry does not exist",
             Self::Exists => "destination already exists",
+            Self::ReplacementRequired(_) => "file replacement requires confirmation",
             Self::Stale => "revision or page token is stale",
             Self::Forbidden => "storage access denied",
             Self::Exhausted => "storage is full",
