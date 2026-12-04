@@ -16,7 +16,7 @@ sudo install -d -o root -g 10001 -m 0750 /etc/arcdos
 In a source checkout, build the image and select it for the password helper:
 
 ```sh
-docker build -f deploy/Dockerfile.server -t arcdos:workspaces .
+sudo docker build -f deploy/Dockerfile.server -t arcdos:workspaces .
 server_image=arcdos:workspaces
 ```
 
@@ -30,13 +30,12 @@ sudo docker pull "$server_image"
 Choose a strong, unique password of at least 12 characters. Generate its Argon2id hash through standard input so the password is absent from process arguments and shell history. Run in Bash:
 
 ```sh
+sudo install -o 10001 -g 10001 -m 0600 /dev/null /etc/arcdos/workspace-password.hash
 read -r -s -p 'Secure workspace password: ' workspace_password
 printf '\n'
 printf '%s' "$workspace_password" | sudo docker run --rm -i "$server_image" \
   hash-workspace-password | sudo tee /etc/arcdos/workspace-password.hash >/dev/null
 unset workspace_password
-sudo chown 10001:10001 /etc/arcdos/workspace-password.hash
-sudo chmod 0600 /etc/arcdos/workspace-password.hash
 sudo install -o root -g 10001 -m 0640 deploy/workspaces.example.json /etc/arcdos/workspaces.json
 ```
 

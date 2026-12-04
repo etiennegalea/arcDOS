@@ -172,17 +172,19 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
   await expect(page).toHaveURL(/\/files\/fixture-folder$/);
 });
 
-test('shows real indexing phases and progress while browsing and searching', async ({ page, baseURL }) => {
-  test.setTimeout(45_000);
+test('shows indexing phases and polls less often when idle', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await page.clock.install();
   await mockWorkspace(page, baseURL);
   const firstResponse = Promise.withResolvers<void>();
   let first = true;
   let unavailable = false;
+  let requests = 0;
   let status: MessageInitShape<typeof GetIndexingStatusResponseSchema> = {
     completedItems: 1n, pendingItems: 3n, totalItems: 4n
   };
   await page.route(indexingRpc, async (route) => {
+    requests += 1;
     const headers = await route.request().allHeaders();
     expect(headers.cookie).toContain('arcdos_search_fixture=test-session');
     expect(headers['x-arcdos-request']).toBe('1');
@@ -222,27 +224,40 @@ test('shows real indexing phases and progress while browsing and searching', asy
   await page.keyboard.press('Escape');
 
   status = { scanning: true, completedItems: 1n, pendingItems: 3n, totalItems: 4n };
+  await page.clock.runFor(2_000);
   await expect(page.getByText('Scanning files…', { exact: true })).toBeVisible();
   expect(await progress.getAttribute('value')).toBeNull();
 
   status = { retrying: true, completedItems: 1n, pendingItems: 3n, totalItems: 4n };
+  await page.clock.runFor(2_000);
   await expect(page.getByText('Waiting to retry indexing…', { exact: true })).toBeVisible();
   expect(await progress.getAttribute('value')).toBeNull();
 
   status = { semanticActive: true, completedItems: 4n, totalItems: 4n };
+  await page.clock.runFor(2_000);
   await expect(page.getByText('Updating semantic index…', { exact: true })).toBeVisible();
   expect(await progress.getAttribute('value')).toBeNull();
 
   status = { completedItems: 4n, totalItems: 4n };
+  await page.clock.runFor(2_000);
   await expect(page.getByText('Index up to date', { exact: true })).toBeVisible();
   await expect(progress).toHaveCount(0);
 
   unavailable = true;
+  const idleRequests = requests;
+  await page.clock.runFor(25_000);
+  expect(requests).toBe(idleRequests);
+  await page.clock.runFor(5_000);
   await expect(page.getByText('Indexing status unavailable', { exact: true })).toBeVisible();
   await expect(progress).toHaveCount(0);
 
   unavailable = false;
-  await expect(page.getByText('Index up to date', { exact: true })).toBeVisible();
+  status = { semanticActive: true, completedItems: 4n, totalItems: 4n };
+  await page.clock.runFor(30_000);
+  await expect(page.getByText('Updating semantic index…', { exact: true })).toBeVisible();
+  status = { completedItems: 4n, totalItems: 4n };
+  await page.clock.runFor(2_000);
+  await expect(page.getByText('Index up to date', { exact: true })).toBeVisible({ timeout: 1_000 });
 });
 
 test('pauses indexing status polling while the page is hidden and refreshes when visible', async ({ page, baseURL }) => {
@@ -263,7 +278,7 @@ test('pauses indexing status polling while the page is hidden and refreshes when
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await page.clock.runFor(6000);
+  await page.clock.runFor(31_000);
   expect(requests).toBe(beforeHiding);
 
   await page.evaluate(() => {
@@ -273,7 +288,7 @@ test('pauses indexing status polling while the page is hidden and refreshes when
   await expect.poll(() => requests).toBe(beforeHiding + 1);
   await page.goto('/');
   const afterLeaving = requests;
-  await page.clock.runFor(6000);
+  await page.clock.runFor(31_000);
   expect(requests).toBe(afterLeaving);
 });
 

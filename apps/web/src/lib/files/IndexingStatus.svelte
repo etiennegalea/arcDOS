@@ -2,6 +2,9 @@
   import type { GetIndexingStatusResponse } from '../gen/arcdos/search/v1/search_pb';
   import { rpcOptions, type FileClient } from './client';
 
+  const activePollMs = 2_000;
+  const idlePollMs = 30_000;
+
   let { client }: { client: FileClient } = $props();
   let snapshot = $state.raw<GetIndexingStatusResponse | null>(null);
   let unavailable = $state(false);
@@ -48,7 +51,10 @@
       } finally {
         if (currentRequest === request) {
           currentRequest = undefined;
-          if (!stopped && !document.hidden) timer = window.setTimeout(() => { void refresh(); }, 2000);
+          if (!stopped && !document.hidden) {
+            const delay = display.active ? activePollMs : idlePollMs;
+            timer = window.setTimeout(() => { void refresh(); }, delay);
+          }
         }
       }
     }
