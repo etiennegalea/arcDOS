@@ -94,7 +94,8 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdkmanager "platforms;android-37" "build-tools;36.0.0"
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.0" "build-tools;36.0.0"
           apps/android/gradlew -p apps/android --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Check Rust
         run: |
