@@ -25,7 +25,7 @@ val generated = rootProject.file("../../gen/android")
 
 android {
     namespace = "io.arcdos.mobile"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "io.arcdos.mobile"

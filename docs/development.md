@@ -64,6 +64,6 @@ For document extraction changes, install the pinned parser dependencies with `py
 
 ## Android client
 
-After generating the bindings, run `apps/android/gradlew -p apps/android :app:testDebugUnitTest :app:assembleDebug` with JDK 21 and Android SDK Platform 36. See [Android setup](android.md) for Authentik configuration and device checks.
+After generating the bindings, run `apps/android/gradlew -p apps/android :app:testDebugUnitTest :app:assembleDebug` with JDK 21 and Android SDK Platform 37. CI installs the platform and runs Android checks before the server build. See [Android setup](android.md) for Authentik configuration and device checks.
 
 After updating an Android dependency, regenerate the lock with `apps/android/gradlew -p apps/android :app:dependencies --write-locks` and rerun the Android checks.

@@ -90,6 +90,12 @@ jobs:
             printf 'Generated bindings are out of date:\n%s\n' "$generated_changes"
             exit 1
           fi
+      - name: Build and test the Android client
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdkmanager "platforms;android-37" "build-tools;36.0.0"
+          apps/android/gradlew -p apps/android --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Check Rust
         run: |
           rustup show
@@ -148,11 +154,6 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
-      - name: Build and test the Android client
-        run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          apps/android/gradlew -p apps/android --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Show container logs
         if: failure()
         run: docker logs arcdos-ci 2>/dev/null || true

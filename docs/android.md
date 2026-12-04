@@ -14,7 +14,7 @@ Create an [Authentik Android public provider](deployment/authentik.md#android-pu
 
 Set both `ARCDOS_ANDROID_ISSUER` and `ARCDOS_ANDROID_CLIENT_ID` in the server container environment. For the production stack, set them in `/etc/arcdos/production.env` and append `-f deploy/compose.android.yml` to the [production Compose command](deployment/production.md#start-and-verify) before recreating the server. Use the exact issuer URL from discovery, including its trailing slash.
 
-Install JDK 21, Android SDK Platform 36, and Build Tools 36.0.0. Set `ANDROID_HOME` to the SDK directory. From the repository root, [generate the Android bindings](development.md#regenerate-protobuf-bindings), then build and run the JVM tests with the pinned Gradle 9.5.0 wrapper.
+Install JDK 21, Android SDK Platform 37, and Build Tools 36.0.0. Set `ANDROID_HOME` to the SDK directory. Compile SDK 37 satisfies the pinned OkHttp Android dependency; target SDK remains 36 and minimum SDK remains 26. From the repository root, [generate the Android bindings](development.md#regenerate-protobuf-bindings), then build and run the JVM tests with the pinned Gradle 9.5.0 wrapper.
 
 ```sh
 apps/android/gradlew -p apps/android :app:testDebugUnitTest :app:assembleDebug \
