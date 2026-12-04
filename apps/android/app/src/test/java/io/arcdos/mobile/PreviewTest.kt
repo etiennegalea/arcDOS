@@ -1,11 +1,13 @@
 package io.arcdos.mobile
 
-import com.sun.net.httpserver.HttpServer
 import io.arcdos.files.v1.Entry
 import io.arcdos.files.v1.EntryKind
 import java.io.IOException
-import java.net.InetSocketAddress
-import java.util.concurrent.atomic.AtomicReference
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.Locale
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -77,33 +79,46 @@ class PreviewTest {
         range: String? = if (bytes.isEmpty()) null else "bytes 0-${bytes.lastIndex}/$length",
         check: (DriveApi) -> Unit,
     ) {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val request = AtomicReference<Triple<String, String?, String?>>()
-        server.createContext("/api/files/v1/entry/content") { exchange ->
-            request.set(Triple(
-                exchange.requestURI.path,
-                exchange.requestHeaders.getFirst("Authorization"),
-                exchange.requestHeaders.getFirst("Range"),
-            ))
-            exchange.responseHeaders.set("ETag", tag)
-            if (range != null) exchange.responseHeaders.set("Content-Range", range)
-            if (bytes.isEmpty()) exchange.responseHeaders.set("Content-Length", "0")
-            exchange.sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
+        // Android's test compile classpath excludes the desktop jdk.httpserver module.
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        server.soTimeout = 5_000
+        val request = FutureTask<Triple<String, String?, String?>> {
+            server.accept().use { socket ->
+                socket.soTimeout = 5_000
+                val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                val path = reader.readLine()?.split(' ')?.getOrNull(1)
+                    ?: throw IOException("Missing fixture request")
+                val headers = mutableMapOf<String, String>()
+                while (true) {
+                    val line = reader.readLine() ?: throw IOException("Incomplete fixture request")
+                    if (line.isEmpty()) break
+                    require(line.length <= 8_192 && headers.size < 64) { "Fixture headers too large" }
+                    headers[line.substringBefore(':').lowercase(Locale.ROOT)] = line.substringAfter(':').trim()
+                }
+                val response = buildString {
+                    append("HTTP/1.1 $status Fixture\r\n")
+                    append("ETag: $tag\r\n")
+                    if (range != null) append("Content-Range: $range\r\n")
+                    append("Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
+                }.toByteArray(Charsets.US_ASCII) + bytes
+                socket.getOutputStream().write(response)
+                Triple(path, headers["authorization"], headers["range"])
+            }
         }
-        server.start()
+        val responder = Thread(request, "preview-fixture").apply { isDaemon = true; start() }
         try {
-            check(DriveApi("http://127.0.0.1:${server.address.port}") { "fixture-token" })
+            check(DriveApi("http://127.0.0.1:${server.localPort}") { "fixture-token" })
             assertEquals(
                 Triple(
                     "/api/files/v1/entry/content",
                     "Bearer fixture-token",
                     if (length == 0L) null else "bytes=0-${minOf(length, 32_768) - 1}",
                 ),
-                request.get(),
+                request.get(5, TimeUnit.SECONDS),
             )
         } finally {
-            server.stop(0)
+            server.close()
+            responder.join(6_000)
         }
     }
 }
