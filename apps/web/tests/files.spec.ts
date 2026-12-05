@@ -120,15 +120,17 @@ test.describe('file manager against synthetic storage', () => {
     const item = page.getByRole('button', { name, exact: true });
     await item.dblclick();
     await expect.poll(() => new URL(page.url()).pathname).toBe(path);
+    const openedFile = page.getByRole('dialog', { name });
+    await expect(openedFile.getByLabel('File contents')).toHaveText('original fixture');
     await page.reload();
     if (!withoutAuth) {
       await page.getByLabel('Development token').fill(token);
       await page.getByRole('button', { name: 'Connect', exact: true }).click();
     }
     const preview = page.getByRole('complementary', { name });
-    await expect(preview.getByLabel('File contents')).toHaveText('original fixture');
-    await preview.getByRole('button', { name: 'Close preview' }).click();
-    await expect(preview).toBeHidden();
+    await expect(openedFile.getByLabel('File contents')).toHaveText('original fixture');
+    await openedFile.getByRole('button', { name: 'Close preview' }).click();
+    await expect(openedFile).toBeHidden();
 
     const cancel = page.waitForEvent('dialog').then((dialog) => dialog.dismiss());
     await upload('declined fixture');
@@ -146,8 +148,9 @@ test.describe('file manager against synthetic storage', () => {
     await confirm;
     await expect(page.getByText('Complete', { exact: true }).last()).toBeVisible();
     await item.dblclick();
-    await expect(preview.getByLabel('File contents')).toHaveText('replacement fixture');
-    await expect(item).toHaveCount(1);
+    await expect(openedFile.getByLabel('File contents')).toHaveText('replacement fixture');
+    await openedFile.getByRole('button', { name: 'Close preview' }).click();
+    await expect(item).toBeVisible();
   });
 
   test('selects folders on click and offers preview, rename, and delete in the context menu', async ({ page }) => {

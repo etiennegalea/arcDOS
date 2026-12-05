@@ -69,7 +69,6 @@
   });
 
   const section = $derived(drive.location.section);
-  const drawer = $derived(preview ?? drive.openedFile);
   const account = $derived(drive.session && 'user' in drive.session ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
     ? drive.folder?.name || activeWorkspace?.name || 'My files'
@@ -275,11 +274,6 @@
     saveSidebarWidth();
   }
 
-  function closePreview() {
-    preview = null;
-    if (drive.openedFile && drive.folder) void navigate('files', drive.folder, true);
-  }
-
   function clearSelection() {
     clearTimeout(inspectTimer);
     selected = new Set();
@@ -483,14 +477,14 @@
   }
 
   function shortcuts(event: KeyboardEvent) {
-    if (!drive.client || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
+    if (!drive.client || drive.openedFile || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       searchOpen = true;
       return;
     }
-    if (searchOpen || (drawer && event.key === 'Escape')) return;
+    if (searchOpen || (preview && event.key === 'Escape')) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('.preview')) return;
     if (target instanceof HTMLElement && (target.isContentEditable
@@ -530,7 +524,7 @@
 </svelte:head>
 <svelte:window onkeydown={shortcuts} bind:innerWidth={windowWidth} />
 
-<div class="arc-workspace" style:--drive-preview-width={drawer ? 'clamp(17rem, 40vw, 23rem)' : '0px'}
+<div class="arc-workspace" style:--drive-preview-width={preview ? 'clamp(17rem, 40vw, 23rem)' : '0px'}
   style:--drive-sidebar-width={sidebarWidth === undefined ? undefined : `${sidebarWidth}px`}>
   {#if !drive.client}
     <main class="drive-gate">
@@ -750,12 +744,17 @@
           <TransferPanel {jobs} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
         {/if}
       </div>
-      {#if drawer}
-        <Preview entry={drawer} load={drive.client.content} onClose={closePreview}
+      {#if preview}
+        <Preview entry={preview} load={drive.client.content} onClose={() => { preview = null; }}
           onDownload={download} onOpenFolder={openEntry} />
       {/if}
       </div>
     </main>
+    {#if drive.openedFile}
+      <Preview entry={drive.openedFile} load={drive.client.content} modal
+        onClose={() => { if (drive.folder) void navigate('files', drive.folder, true); }}
+        onDownload={download} onOpenFolder={openEntry} />
+    {/if}
     {#if entryMenu}
       {#key entryMenu}
         <EntryMenu target={entryMenu} allowChanges={!operationBusy} onAction={runEntryAction}
@@ -765,11 +764,7 @@
     {#if searchOpen}
       <SearchDialog client={drive.client} folderId={section === 'files' ? drive.location.folderId : ''}
         bind:semanticEnabled allowChanges={!operationBusy} onAction={runEntryAction}
-        onClose={() => { searchOpen = false; }} onOpen={(entry) => {
-          searchOpen = false;
-          if (entry.kind === EntryKind.DIRECTORY) openEntry(entry);
-          else inspectEntry(entry);
-        }} />
+        onClose={() => { searchOpen = false; }} onOpen={openEntry} />
     {/if}
   {/if}
 

@@ -426,11 +426,12 @@
 
 .drive-search-dialog {
   box-sizing: border-box;
-  width: min(49rem, calc(100vw - 1.5rem));
-  height: min(38rem, calc(100dvh - 1.5rem));
+  width: min(72rem, calc(100vw - 1.5rem));
+  height: min(49rem, calc(100dvh - 1.5rem));
   max-width: none;
   max-height: none;
   padding: 0;
+  overflow: hidden;
   border: 2px solid transparent;
   border-radius: 0.95rem;
   background:

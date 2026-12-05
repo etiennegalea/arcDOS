@@ -45,6 +45,8 @@
   let searchVersion = $state(0);
   let hits = $state.raw<SearchHit[]>([]);
   let links = $state.raw<SearchLink[]>([]);
+  let hoveredId = $state('');
+  let focusedId = $state('');
   let hasMore = $state(false);
   let searching = $state(false);
   let error = $state('');
@@ -57,6 +59,7 @@
   let tagButton: HTMLButtonElement | undefined;
 
   const term = $derived(query.trim());
+  const activeId = $derived(hoveredId || focusedId);
   const tags = $derived(tagLines(exactTags));
   const requestedExtensions = $derived(category.id === 'folders' ? [] : [...new Set(
     customExtensions.toLowerCase().split(/[\s,]+/).filter(Boolean).map((value) => value.replace(/^\./, ''))
@@ -98,6 +101,7 @@
     const ready = Boolean((activeQuery || activeFilters) && !filterError);
     hits = [];
     links = [];
+    hoveredId = focusedId = '';
     hasMore = false;
     searching = ready;
     error = '';
@@ -159,7 +163,19 @@
 
   function closeSearch() {
     modal.close();
-    onClose();
+  }
+
+  function revealMatch(id: string) {
+    if (!results || !id) return;
+    const row = Array.from(results.children).find((element) => element.getAttribute('data-entry-id') === id);
+    if (!row) return;
+    const listBounds = results.getBoundingClientRect();
+    const rowBounds = row.getBoundingClientRect();
+    if (rowBounds.top < listBounds.top || rowBounds.height > results.clientHeight) {
+      results.scrollTop += rowBounds.top - listBounds.top;
+    } else if (rowBounds.bottom > listBounds.bottom) {
+      results.scrollTop += rowBounds.bottom - listBounds.bottom;
+    }
   }
 
   function isBackdrop(event: MouseEvent) {
@@ -251,7 +267,7 @@
   }
 </script>
 
-<dialog class="drive-search-dialog" bind:this={modal} aria-labelledby="search-title" closedby="any" oncancel={closeSearch}
+<dialog class="drive-search-dialog" bind:this={modal} aria-labelledby="search-title" closedby="any" onclose={onClose}
   onpointerdown={(event) => { pressedBackdrop = !('closedBy' in HTMLDialogElement.prototype) && isBackdrop(event); }}
   onclick={(event) => { if (pressedBackdrop && isBackdrop(event)) closeSearch(); }}
   onkeydown={navigateResults}>
@@ -322,43 +338,50 @@
         <p role="status">No matching files or folders.</p>
       {:else}
         <p role="status">{hits.length} {hits.length === 1 ? 'match' : 'matches'}{hasMore ? ' shown. Refine your search to find more.' : ''}</p>
-        <SearchGraph {hits} {links} query={term} onOpen={openHit} />
-        <ol aria-label="Search matches" bind:this={results}>
-        {#each hits as hit (hit.entry?.entryId)}
-          {#if hit.entry}
-            {@const entry = hit.entry}
-            <li oncontextmenu={(event) => contextMenu(entry, event)}>
-              <div class="hit">
-                <button class="hit-open" type="button" aria-haspopup="menu"
-                  onclick={(event) => { if (entry.kind !== EntryKind.DIRECTORY || event.detail === 0) openHit(entry); }}
-                  ondblclick={() => { if (entry.kind === EntryKind.DIRECTORY) openHit(entry); }}
-                  onkeydown={(event) => contextMenuKey(entry, event)}>
-                  <Icon name={entry.kind === EntryKind.DIRECTORY ? 'folder' : 'file'} size={18} />
-                  <strong>{entry.name}</strong>
-                </button>
-                <span class="hit-path">{hit.path}</span>
-                {#if hit.tags.length}<span class="hit-tags"><strong>Tags</strong> {hit.tags.join(' · ')}</span>{/if}
-                <button class="hit-edit" type="button" aria-label={`Edit tags for ${entry.name}`}
-                  aria-expanded={editing?.entry?.entryId === entry.entryId} disabled={saving}
-                  onclick={(event) => editTags(hit, event.currentTarget)}>Edit tags</button>
-              </div>
-              {#if editing?.entry?.entryId === entry.entryId}
-                <form onsubmit={saveTags}>
-                  <label for="search-tags">Tags for {entry.name}</label>
-                  <textarea id="search-tags" rows="3" maxlength="2400" bind:this={tagInputElement}
-                    bind:value={tagInput} disabled={saving} aria-describedby="search-tags-help"></textarea>
-                  <small id="search-tags-help">Enter one tag per line. Clear all lines to remove every tag.</small>
-                  {#if tagError}<p class="drive-gate-error" role="alert">{tagError}</p>{/if}
-                  <div class="drive-dialog-actions">
-                    <button type="button" onclick={closeEditor} disabled={saving}>Cancel</button>
-                    <button type="submit" class="drive-primary" disabled={saving}>{saving ? 'Saving…' : 'Save tags'}</button>
+        <div class="search-matches">
+          <ol aria-label="Search matches" bind:this={results}>
+            {#each hits as hit (hit.entry?.entryId)}
+              {#if hit.entry}
+                {@const entry = hit.entry}
+                <li data-entry-id={entry.entryId} class:highlighted={activeId === entry.entryId}
+                  onpointerenter={() => { hoveredId = entry.entryId; }} onpointerleave={() => { hoveredId = ''; }}
+                  onfocusin={() => { focusedId = entry.entryId; }} onfocusout={() => { focusedId = ''; }}
+                  oncontextmenu={(event) => contextMenu(entry, event)}>
+                  <div class="hit">
+                    <button class="hit-open" type="button" aria-haspopup="menu"
+                      onclick={(event) => { if (entry.kind !== EntryKind.DIRECTORY || event.detail === 0) openHit(entry); }}
+                      ondblclick={() => { if (entry.kind === EntryKind.DIRECTORY) openHit(entry); }}
+                      onkeydown={(event) => contextMenuKey(entry, event)}>
+                      <Icon name={entry.kind === EntryKind.DIRECTORY ? 'folder' : 'file'} size={18} />
+                      <strong>{entry.name}</strong>
+                    </button>
+                    <span class="hit-path">{hit.path}</span>
+                    {#if hit.tags.length}<span class="hit-tags"><strong>Tags</strong> {hit.tags.join(' · ')}</span>{/if}
+                    <button class="hit-edit" type="button" aria-label={`Edit tags for ${entry.name}`}
+                      aria-expanded={editing?.entry?.entryId === entry.entryId} disabled={saving}
+                      onclick={(event) => editTags(hit, event.currentTarget)}>Edit tags</button>
                   </div>
-                </form>
+                  {#if editing?.entry?.entryId === entry.entryId}
+                    <form onsubmit={saveTags}>
+                      <label for="search-tags">Tags for {entry.name}</label>
+                      <textarea id="search-tags" rows="3" maxlength="2400" bind:this={tagInputElement}
+                        bind:value={tagInput} disabled={saving} aria-describedby="search-tags-help"></textarea>
+                      <small id="search-tags-help">Enter one tag per line. Clear all lines to remove every tag.</small>
+                      {#if tagError}<p class="drive-gate-error" role="alert">{tagError}</p>{/if}
+                      <div class="drive-dialog-actions">
+                        <button type="button" onclick={closeEditor} disabled={saving}>Cancel</button>
+                        <button type="submit" class="drive-primary" disabled={saving}>{saving ? 'Saving…' : 'Save tags'}</button>
+                      </div>
+                    </form>
+                  {/if}
+                </li>
               {/if}
-            </li>
-          {/if}
-        {/each}
-        </ol>
+            {/each}
+          </ol>
+          <SearchGraph {hits} {links} {activeId} query={term} onOpen={openHit}
+            onHover={(id) => { hoveredId = id; revealMatch(id); }}
+            onFocus={(id) => { focusedId = id; revealMatch(id); }} />
+        </div>
       {/if}
     </div>
     <footer class="search-footer">
@@ -377,7 +400,7 @@
 
 <style>
   .search-shell { display: flex; flex-direction: column; min-height: 100%; max-height: 100%; }
-  .search-controls { display: grid; flex: none; gap: 0.62rem; padding: 1rem 1rem 0.65rem; border-bottom: 1px solid var(--drive-border); }
+  .search-controls { display: grid; flex: none; max-height: 53%; gap: 0.62rem; padding: 1rem 1rem 0.65rem; overflow: auto; border-bottom: 1px solid var(--drive-border); }
   .search-heading, .search-query { display: flex; align-items: center; gap: 0.65rem; }
   .search-heading { justify-content: space-between; }
   h2 { margin: 0; font-size: 1.05rem; font-weight: 680; }
@@ -451,13 +474,16 @@
   .search-custom label { display: grid; align-content: start; gap: 0.24rem; min-width: 0; font-size: 0.78rem; }
   .search-custom small { color: var(--drive-muted); }
   .search-custom :is(input, textarea) { box-sizing: border-box; width: 100%; min-width: 0; }
-  .search-body { flex: 1; min-height: 6rem; padding: 0.65rem 0.65rem 0.85rem; overflow: auto; }
+  .search-body { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0.65rem 0.65rem 0.85rem; }
   .search-body h3 { margin: 0.1rem 0.4rem 0; color: var(--drive-muted); font-size: 0.74rem; font-weight: 650; }
   .search-body > p { margin: 0.38rem 0.4rem 0.65rem; color: var(--drive-muted); }
   .search-body > .drive-gate-error { color: var(--drive-error); }
-  ol { display: grid; margin: 0; padding: 0; list-style: none; }
+  .search-matches { display: grid; flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .search-matches:has(> :global(figure)) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0.85rem; }
+  ol { min-height: 0; margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; list-style: none; }
   li { padding: 0.42rem 0.4rem; border: 1px solid transparent; border-radius: 0.5rem; }
   li:hover, li:focus-within { border-color: var(--drive-border); background: var(--drive-hover); }
+  li.highlighted { border-color: var(--drive-accent); background: var(--drive-selected); }
   .hit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 0.6rem; align-items: start; }
   .hit-open, .hit-edit {
     display: flex;
@@ -500,4 +526,8 @@
     font-size: 0.72rem;
   }
   .search-footer kbd { padding: 0.04rem 0.25rem; border: 1px solid var(--drive-border); border-radius: 0.2rem; }
+
+  @media (max-width: 630px) {
+    .search-matches:has(> :global(figure)) { grid-template: minmax(0, 1fr) minmax(0, 54%) / minmax(0, 1fr); gap: 0.55rem; }
+  }
 </style>

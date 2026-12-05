@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import { openMediaStream } from './media';
   import { loadPreview, previewMedia, type ContentLoader, type PreviewContent } from './preview';
@@ -7,6 +7,7 @@
   interface Props {
     entry: Entry;
     load: ContentLoader;
+    modal?: boolean;
     onClose: () => void;
     onDownload: (entry: Entry) => void;
     onOpenFolder: (entry: Entry) => void;
@@ -17,8 +18,9 @@
     | { kind: 'image' | 'pdf' | 'audio' | 'video'; url: string }
     | { kind: 'loading' | 'folder' };
 
-  let { entry, load, onClose, onDownload, onOpenFolder }: Props = $props();
-  let panel: HTMLElement;
+  let { entry, load, modal = false, onClose, onDownload, onOpenFolder }: Props = $props();
+  let panel = $state<HTMLElement>();
+  let dialog = $state<HTMLDialogElement>();
   let previousFocus: HTMLElement | undefined;
   let preview: PreviewState = $state({ kind: 'loading' });
   let decodeError = $state(false);
@@ -48,6 +50,11 @@
   }
 
   onMount(() => {
+    const activeDialog = dialog;
+    if (activeDialog) {
+      activeDialog.showModal();
+      return () => activeDialog.close();
+    }
     function escape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
       event.preventDefault();
@@ -62,9 +69,11 @@
 
   $effect(() => {
     const selected = entry;
-    if (document.activeElement instanceof HTMLElement && !panel?.contains(document.activeElement)) {
-      previousFocus = document.activeElement;
-    }
+    untrack(() => {
+      if (!modal && document.activeElement instanceof HTMLElement && !panel?.contains(document.activeElement)) {
+        previousFocus = document.activeElement;
+      }
+    });
     const getContent = load;
     const controller = new AbortController();
     const stream = new AbortController();
@@ -138,7 +147,7 @@
 
 </script>
 
-<aside bind:this={panel} class="preview" aria-labelledby={titleId}>
+{#snippet contents()}
   <header>
     <div class="preview-title">
       <p>Details</p>
@@ -191,25 +200,50 @@
       <button type="button" class="download" disabled={entry.trashed} onclick={() => onDownload(entry)}>Download</button>
     {/if}
   </footer>
-</aside>
+{/snippet}
+
+{#if modal}
+  <dialog class="preview preview-modal" bind:this={dialog} aria-labelledby={titleId}
+    oncancel={(event) => { event.preventDefault(); close(); }}>
+    {@render contents()}
+  </dialog>
+{:else}
+  <aside class="preview preview-drawer" bind:this={panel} aria-labelledby={titleId}>
+    {@render contents()}
+  </aside>
+{/if}
 
 <style>
   .preview {
     box-sizing: border-box;
-    display: flex;
     flex: none;
     flex-direction: column;
-    width: min(23rem, 40vw);
-    min-width: 17rem;
     min-height: 0;
-    max-height: 100%;
     padding: 0;
     border: 0;
-    border-left: 1px solid var(--drive-border, #dce2db);
     color: var(--drive-text, #24342b);
     background: var(--drive-surface, #fff);
+  }
+
+  .preview-drawer {
+    display: flex;
+    width: min(23rem, 40vw);
+    min-width: 17rem;
+    max-height: 100%;
+    border-left: 1px solid var(--drive-border, #dce2db);
     box-shadow: -8px 0 24px var(--drive-shadow, #182a200a);
   }
+
+  .preview-modal {
+    width: min(60rem, calc(100vw - 1.5rem));
+    height: min(46rem, calc(100dvh - 1.5rem));
+    border: 1px solid var(--drive-border);
+    border-radius: 0.95rem;
+    box-shadow: 0 1.5rem 5rem var(--drive-shadow);
+  }
+
+  .preview-modal[open] { display: flex; }
+  .preview-modal::backdrop { background: var(--drive-scrim); }
 
   header, footer {
     display: flex;
@@ -341,6 +375,6 @@
   button:disabled { opacity: 0.5; cursor: default; }
 
   @media (max-width: 630px) {
-    .preview { position: fixed; inset: 3rem 0 0 auto; z-index: 25; width: min(25rem, calc(100vw - 1rem)); min-width: 0; max-height: none; box-shadow: -12px 0 36px var(--drive-shadow, #182a2029); }
+    .preview-drawer { position: fixed; inset: 3rem 0 0 auto; z-index: 25; width: min(25rem, calc(100vw - 1rem)); min-width: 0; max-height: none; box-shadow: -12px 0 36px var(--drive-shadow, #182a2029); }
   }
 </style>

@@ -2,21 +2,22 @@
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { SearchHit, SearchLink } from '../gen/arcdos/search/v1/search_pb';
 
-  let { hits, links, query, onOpen }: {
+  let { hits, links, query, activeId, onHover, onFocus, onOpen }: {
     hits: SearchHit[];
     links: SearchLink[];
     query: string;
+    activeId: string;
+    onHover: (id: string) => void;
+    onFocus: (id: string) => void;
     onOpen: (entry: Entry) => void;
   } = $props();
 
-  let hovered = $state('');
-  let focused = $state('');
-  const active = $derived(hovered || focused);
   let width = $state(560);
   let height = $state(240);
   const centerX = $derived(width / 2);
   const centerY = $derived(height / 2);
-  const maxRadius = $derived(Math.min(centerX, centerY) - 16);
+  const maxRadius = $derived(Math.max(0, Math.min(centerX, centerY) - 16));
+  const innerRadius = $derived(Math.min(30, maxRadius / 2));
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
   const nodes = $derived.by(() => {
@@ -26,7 +27,7 @@
         : []);
     return matches.sort((a, b) => a.distance - b.distance).map((match, index) => {
       const angle = index * goldenAngle - Math.PI / 2;
-      const radius = 30 + (maxRadius - 30) * match.distance;
+      const radius = innerRadius + (maxRadius - innerRadius) * match.distance;
       return {
         ...match,
         x: centerX + Math.cos(angle) * radius,
@@ -40,7 +41,7 @@
     const target = nodeById.get(link.targetId);
     return source && target ? [{ ...link, source, target }] : [];
   }));
-  const activeNode = $derived(nodeById.get(active));
+  const activeNode = $derived(nodeById.get(activeId));
 </script>
 
 {#if nodes.length}
@@ -52,29 +53,30 @@
     <div class="plot" bind:clientWidth={width} bind:clientHeight={height}>
       <svg viewBox="0 0 {width} {height}" preserveAspectRatio="none" aria-hidden="true">
         {#each [0.4, 0.7, 1] as scale (scale)}
-          <circle cx={centerX} cy={centerY} r={Math.max(0, maxRadius * scale)} class="guide" />
+          <circle cx={centerX} cy={centerY} r={maxRadius * scale} class="guide" />
         {/each}
         {#each nodes as node (node.entry.entryId)}
-          <line class="query-edge" class:highlight={active === node.entry.entryId}
+          <line class="query-edge" class:highlight={activeId === node.entry.entryId}
             x1={centerX} y1={centerY} x2={node.x} y2={node.y} />
         {/each}
         {#each edges as edge (`${edge.sourceId}:${edge.targetId}`)}
           <line class="result-edge"
-            class:highlight={active === edge.sourceId || active === edge.targetId}
+            class:highlight={activeId === edge.sourceId || activeId === edge.targetId}
             x1={edge.source.x} y1={edge.source.y} x2={edge.target.x} y2={edge.target.y} />
         {/each}
       </svg>
       <span class="query-node" title={query} aria-label={`Query: ${query}`}>Query</span>
       {#each nodes as node (node.entry.entryId)}
-        <button type="button" class="node" aria-label={`Open ${node.entry.name} from graph`}
+        <button type="button" class="node" class:highlighted={activeId === node.entry.entryId}
+          aria-label={`Open ${node.entry.name} from graph`}
           title={node.entry.name}
-          style:left={`${node.x / width * 100}%`}
-          style:top={`${node.y / height * 100}%`}
+          style:left={`${node.x / (width || 1) * 100}%`}
+          style:top={`${node.y / (height || 1) * 100}%`}
           style:--node-opacity={0.3 + 0.7 * node.distance}
-          onpointerenter={() => { hovered = node.entry.entryId; }}
-          onpointerleave={() => { hovered = ''; }}
-          onfocus={() => { focused = node.entry.entryId; }}
-          onblur={() => { focused = ''; }}
+          onpointerenter={() => onHover(node.entry.entryId)}
+          onpointerleave={() => onHover('')}
+          onfocus={() => onFocus(node.entry.entryId)}
+          onblur={() => onFocus('')}
           onclick={() => onOpen(node.entry)}
         ><span></span></button>
       {/each}
@@ -87,7 +89,11 @@
 
 <style>
   figure {
-    margin: 0.45rem 0.4rem 0.65rem;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
     border: 1px solid var(--drive-border);
     border-radius: 0.55rem;
     background: var(--drive-bg);
@@ -102,7 +108,7 @@
     font-size: 0.76rem;
   }
   figcaption strong { color: var(--drive-text); }
-  .plot { position: relative; height: clamp(9.5rem, 26vh, 15rem); }
+  .plot { position: relative; flex: 1; }
   svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .guide { fill: none; stroke: var(--drive-border); stroke-width: 1; }
   .query-edge, .result-edge { stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -139,8 +145,10 @@
     background: var(--drive-accent);
     opacity: var(--node-opacity);
   }
-  .node:is(:hover, :focus-visible) { z-index: 1; outline: 1px solid var(--drive-accent); }
+  .node.highlighted, .node:focus-visible { z-index: 1; outline: 1px solid var(--drive-accent); }
+  .node.highlighted span { opacity: 1; }
   .graph-detail {
+    flex: none;
     overflow: hidden;
     padding: 0.3rem 0.65rem;
     color: var(--drive-muted);

@@ -5,7 +5,7 @@ import { mockStorageDiscovery } from './storage-fixture';
 test.beforeEach(({ page }) => mockStorageDiscovery(page));
 import {
   EntryKind, EntrySchema, GetEntryRequestSchema, GetEntryResponseSchema, ListChangesResponseSchema,
-  ListEntriesResponseSchema
+  ListEntriesRequestSchema, ListEntriesResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import {
   GetIndexingStatusResponseSchema, SearchFilesRequestSchema, SearchFilesResponseSchema,
@@ -22,6 +22,8 @@ const folder = create(EntrySchema, {
 const file = create(EntrySchema, {
   entryId: 'fixture-file', parentId: folder.entryId, revision: 'file-r1', name: 'report.txt', kind: EntryKind.FILE, sizeBytes: 9n
 });
+const folderUrl = '/files/Field%20notes';
+const fileUrl = `${folderUrl}/${file.name}`;
 
 const wire = <Descriptor extends DescMessage>(schema: Descriptor, data?: MessageInitShape<Descriptor>) => ({
   contentType: 'application/proto',
@@ -37,11 +39,16 @@ async function mockWorkspace(page: Page, baseURL: string) {
   }));
   await page.route('**/arcdos.files.v1.FileService/GetEntry', (route) => {
     const request = fromBinary(GetEntryRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
+    const path = request.path.join('/');
     return route.fulfill(wire(GetEntryResponseSchema, {
-      entry: request.entryId === folder.entryId || request.path.join('/') === folder.name ? folder : root
+      entry: request.entryId === file.entryId || path === `${folder.name}/${file.name}` ? file
+        : request.entryId === folder.entryId || path === folder.name ? folder : root
     }));
   });
-  await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) => route.fulfill(wire(ListEntriesResponseSchema)));
+  await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) => {
+    const request = fromBinary(ListEntriesRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
+    return route.fulfill(wire(ListEntriesResponseSchema, { entries: request.parentId === folder.entryId ? [file] : [] }));
+  });
   await page.route('**/arcdos.files.v1.FileService/ListChanges', (route) => route.fulfill(wire(ListChangesResponseSchema)));
   await page.route(indexingRpc, (route) => route.fulfill(wire(GetIndexingStatusResponseSchema)));
   await page.route('**/api/files/v1/fixture-file/content', (route) => route.fulfill({
@@ -54,15 +61,20 @@ async function openSearch(page: Page) {
   return page.getByRole('dialog', { name: 'Search workspace' });
 }
 
-test('plots semantic distances and opens a file from its graph node', async ({ page, baseURL }) => {
+test('highlights graph nodes and scrollable matches together and opens a file from its node', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   const image = { ...file, entryId: 'image-fixture', name: 'sailboat.webp' };
+  const otherHits = Array.from({ length: 20 }, (_, index) => {
+    const name = `fixture-${index}.txt`;
+    return { entry: { ...file, entryId: `file-${index}`, name }, path: `${folder.name}/${name}` };
+  });
   await page.route(searchRpc, (route) => {
     const request = fromBinary(SearchFilesRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
     const hits = request.semanticEnabled ? [
-      { entry: file, path: file.name, semanticDistance: 0.1 },
-      { entry: image, path: image.name, semanticDistance: 0.65 },
+      { entry: file, path: `${folder.name}/${file.name}`, semanticDistance: 0.1 },
+      ...otherHits,
+      { entry: image, path: `${folder.name}/${image.name}`, semanticDistance: 0.65 },
       { entry: folder, path: folder.name }
     ] : [{ entry: folder, path: folder.name }];
     return route.fulfill(wire(SearchFilesResponseSchema, {
@@ -73,11 +85,14 @@ test('plots semantic distances and opens a file from its graph node', async ({ p
     }));
   });
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/files/');
   const dialog = await openSearch(page);
   await dialog.getByRole('searchbox').fill('harbor');
   const graph = dialog.getByRole('figure', { name: 'Embedding graph' });
+  const matches = dialog.getByRole('list', { name: 'Search matches' });
+  const fileRow = matches.getByRole('listitem').filter({ has: page.getByRole('button', { name: file.name, exact: true }) });
+  const imageRow = matches.getByRole('listitem').filter({ has: page.getByRole('button', { name: image.name, exact: true }) });
   const close = graph.getByRole('button', { name: 'Open report.txt from graph' });
   const far = graph.getByRole('button', { name: 'Open sailboat.webp from graph' });
   await expect(close).toBeVisible();
@@ -92,13 +107,56 @@ test('plots semantic distances and opens a file from its graph node', async ({ p
   const opacity = (button: typeof close) => button.locator('span').evaluate((dot) => Number(getComputedStyle(dot).opacity));
   expect(await opacity(far)).toBeGreaterThan(await opacity(close));
 
+  const graphBounds = (await graph.boundingBox())!;
+  const listBounds = (await matches.boundingBox())!;
+  expect(graphBounds.x).toBeGreaterThan(listBounds.x + listBounds.width);
+  expect((await dialog.boundingBox())!.width).toBeGreaterThan(1000);
+  await fileRow.hover();
+  await expect(close).toHaveClass(/highlighted/);
+  await expect(graph.locator('.query-edge.highlight')).toHaveCount(1);
+  await expect(graph.locator('.result-edge.highlight')).toHaveCount(1);
+
+  await page.mouse.wheel(0, 360);
+  await expect.poll(() => matches.evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
+  await expect(close).not.toHaveClass(/highlighted/);
+  await expect(imageRow).not.toBeInViewport();
+  await far.hover();
+  await expect(imageRow).toHaveClass(/highlighted/);
+  await expect(imageRow).toBeInViewport();
+  expect(await graph.boundingBox()).toEqual(graphBounds);
+  await page.mouse.wheel(0, 300);
+  await expect(graph).toBeInViewport();
+  expect(await graph.boundingBox()).toEqual(graphBounds);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(graph).toBeInViewport();
+  expect((await graph.boundingBox())!.y).toBeGreaterThan((await matches.boundingBox())!.y);
   await dialog.getByRole('button', { name: 'Semantic search' }).click();
   await expect(graph).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: folder.name, exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Semantic search' }).click();
   await close.focus();
+  await expect(fileRow).toHaveClass(/highlighted/);
   await close.press('Enter');
-  await expect(page.getByRole('complementary', { name: file.name })).toBeVisible();
+  await expect(page).toHaveURL(fileUrl);
+  await expect(page.getByRole('dialog', { name: file.name })).toBeVisible();
+});
+
+test('double-clicking a file opens a modal that can be reloaded and dismissed', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  await page.goto(folderUrl);
+  const entry = page.getByRole('button', { name: file.name, exact: true });
+  const preview = page.getByRole('dialog', { name: file.name });
+  await entry.dblclick();
+  await expect(page).toHaveURL(fileUrl);
+  await expect(preview.getByLabel('File contents')).toHaveText('synthetic');
+  await page.reload();
+  await expect(preview.getByLabel('File contents')).toHaveText('synthetic');
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeHidden();
+  await expect(page).toHaveURL(folderUrl);
+  await expect(entry).toBeVisible();
 });
 
 test('searches the shared drive, previews files, edits tags, and opens folders', async ({ page, baseURL }) => {
@@ -138,9 +196,13 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
   await expect(page.getByText('2 matches shown. Refine your search to find more.')).toBeVisible();
   await expect(page.getByText('Field notes/report.txt', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'report.txt', exact: true }).click();
-  const preview = page.getByRole('complementary', { name: 'report.txt' });
+  const preview = page.getByRole('dialog', { name: 'report.txt' });
+  await expect(page).toHaveURL(fileUrl);
   await expect(preview.getByLabel('File contents')).toHaveText('synthetic');
   await preview.getByRole('button', { name: 'Close preview' }).click();
+  await expect(page).toHaveURL(folderUrl);
+  await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'My files' }).click();
+  await expect(page).toHaveURL('/files/');
 
   await page.setViewportSize({ width: 390, height: 844 });
   await openSearch(page);
@@ -495,7 +557,8 @@ test('combines modal filters without a query and navigates to a result with the 
   await expect(result).toBeFocused();
   await result.press('Enter');
   await expect(modal).toHaveCount(0);
-  await expect(page.getByRole('complementary', { name: 'report.txt' })).toBeVisible();
+  await expect(page).toHaveURL(fileUrl);
+  await expect(page.getByRole('dialog', { name: 'report.txt' })).toBeVisible();
 });
 
 test('follows the system theme, remembers an override, and holds the colorful rim still with reduced motion', async ({ page, baseURL }) => {
