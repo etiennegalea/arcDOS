@@ -227,8 +227,8 @@
 
   .preview-drawer {
     display: flex;
-    width: min(23rem, 40vw);
-    min-width: 17rem;
+    flex: 1;
+    width: 100%;
     max-height: 100%;
     border-left: 1px solid var(--drive-border, #dce2db);
     box-shadow: -8px 0 24px var(--drive-shadow, #182a200a);

@@ -1,5 +1,6 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
 import { expect, test, type Page } from '@playwright/test';
+import { CheckResponseSchema } from '../src/lib/gen/arcdos/account/v1/health_pb';
 import {
   EntryKind, GetEntryRequestSchema, GetEntryResponseSchema, ListEntriesResponseSchema,
   ListChangesResponseSchema, ListWorkspacesRequestSchema, ListWorkspacesResponseSchema,
@@ -22,6 +23,7 @@ const publicFile = { entryId: 'public-file-id', parentId: 'root', revision: 'r1'
 const wire = <D extends DescMessage>(schema: D, data?: MessageInitShape<D>) => ({
   contentType: 'application/proto', body: Buffer.from(toBinary(schema, create(schema, data)))
 });
+const vaultButton = (page: Page) => page.getByRole('button', { name: 'Vault', exact: true });
 
 async function fixture(page: Page) {
   let unlocked = false;
@@ -77,7 +79,7 @@ async function fixture(page: Page) {
 }
 
 async function unlock(page: Page) {
-  await page.getByRole('button', { name: 'Unlock secure workspace', exact: true }).click();
+  await vaultButton(page).click();
   await page.getByLabel('Workspace password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(page.getByRole('button', { name: 'vault-note.txt', exact: true })).toBeVisible();
@@ -85,18 +87,34 @@ async function unlock(page: Page) {
 
 test('shows separate disk usage and reveals private metadata only after password unlock', async ({ page }) => {
   const state = await fixture(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/files/');
-  await expect(page.getByLabel('Disk usage', { exact: true })).toContainText(/353[.,]3 GB of 494[.,]4 GB used/);
+  const disks = page.getByRole('group', { name: 'Disk usage' });
+  await expect(disks).toContainText(/353[.,]3 GB of 494[.,]4 GB used/);
   await expect(page.getByRole('progressbar', { name: /disk usage$/ })).toHaveCount(2);
+  const usage = await disks.boundingBox();
+  const account = await page.getByText('Authentication disabled', { exact: true }).boundingBox();
+  if (!usage || !account) throw new Error('Expected the disk usage and session footer to be visible.');
+  expect(account.y + account.height).toBeGreaterThan(720);
+  expect(account.y - (usage.y + usage.height)).toBeGreaterThanOrEqual(0);
+  expect(account.y - (usage.y + usage.height)).toBeLessThan(32);
   await expect(page.getByText('Secret records', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'vault-note.txt', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Unlock secure workspace', exact: true }).click();
+  const vault = vaultButton(page);
+  await expect(vault).toHaveAttribute('aria-pressed', 'false');
+  await expect(vault).toHaveCSS('background-image', /linear-gradient/);
+  const lockedGradient = await vault.evaluate((element) => getComputedStyle(element).backgroundImage);
+  await vault.click();
   await page.getByLabel('Workspace password', { exact: true }).fill('incorrect');
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('Incorrect workspace password');
   await page.getByLabel('Workspace password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(page.getByRole('button', { name: 'vault-note.txt', exact: true })).toBeVisible();
+  await expect(vault).toHaveAttribute('aria-pressed', 'true');
+  await expect(vault).toHaveCSS('background-image', /linear-gradient/);
+  await expect(vault).not.toHaveCSS('background-image', lockedGradient);
   await expect(page.getByRole('progressbar', { name: /disk usage$/ })).toHaveCount(3);
   await expect(page).toHaveURL(new RegExp(`workspace=${privateId}`));
   await page.getByRole('button', { name: 'vault-note.txt', exact: true }).click();
@@ -107,7 +125,9 @@ test('shows separate disk usage and reveals private metadata only after password
   expect(storage).not.toContain(token);
   expect(storage).not.toContain(privateFile.entryId);
   expect(page.url()).not.toContain(token);
-  await page.getByRole('button', { name: 'Lock secure workspace', exact: true }).click();
+  await vault.click();
+  await expect(vault).toHaveAttribute('aria-pressed', 'false');
+  await expect(vault).toHaveCSS('background-image', lockedGradient);
   await expect(page.getByRole('button', { name: 'public-note.txt', exact: true })).toBeVisible();
   await expect(page.getByText(privateText, { exact: true })).toHaveCount(0);
   await expect(page.getByText('Secret records', { exact: true })).toHaveCount(0);
@@ -116,7 +136,7 @@ test('shows separate disk usage and reveals private metadata only after password
   expect(state.privateHeaders.length).toBeGreaterThan(0);
   expect(state.privateHeaders.every(headers => headers['x-arcdos-workspace-token'] === token)).toBe(true);
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Unlock secure workspace', exact: true })).toBeVisible();
+  await expect(vault).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByText('Secret records', { exact: true })).toHaveCount(0);
 });
 
@@ -129,7 +149,7 @@ test('clears private files when refreshed discovery no longer grants the secure 
   await page.clock.fastForward(31_000);
   await expect(page.getByRole('button', { name: 'public-note.txt', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'vault-note.txt', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Unlock secure workspace', exact: true })).toBeVisible();
+  await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('requires a new password after reloading an unlocked workspace link', async ({ page }) => {
@@ -142,4 +162,58 @@ test('requires a new password after reloading an unlocked workspace link', async
   await expect(page.getByRole('button', { name: 'vault-note.txt', exact: true })).toHaveCount(0);
   await expect(page.getByText('Secret records', { exact: true })).toHaveCount(0);
   expect(state.privateHeaders.length).toBe(previous);
+});
+
+test('links the workspace health indicator to the status page and updates after a retry', async ({ page }) => {
+  await page.clock.install();
+  await fixture(page);
+  let ready = false;
+  await page.route('**/arcdos.account.v1.HealthService/Check', (route) =>
+    route.fulfill(wire(CheckResponseSchema, { ready })));
+  await page.goto('/files/');
+  await expect(page.getByRole('link', { name: 'Inactive', exact: true })).toHaveCSS('color', 'rgb(139, 52, 42)');
+  ready = true;
+  await page.clock.fastForward(30_000);
+  const active = page.getByRole('link', { name: 'Active', exact: true });
+  await expect(active).toHaveCSS('color', 'rgb(33, 69, 47)');
+  await active.click();
+  await expect(page).toHaveURL(/\/status\/$/);
+  await expect(page.getByRole('heading', { name: 'Server status' })).toBeVisible();
+});
+
+test('resizes the preview by pointer and keyboard and remembers the width', async ({ page }) => {
+  await fixture(page);
+  await page.route('**/api/files/v1/public-file-id/content', (route) => route.fulfill({ contentType: 'text/plain', body: 'abc' }));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/files/');
+  const note = page.getByRole('button', { name: 'public-note.txt', exact: true });
+  const preview = page.getByRole('complementary', { name: 'public-note.txt' });
+  const handle = page.getByRole('separator', { name: 'Resize preview' });
+  await expect(handle).toBeHidden();
+  await note.click();
+  await expect(handle).toHaveAttribute('aria-valuenow', '368');
+  const bounds = await handle.boundingBox();
+  if (!bounds) throw new Error('Expected preview resize bounds.');
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 80, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(preview).toHaveCSS('width', '448px');
+  await handle.press('Home');
+  await expect(handle).toHaveAttribute('aria-valuenow', '224');
+  await handle.press('End');
+  await expect(handle).toHaveAttribute('aria-valuenow', '640');
+  await handle.press('ArrowRight');
+  await expect(handle).toHaveAttribute('aria-valuenow', '624');
+  await page.reload();
+  await note.click();
+  await expect(handle).toHaveAttribute('aria-valuenow', '624');
+  await page.setViewportSize({ width: 920, height: 800 });
+  await expect(handle).toHaveAttribute('aria-valuenow', '468');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(handle).toBeHidden();
+  await expect(preview).toBeVisible();
+  await expect(preview.getByLabel('File contents')).toHaveText('abc');
 });

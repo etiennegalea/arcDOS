@@ -12,6 +12,7 @@ service SearchService {
   rpc SearchFiles(SearchFilesRequest) returns (SearchFilesResponse) {}
   rpc GetIndexingStatus(GetIndexingStatusRequest) returns (GetIndexingStatusResponse) {}
   rpc SetTags(SetTagsRequest) returns (SetTagsResponse) {}
+  rpc ListVectorFiles(ListVectorFilesRequest) returns (ListVectorFilesResponse) {}
 }
 
 message SearchFilesRequest {
@@ -97,4 +98,38 @@ message SetTagsRequest {
 message SetTagsResponse {
   // Tags accepted and stored by the server.
   repeated string tags = 1;
+}
+
+message ListVectorFilesRequest {
+  // Continue from the previous response. Omit for the first page.
+  string page_token = 1;
+}
+
+enum VectorSpace {
+  VECTOR_SPACE_UNSPECIFIED = 0;
+  VECTOR_SPACE_TEXT = 1;
+  VECTOR_SPACE_IMAGE = 2;
+}
+
+message VectorPosition {
+  // Only positions within the same model can be compared.
+  VectorSpace space = 1;
+  string model_id = 2;
+  float x = 3;
+  float y = 4;
+  float z = 5;
+}
+
+message VectorFile {
+  arcdos.files.v1.Entry entry = 1;
+  string path = 2;
+  repeated string tags = 3;
+  // A three-dimensional projection of the current file embedding, if available.
+  VectorPosition position = 4;
+}
+
+message ListVectorFilesResponse {
+  repeated VectorFile files = 1;
+  // Continue even if this page contained no live files.
+  string next_page_token = 2;
 }

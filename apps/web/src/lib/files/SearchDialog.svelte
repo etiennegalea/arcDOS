@@ -9,7 +9,7 @@
   import Icon from './Icon.svelte';
   import SearchGraph from './SearchGraph.svelte';
 
-  let { client, folderId, semanticEnabled = $bindable(true), allowChanges, onAction, onOpen, onClose }: {
+  let { client, folderId, semanticEnabled = $bindable(true), allowChanges, onAction, onOpen, onClose, onOpenMap }: {
     client: FileClient;
     folderId: string;
     semanticEnabled?: boolean;
@@ -17,6 +17,7 @@
     onAction: (action: EntryAction, entry: Entry) => void;
     onOpen: (entry: Entry) => void;
     onClose: () => void;
+    onOpenMap: () => void;
   } = $props();
 
   const categories = [
@@ -275,7 +276,12 @@
     <header class="search-controls">
       <div class="search-heading">
         <h2 id="search-title">Search workspace</h2>
-        <button class="search-close" type="button" aria-label="Close search" onclick={closeSearch}><Icon name="close" /></button>
+        <div class="search-heading-actions">
+          <button class="search-map" type="button" aria-haspopup="dialog" onclick={() => { modal.close(); onOpenMap(); }}>
+            <Icon name="network" size={16} /> File map
+          </button>
+          <button class="search-close" type="button" aria-label="Close search" onclick={closeSearch}><Icon name="close" /></button>
+        </div>
       </div>
       <div class="search-query">
         <Icon name="search" size={19} />
@@ -403,6 +409,9 @@
   .search-controls { display: grid; flex: none; max-height: 53%; gap: 0.62rem; padding: 1rem 1rem 0.65rem; overflow: auto; border-bottom: 1px solid var(--drive-border); }
   .search-heading, .search-query { display: flex; align-items: center; gap: 0.65rem; }
   .search-heading { justify-content: space-between; }
+  .search-heading-actions, .search-map { display: flex; flex: none; align-items: center; gap: 0.35rem; }
+  .search-map { min-height: 2rem; padding: 0.25rem 0.45rem; border: 1px solid var(--drive-border); border-radius: 0.4rem; background: var(--drive-surface); color: var(--drive-text); font-size: 0.8rem; }
+  .search-map:hover { background: var(--drive-hover); }
   h2 { margin: 0; font-size: 1.05rem; font-weight: 680; }
   .search-close, .search-clear {
     padding: 0.28rem 0.45rem;

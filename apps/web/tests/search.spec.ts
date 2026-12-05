@@ -2,14 +2,16 @@ import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape }
 import { expect, test, type Page } from '@playwright/test';
 import { mockStorageDiscovery } from './storage-fixture';
 
+test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } });
 test.beforeEach(({ page }) => mockStorageDiscovery(page));
 import {
   EntryKind, EntrySchema, GetEntryRequestSchema, GetEntryResponseSchema, ListChangesResponseSchema,
   ListEntriesRequestSchema, ListEntriesResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import {
-  GetIndexingStatusResponseSchema, SearchFilesRequestSchema, SearchFilesResponseSchema,
-  SetTagsRequestSchema, SetTagsResponseSchema, type SearchFilesRequest
+  GetIndexingStatusResponseSchema, ListVectorFilesRequestSchema, ListVectorFilesResponseSchema,
+  SearchFilesRequestSchema, SearchFilesResponseSchema, SetTagsRequestSchema, SetTagsResponseSchema,
+  VectorSpace, type SearchFilesRequest
 } from '../src/lib/gen/arcdos/search/v1/search_pb';
 
 const searchRpc = '**/arcdos.search.v1.SearchService/SearchFiles';
@@ -60,6 +62,81 @@ async function openSearch(page: Page) {
   await page.getByRole('button', { name: 'Search files', exact: true }).click();
   return page.getByRole('dialog', { name: 'Search workspace' });
 }
+
+test.describe('workspace file map', () => {
+  test('loads all pages, renders an orbitable graph, colors files, and opens a selection', async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await mockWorkspace(page, baseURL);
+    const text = { entry: file, path: `${folder.name}/${file.name}`, tags: ['review', '2026'],
+      position: { space: VectorSpace.TEXT, modelId: 'text', x: -0.5, y: 0.6, z: 0.3 } };
+    const related = { entry: { ...file, entryId: 'budget', name: 'budget.csv' }, path: 'budget.csv', tags: ['finance'],
+      position: { space: VectorSpace.TEXT, modelId: 'text', x: 0.8, y: -0.4, z: 0.2 } };
+    const image = { entry: { ...file, entryId: 'image', name: 'sailboat.webp' }, path: 'sailboat.webp',
+      position: { space: VectorSpace.IMAGE, modelId: 'image', x: 1, y: 0.4, z: 0.6 } };
+    const archive = { entry: { ...file, entryId: 'archive', name: 'packed.zip' }, path: 'packed.zip', tags: ['archive'] };
+    const pageTokens: string[] = [];
+    await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) => {
+      const { pageToken } = fromBinary(ListVectorFilesRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
+      pageTokens.push(pageToken);
+      return route.fulfill(wire(ListVectorFilesResponseSchema, !pageToken ? { files: [text], nextPageToken: 'cursor-1' }
+        : pageToken === 'cursor-1' ? { nextPageToken: 'cursor-2' } : { files: [related, image, archive] }));
+    });
+
+    await page.goto('/files/');
+    const search = await openSearch(page);
+    await search.getByRole('button', { name: 'File map' }).click();
+    const map = page.getByRole('dialog', { name: 'File map' });
+    await expect(search).toHaveCount(0);
+    await expect(map.getByText('4 files · 3 with embeddings')).toBeVisible();
+    expect(pageTokens).toEqual(['', 'cursor-1', 'cursor-2']);
+    const canvas = map.getByLabel('Interactive three-dimensional file embedding graph');
+    const reset = map.getByRole('button', { name: 'Reset view' });
+    await expect(reset).toBeEnabled();
+    await expect(canvas).toHaveCSS('opacity', '1');
+    const before = await canvas.screenshot();
+    const bounds = (await canvas.boundingBox())!;
+    await page.mouse.move(bounds.x + bounds.width * 0.4, bounds.y + bounds.height * 0.4);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + bounds.width * 0.6, bounds.y + bounds.height * 0.6, { steps: 12 });
+    await page.mouse.up();
+    expect(await canvas.screenshot()).not.toEqual(before);
+    await reset.click();
+    await canvas.focus();
+    const resetView = await canvas.screenshot();
+    await canvas.press('ArrowLeft');
+    await expect.poll(() => canvas.screenshot()).not.toEqual(resetView);
+
+    const legend = map.getByRole('list', { name: 'Color legend' });
+    await expect(legend.getByText('.txt', { exact: true })).toBeVisible();
+    await map.getByLabel('Color by').selectOption({ label: 'Tag' });
+    await expect(legend.getByText('review', { exact: true })).toBeVisible();
+    await expect(legend.getByText('Untagged', { exact: true })).toBeVisible();
+    await map.getByLabel('Embedding space').selectOption({ label: 'No embedding' });
+    const list = map.getByRole('list', { name: 'Map files' });
+    await expect(list.getByRole('button')).toHaveCount(1);
+    await expect(list.getByRole('button', { name: /packed.zip/ })).toBeVisible();
+    await map.getByLabel('Embedding space').selectOption({ label: 'Image embeddings' });
+    await reset.click();
+    await canvas.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
+    await expect(map.getByRole('region', { name: 'Selected file' }).getByRole('heading', { name: image.entry.name })).toBeVisible();
+    await map.getByLabel('Embedding space').selectOption({ label: 'Text embeddings' });
+    await list.getByRole('button', { name: /report.txt/ }).click();
+    await expect(map.getByText('1 nearest in this projection')).toBeVisible();
+    await map.getByRole('button', { name: 'Focus point' }).click();
+    await map.getByRole('button', { name: 'Open file' }).click();
+    await expect(page).toHaveURL(fileUrl);
+    await expect(page.getByRole('dialog', { name: file.name })).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'File map', exact: true }).click();
+    await expect(map).toBeInViewport();
+    await expect(canvas).toBeInViewport();
+    await map.getByRole('searchbox', { name: 'Filter map files' }).fill('finance');
+    await expect(list.getByRole('button')).toHaveCount(1);
+    await expect(list.getByRole('button', { name: /budget.csv/ })).toBeVisible();
+  });
+});
 
 test('highlights graph nodes and scrollable matches together and opens a file from its node', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');

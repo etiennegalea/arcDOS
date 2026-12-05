@@ -2,8 +2,8 @@
 // @generated from file arcdos/search/v1/search.proto (package arcdos.search.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Entry, EntryKind } from "../../files/v1/files_pb";
 import { file_arcdos_files_v1_files } from "../../files/v1/files_pb";
 import type { Message } from "@bufbuild/protobuf";
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file arcdos/search/v1/search.proto.
  */
 export const file_arcdos_search_v1_search: GenFile = /*@__PURE__*/
-  fileDesc("Ch1hcmNkb3Mvc2VhcmNoL3YxL3NlYXJjaC5wcm90bxIQYXJjZG9zLnNlYXJjaC52MSKYAQoSU2VhcmNoRmlsZXNSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEg0KBWxpbWl0GAIgASgNEh0KEHNlbWFudGljX2VuYWJsZWQYAyABKAhIAIgBARIwCgdmaWx0ZXJzGAQgASgLMh8uYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWx0ZXJzQhMKEV9zZW1hbnRpY19lbmFibGVkIu4BCg1TZWFyY2hGaWx0ZXJzEhEKCWZvbGRlcl9pZBgBIAEoCRIoCgRraW5kGAIgASgOMhouYXJjZG9zLmZpbGVzLnYxLkVudHJ5S2luZBISCgpleHRlbnNpb25zGAMgAygJEgwKBHRhZ3MYBCADKAkSIgoVbW9kaWZpZWRfZnJvbV9zZWNvbmRzGAUgASgDSACIAQESJAoXbW9kaWZpZWRfYmVmb3JlX3NlY29uZHMYBiABKANIAYgBAUIYChZfbW9kaWZpZWRfZnJvbV9zZWNvbmRzQhoKGF9tb2RpZmllZF9iZWZvcmVfc2Vjb25kcyKEAQoJU2VhcmNoSGl0EiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5EgwKBHBhdGgYAiABKAkSDAoEdGFncxgDIAMoCRIeChFzZW1hbnRpY19kaXN0YW5jZRgEIAEoAkgAiAEBQhQKEl9zZW1hbnRpY19kaXN0YW5jZSJGCgpTZWFyY2hMaW5rEhEKCXNvdXJjZV9pZBgBIAEoCRIRCgl0YXJnZXRfaWQYAiABKAkSEgoKc2ltaWxhcml0eRgDIAEoAiJ/ChNTZWFyY2hGaWxlc1Jlc3BvbnNlEikKBGhpdHMYASADKAsyGy5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEhpdBIQCghoYXNfbW9yZRgCIAEoCBIrCgVsaW5rcxgDIAMoCzIcLmFyY2Rvcy5zZWFyY2gudjEuU2VhcmNoTGluayIaChhHZXRJbmRleGluZ1N0YXR1c1JlcXVlc3QinQEKGUdldEluZGV4aW5nU3RhdHVzUmVzcG9uc2USEAoIc2Nhbm5pbmcYASABKAgSFQoNcGVuZGluZ19pdGVtcxgCIAEoBBIXCg9jb21wbGV0ZWRfaXRlbXMYAyABKAQSEwoLdG90YWxfaXRlbXMYBCABKAQSFwoPc2VtYW50aWNfYWN0aXZlGAUgASgIEhAKCHJldHJ5aW5nGAYgASgIIksKDlNldFRhZ3NSZXF1ZXN0EhAKCGVudHJ5X2lkGAEgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgJEgwKBHRhZ3MYAyADKAkiHwoPU2V0VGFnc1Jlc3BvbnNlEgwKBHRhZ3MYASADKAkyrwIKDVNlYXJjaFNlcnZpY2USXAoLU2VhcmNoRmlsZXMSJC5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEZpbGVzUmVxdWVzdBolLmFyY2Rvcy5zZWFyY2gudjEuU2VhcmNoRmlsZXNSZXNwb25zZSIAEm4KEUdldEluZGV4aW5nU3RhdHVzEiouYXJjZG9zLnNlYXJjaC52MS5HZXRJbmRleGluZ1N0YXR1c1JlcXVlc3QaKy5hcmNkb3Muc2VhcmNoLnYxLkdldEluZGV4aW5nU3RhdHVzUmVzcG9uc2UiABJQCgdTZXRUYWdzEiAuYXJjZG9zLnNlYXJjaC52MS5TZXRUYWdzUmVxdWVzdBohLmFyY2Rvcy5zZWFyY2gudjEuU2V0VGFnc1Jlc3BvbnNlIgBCFwoTaW8uYXJjZG9zLnNlYXJjaC52MVABYgZwcm90bzM", [file_arcdos_files_v1_files]);
+  fileDesc("Ch1hcmNkb3Mvc2VhcmNoL3YxL3NlYXJjaC5wcm90bxIQYXJjZG9zLnNlYXJjaC52MSKYAQoSU2VhcmNoRmlsZXNSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEg0KBWxpbWl0GAIgASgNEh0KEHNlbWFudGljX2VuYWJsZWQYAyABKAhIAIgBARIwCgdmaWx0ZXJzGAQgASgLMh8uYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWx0ZXJzQhMKEV9zZW1hbnRpY19lbmFibGVkIu4BCg1TZWFyY2hGaWx0ZXJzEhEKCWZvbGRlcl9pZBgBIAEoCRIoCgRraW5kGAIgASgOMhouYXJjZG9zLmZpbGVzLnYxLkVudHJ5S2luZBISCgpleHRlbnNpb25zGAMgAygJEgwKBHRhZ3MYBCADKAkSIgoVbW9kaWZpZWRfZnJvbV9zZWNvbmRzGAUgASgDSACIAQESJAoXbW9kaWZpZWRfYmVmb3JlX3NlY29uZHMYBiABKANIAYgBAUIYChZfbW9kaWZpZWRfZnJvbV9zZWNvbmRzQhoKGF9tb2RpZmllZF9iZWZvcmVfc2Vjb25kcyKEAQoJU2VhcmNoSGl0EiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5EgwKBHBhdGgYAiABKAkSDAoEdGFncxgDIAMoCRIeChFzZW1hbnRpY19kaXN0YW5jZRgEIAEoAkgAiAEBQhQKEl9zZW1hbnRpY19kaXN0YW5jZSJGCgpTZWFyY2hMaW5rEhEKCXNvdXJjZV9pZBgBIAEoCRIRCgl0YXJnZXRfaWQYAiABKAkSEgoKc2ltaWxhcml0eRgDIAEoAiJ/ChNTZWFyY2hGaWxlc1Jlc3BvbnNlEikKBGhpdHMYASADKAsyGy5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEhpdBIQCghoYXNfbW9yZRgCIAEoCBIrCgVsaW5rcxgDIAMoCzIcLmFyY2Rvcy5zZWFyY2gudjEuU2VhcmNoTGluayIaChhHZXRJbmRleGluZ1N0YXR1c1JlcXVlc3QinQEKGUdldEluZGV4aW5nU3RhdHVzUmVzcG9uc2USEAoIc2Nhbm5pbmcYASABKAgSFQoNcGVuZGluZ19pdGVtcxgCIAEoBBIXCg9jb21wbGV0ZWRfaXRlbXMYAyABKAQSEwoLdG90YWxfaXRlbXMYBCABKAQSFwoPc2VtYW50aWNfYWN0aXZlGAUgASgIEhAKCHJldHJ5aW5nGAYgASgIIksKDlNldFRhZ3NSZXF1ZXN0EhAKCGVudHJ5X2lkGAEgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgJEgwKBHRhZ3MYAyADKAkiHwoPU2V0VGFnc1Jlc3BvbnNlEgwKBHRhZ3MYASADKAkiLAoWTGlzdFZlY3RvckZpbGVzUmVxdWVzdBISCgpwYWdlX3Rva2VuGAEgASgJInEKDlZlY3RvclBvc2l0aW9uEiwKBXNwYWNlGAEgASgOMh0uYXJjZG9zLnNlYXJjaC52MS5WZWN0b3JTcGFjZRIQCghtb2RlbF9pZBgCIAEoCRIJCgF4GAMgASgCEgkKAXkYBCABKAISCQoBehgFIAEoAiKDAQoKVmVjdG9yRmlsZRIlCgVlbnRyeRgBIAEoCzIWLmFyY2Rvcy5maWxlcy52MS5FbnRyeRIMCgRwYXRoGAIgASgJEgwKBHRhZ3MYAyADKAkSMgoIcG9zaXRpb24YBCABKAsyIC5hcmNkb3Muc2VhcmNoLnYxLlZlY3RvclBvc2l0aW9uIl8KF0xpc3RWZWN0b3JGaWxlc1Jlc3BvbnNlEisKBWZpbGVzGAEgAygLMhwuYXJjZG9zLnNlYXJjaC52MS5WZWN0b3JGaWxlEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSpaCgtWZWN0b3JTcGFjZRIcChhWRUNUT1JfU1BBQ0VfVU5TUEVDSUZJRUQQABIVChFWRUNUT1JfU1BBQ0VfVEVYVBABEhYKElZFQ1RPUl9TUEFDRV9JTUFHRRACMpkDCg1TZWFyY2hTZXJ2aWNlElwKC1NlYXJjaEZpbGVzEiQuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWxlc1JlcXVlc3QaJS5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaEZpbGVzUmVzcG9uc2UiABJuChFHZXRJbmRleGluZ1N0YXR1cxIqLmFyY2Rvcy5zZWFyY2gudjEuR2V0SW5kZXhpbmdTdGF0dXNSZXF1ZXN0GisuYXJjZG9zLnNlYXJjaC52MS5HZXRJbmRleGluZ1N0YXR1c1Jlc3BvbnNlIgASUAoHU2V0VGFncxIgLmFyY2Rvcy5zZWFyY2gudjEuU2V0VGFnc1JlcXVlc3QaIS5hcmNkb3Muc2VhcmNoLnYxLlNldFRhZ3NSZXNwb25zZSIAEmgKD0xpc3RWZWN0b3JGaWxlcxIoLmFyY2Rvcy5zZWFyY2gudjEuTGlzdFZlY3RvckZpbGVzUmVxdWVzdBopLmFyY2Rvcy5zZWFyY2gudjEuTGlzdFZlY3RvckZpbGVzUmVzcG9uc2UiAEIXChNpby5hcmNkb3Muc2VhcmNoLnYxUAFiBnByb3RvMw", [file_arcdos_files_v1_files]);
 
 /**
  * @generated from message arcdos.search.v1.SearchFilesRequest
@@ -332,6 +332,148 @@ export const SetTagsResponseSchema: GenMessage<SetTagsResponse> = /*@__PURE__*/
   messageDesc(file_arcdos_search_v1_search, 8);
 
 /**
+ * @generated from message arcdos.search.v1.ListVectorFilesRequest
+ */
+export type ListVectorFilesRequest = Message<"arcdos.search.v1.ListVectorFilesRequest"> & {
+  /**
+   * Continue from the previous response. Omit for the first page.
+   *
+   * @generated from field: string page_token = 1;
+   */
+  pageToken: string;
+};
+
+/**
+ * Describes the message arcdos.search.v1.ListVectorFilesRequest.
+ * Use `create(ListVectorFilesRequestSchema)` to create a new message.
+ */
+export const ListVectorFilesRequestSchema: GenMessage<ListVectorFilesRequest> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 9);
+
+/**
+ * @generated from message arcdos.search.v1.VectorPosition
+ */
+export type VectorPosition = Message<"arcdos.search.v1.VectorPosition"> & {
+  /**
+   * Only positions within the same model can be compared.
+   *
+   * @generated from field: arcdos.search.v1.VectorSpace space = 1;
+   */
+  space: VectorSpace;
+
+  /**
+   * @generated from field: string model_id = 2;
+   */
+  modelId: string;
+
+  /**
+   * @generated from field: float x = 3;
+   */
+  x: number;
+
+  /**
+   * @generated from field: float y = 4;
+   */
+  y: number;
+
+  /**
+   * @generated from field: float z = 5;
+   */
+  z: number;
+};
+
+/**
+ * Describes the message arcdos.search.v1.VectorPosition.
+ * Use `create(VectorPositionSchema)` to create a new message.
+ */
+export const VectorPositionSchema: GenMessage<VectorPosition> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 10);
+
+/**
+ * @generated from message arcdos.search.v1.VectorFile
+ */
+export type VectorFile = Message<"arcdos.search.v1.VectorFile"> & {
+  /**
+   * @generated from field: arcdos.files.v1.Entry entry = 1;
+   */
+  entry?: Entry | undefined;
+
+  /**
+   * @generated from field: string path = 2;
+   */
+  path: string;
+
+  /**
+   * @generated from field: repeated string tags = 3;
+   */
+  tags: string[];
+
+  /**
+   * A three-dimensional projection of the current file embedding, if available.
+   *
+   * @generated from field: arcdos.search.v1.VectorPosition position = 4;
+   */
+  position?: VectorPosition | undefined;
+};
+
+/**
+ * Describes the message arcdos.search.v1.VectorFile.
+ * Use `create(VectorFileSchema)` to create a new message.
+ */
+export const VectorFileSchema: GenMessage<VectorFile> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 11);
+
+/**
+ * @generated from message arcdos.search.v1.ListVectorFilesResponse
+ */
+export type ListVectorFilesResponse = Message<"arcdos.search.v1.ListVectorFilesResponse"> & {
+  /**
+   * @generated from field: repeated arcdos.search.v1.VectorFile files = 1;
+   */
+  files: VectorFile[];
+
+  /**
+   * Continue even if this page contained no live files.
+   *
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * Describes the message arcdos.search.v1.ListVectorFilesResponse.
+ * Use `create(ListVectorFilesResponseSchema)` to create a new message.
+ */
+export const ListVectorFilesResponseSchema: GenMessage<ListVectorFilesResponse> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 12);
+
+/**
+ * @generated from enum arcdos.search.v1.VectorSpace
+ */
+export enum VectorSpace {
+  /**
+   * @generated from enum value: VECTOR_SPACE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: VECTOR_SPACE_TEXT = 1;
+   */
+  TEXT = 1,
+
+  /**
+   * @generated from enum value: VECTOR_SPACE_IMAGE = 2;
+   */
+  IMAGE = 2,
+}
+
+/**
+ * Describes the enum arcdos.search.v1.VectorSpace.
+ */
+export const VectorSpaceSchema: GenEnum<VectorSpace> = /*@__PURE__*/
+  enumDesc(file_arcdos_search_v1_search, 0);
+
+/**
  * SearchService queries and tags entries on the shared filesystem.
  *
  * @generated from service arcdos.search.v1.SearchService
@@ -360,6 +502,14 @@ export const SearchService: GenService<{
     methodKind: "unary";
     input: typeof SetTagsRequestSchema;
     output: typeof SetTagsResponseSchema;
+  },
+  /**
+   * @generated from rpc arcdos.search.v1.SearchService.ListVectorFiles
+   */
+  listVectorFiles: {
+    methodKind: "unary";
+    input: typeof ListVectorFilesRequestSchema;
+    output: typeof ListVectorFilesResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_arcdos_search_v1_search, 0);

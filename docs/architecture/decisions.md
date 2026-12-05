@@ -176,3 +176,11 @@ Merge matching folders on move and restore, retaining the destination folder's I
 Run Keycloak and its PostgreSQL database in a standalone Compose project. The issuer is an HTTPS realm URL shared by the ArcDOS confidential web client and the separate public Android client. Other apps can register independent clients in the same service. Cloudflare Tunnel can still carry HTTPS traffic, and Cloudflare Access remains selectable as a rollback mode.
 
 Keep credentials and MFA in Keycloak. Browser sessions use Secure, HttpOnly cookies and same-origin CSRF checks. ArcDOS refreshes web tokens on demand within an eight-hour absolute and 30-minute request idle limit. ArcDOS binds native bearer tokens to the configured realm, Android client, and ArcDOS API audience through introspection. Both request paths consult UserInfo for current group authorization and fail closed during identity-provider errors. Android uses a user-authenticated Keystore key to decrypt saved session credentials. [Deployment](../deployment/keycloak.md) · [Android setup](../android.md)
+
+## ADR 024 · Project workspace embeddings for the file map
+
+**Status** Accepted
+
+Page over observed files through the workspace's authorized SearchService. Check the confined filesystem, metadata revision, and current derived content identity before attaching a position. Use the existing model records to read file vectors without initiating inference or depending on the in-memory search snapshot size.
+
+Normalize and average each file's chunk embeddings, then apply a fixed signed projection to three dimensions. Send only those coordinates and an opaque model identity. The browser keeps incomparable model spaces apart and connects a selected file to its closest points in the same projection. Proximity is approximate. Files without current embeddings have a separate layout with no similarity links. This preserves the private embedding store and the secure workspace's inference boundary. [Search API](../api/search-v1.md)

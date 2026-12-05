@@ -19,6 +19,7 @@ use tower::ServiceExt;
 const TOKEN: &str = "arcdos-search-fixture-token-0000000000000000";
 const SEARCH: &str = "/arcdos.search.v1.SearchService/SearchFiles";
 const TAGS: &str = "/arcdos.search.v1.SearchService/SetTags";
+const VECTOR_FILES: &str = "/arcdos.search.v1.SearchService/ListVectorFiles";
 
 struct Fixture {
     root: TempDir,
@@ -109,6 +110,73 @@ fn tag_request(hit: &Value, tags: Value) -> Value {
         "expectedRevision": hit["entry"]["revision"],
         "tags": tags,
     })
+}
+
+#[tokio::test]
+async fn vector_map_pages_live_files_and_tags_without_an_embedding_worker() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.files.join("folder")).unwrap();
+    for index in 0..132 {
+        fs::write(fixture.files.join(format!("file-{index}.txt")), "fixture").unwrap();
+    }
+    symlink(
+        fixture.files.join("file-0.txt"),
+        fixture.files.join("shortcut.txt"),
+    )
+    .unwrap();
+    let app = fixture.app();
+    let listing = ok(
+        &app,
+        "/arcdos.files.v1.FileService/ListEntries",
+        json!({"pageSize": 200}),
+    )
+    .await;
+    let entries = listing["entries"].as_array().unwrap();
+    let entry = entries
+        .iter()
+        .find(|entry| entry["name"] == "file-0.txt")
+        .unwrap();
+    ok(
+        &app,
+        TAGS,
+        tag_request(&json!({"entry": entry}), json!(["review"])),
+    )
+    .await;
+
+    let first = ok(&app, VECTOR_FILES, json!({})).await;
+    let cursor = first["nextPageToken"].as_str().unwrap();
+    let second = ok(&app, VECTOR_FILES, json!({"pageToken": cursor})).await;
+    assert!(second.get("nextPageToken").is_none());
+    let files: Vec<_> = first["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second["files"].as_array().unwrap())
+        .collect();
+    assert_eq!(files.len(), 132);
+    let unique: std::collections::HashSet<_> = files
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(unique.len(), 132);
+    assert!(files.iter().all(|file| file.get("position").is_none()
+        && file["path"].as_str().unwrap().starts_with("file-")));
+    let tagged = files
+        .iter()
+        .find(|file| file["path"] == "file-0.txt")
+        .unwrap();
+    assert_eq!(tagged["tags"], json!(["review"]));
+    assert_eq!(
+        rpc(
+            &app,
+            VECTOR_FILES,
+            json!({"pageToken": "bad cursor"}),
+            Some(TOKEN)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]

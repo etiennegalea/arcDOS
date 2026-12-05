@@ -106,6 +106,45 @@ impl<I: VectorIndex> Snapshot<I> {
 
 pub struct EmbeddingStore(Connection);
 
+pub struct EmbeddingReader(Connection);
+
+impl EmbeddingReader {
+    pub fn open(path: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_millis(250))?;
+        Ok(Self(db))
+    }
+
+    /// Average the normalized chunks for the requested revision, then normalize the result.
+    pub fn file_vector(&self, model: &Model, id: &str, revision: &str) -> Result<Option<Vec<f32>>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT embedding FROM embeddings WHERE model_id=?1 AND model_version=?2
+             AND file_id=?3 AND revision=?4 ORDER BY position",
+        )?;
+        let mut rows = query.query(params![model.id, model.version, id, revision])?;
+        let mut mean = vec![0.0; model.dimensions];
+        while let Some(row) = rows.next()? {
+            let vector = decode_vector(
+                row.get_ref(0)?.as_blob().map_err(|_| Error::Inconsistent)?,
+                model.dimensions,
+            )?;
+            let norm = vector_norm(&vector, model.dimensions)?;
+            for (sum, value) in mean.iter_mut().zip(vector) {
+                *sum += (f64::from(value) / norm) as f32;
+            }
+        }
+        if mean.iter().all(|value| *value == 0.0) {
+            return Ok(None);
+        }
+        let norm = vector_norm(&mean, model.dimensions)? as f32;
+        mean.iter_mut().for_each(|value| *value /= norm);
+        Ok(Some(mean))
+    }
+}
+
 impl EmbeddingStore {
     /// Use a file in the server's private state directory on local storage.
     pub fn open(path: &Path) -> Result<Self> {
@@ -286,16 +325,7 @@ impl EmbeddingStore {
                 let key = u64::try_from(row.get::<_, i64>(0)?).map_err(|_| Error::Inconsistent)?;
                 let hash: Vec<u8> = row.get(4)?;
                 let bytes: Vec<u8> = row.get(5)?;
-                if bytes.len() != model.dimensions * 4 {
-                    return Err(Error::Inconsistent);
-                }
-                let vector: Vec<_> = bytes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(f32::from_le_bytes)
-                    .collect();
+                let vector = decode_vector(&bytes, model.dimensions)?;
                 index.add(key, &vector)?;
                 sources.insert(
                     key,
@@ -311,6 +341,19 @@ impl EmbeddingStore {
         tx.commit()?;
         Ok(Some(Snapshot { index, sources }))
     }
+}
+
+fn decode_vector(bytes: &[u8], dimensions: usize) -> Result<Vec<f32>> {
+    if bytes.len() != dimensions * 4 {
+        return Err(Error::Inconsistent);
+    }
+    Ok(bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_le_bytes)
+        .collect())
 }
 
 fn check_model(db: &Connection, model: &Model) -> Result<()> {

@@ -7,7 +7,7 @@ use std::{
 };
 
 use arcdos_filesystem::{Entry, Kind, Root};
-use arcdos_vector::{Chunk, EmbeddingStore, ExactIndex, Model, Snapshot};
+use arcdos_vector::{Chunk, EmbeddingReader, EmbeddingStore, ExactIndex, Model, Snapshot};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
@@ -41,6 +41,13 @@ pub(super) enum EmbeddingKind {
 }
 
 impl EmbeddingKind {
+    fn database(self) -> &'static str {
+        match self {
+            Self::Text => "semantic.db",
+            Self::Image => "image-semantic.db",
+        }
+    }
+
     fn model_version(self) -> &'static str {
         match self {
             Self::Text => "text-prefix-8x1024-content-v2",
@@ -96,7 +103,7 @@ type Current = Arc<RwLock<Option<Arc<Published>>>>;
 struct Published {
     model: String,
     dimensions: usize,
-    index: Snapshot<ExactIndex>,
+    index: Option<Snapshot<ExactIndex>>,
 }
 
 #[derive(Default)]
@@ -118,6 +125,7 @@ pub(super) struct SemanticIndex {
     worker: AiClient,
     kind: EmbeddingKind,
     current: Current,
+    state: PathBuf,
     search_slot: Arc<Semaphore>,
     task: JoinHandle<()>,
 }
@@ -134,8 +142,9 @@ impl SemanticIndex {
         if kind == EmbeddingKind::Text {
             progress.semantic(kind, true, false);
         }
+        let state = data_root.join("state");
         let task = tokio::spawn(run(
-            data_root.join("state"),
+            state.clone(),
             root,
             worker.clone(),
             kind,
@@ -146,6 +155,7 @@ impl SemanticIndex {
             worker,
             kind,
             current,
+            state,
             search_slot: Arc::new(Semaphore::new(1)),
             task,
         }
@@ -161,7 +171,9 @@ impl SemanticIndex {
             .current
             .read()
             .map_err(|_| SemanticError::Unavailable)?
-            .clone()
+            .as_ref()
+            .filter(|published| published.index.is_some())
+            .cloned()
             .ok_or(SemanticError::Unavailable)?;
         let kind = self.kind;
         let embeddings = self.worker.embed(kind, &[query]).await?;
@@ -173,6 +185,8 @@ impl SemanticIndex {
             let mut seen = HashSet::new();
             Ok(published
                 .index
+                .as_ref()
+                .ok_or(SemanticError::Unavailable)?
                 .search_with_vectors(&embeddings.vectors[0], limit.clamp(1, 100))?
                 .into_iter()
                 .take_while(|(hit, _)| hit.distance <= 1.0 - kind.minimum_similarity())
@@ -200,6 +214,78 @@ impl SemanticIndex {
         })
         .await?
     }
+
+    pub fn vector_source(&self) -> Option<VectorSource> {
+        let published = self.current.read().ok()?;
+        let published = published.as_ref()?;
+        Some(VectorSource {
+            model: Model::new(
+                &published.model,
+                self.kind.model_version(),
+                published.dimensions,
+            )
+            .ok()?,
+            model_id: URL_SAFE_NO_PAD.encode(Sha256::digest(published.model.as_bytes())),
+            path: self.state.join(self.kind.database()),
+        })
+    }
+}
+
+pub(super) struct VectorSource {
+    model: Model,
+    model_id: String,
+    path: PathBuf,
+}
+
+impl VectorSource {
+    pub fn open(&self) -> Result<VectorReader<'_>> {
+        Ok(VectorReader {
+            source: self,
+            embeddings: EmbeddingReader::open(&self.path)?,
+        })
+    }
+}
+
+pub(super) struct VectorReader<'a> {
+    source: &'a VectorSource,
+    embeddings: EmbeddingReader,
+}
+
+impl VectorReader<'_> {
+    pub fn position(
+        &self,
+        id: &str,
+        revision: &str,
+        hash: Option<&[u8]>,
+    ) -> Result<Option<(&str, [f32; 3])>> {
+        let revision = hash.map_or_else(
+            || revision.to_owned(),
+            |hash| derived_revision(revision, hash),
+        );
+        let vector = self
+            .embeddings
+            .file_vector(&self.source.model, id, &revision)?;
+        Ok(vector.map(|vector| (self.source.model_id.as_str(), project(&vector))))
+    }
+}
+
+fn project(vector: &[f32]) -> [f32; 3] {
+    let mut point = [0.0; 3];
+    for (index, &value) in vector.iter().enumerate() {
+        // Fixed pseudo-random signs keep projection axes identical across requests.
+        let mut bits = (index as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        bits ^= bits >> 31;
+        for (axis, coordinate) in point.iter_mut().enumerate() {
+            *coordinate += if bits & (1 << axis) == 0 {
+                value
+            } else {
+                -value
+            };
+        }
+    }
+    point
 }
 
 impl Drop for SemanticIndex {
@@ -362,8 +448,8 @@ async fn with_db<T: Send + 'static>(
 async fn publish(db: &Arc<Mutex<IndexDb>>, current: &Current) -> Result<()> {
     let current = current.clone();
     with_db(db, move |db| {
-        let snapshot = db.snapshot()?.map(Arc::new);
-        *current.write().map_err(|_| SemanticError::Unavailable)? = snapshot;
+        let snapshot = db.snapshot()?;
+        *current.write().map_err(|_| SemanticError::Unavailable)? = Some(Arc::new(snapshot));
         Ok(())
     })
     .await
@@ -512,9 +598,9 @@ impl IndexDb {
         kind: EmbeddingKind,
     ) -> Result<Self> {
         let model = Model::new(&model_key, kind.model_version(), dimensions)?;
-        let (mode, filename) = match kind {
-            EmbeddingKind::Text => (OpenFlags::SQLITE_OPEN_READ_ONLY, "semantic.db"),
-            EmbeddingKind::Image => (OpenFlags::SQLITE_OPEN_READ_WRITE, "image-semantic.db"),
+        let mode = match kind {
+            EmbeddingKind::Text => OpenFlags::SQLITE_OPEN_READ_ONLY,
+            EmbeddingKind::Image => OpenFlags::SQLITE_OPEN_READ_WRITE,
         };
         let catalog = Connection::open_with_flags(
             state.join("metadata.db"),
@@ -523,7 +609,7 @@ impl IndexDb {
         catalog.busy_timeout(Duration::from_millis(250))?;
         Ok(Self {
             catalog,
-            embeddings: EmbeddingStore::open(&state.join(filename))?,
+            embeddings: EmbeddingStore::open(&state.join(kind.database()))?,
             model_key,
             model,
             dimensions,
@@ -716,20 +802,18 @@ impl IndexDb {
         Ok(changed)
     }
 
-    fn snapshot(&mut self) -> Result<Option<Published>> {
+    fn snapshot(&mut self) -> Result<Published> {
         let limit = SNAPSHOT_BUDGET / (self.dimensions * size_of::<f32>() + CHUNK_METADATA_BYTES);
         let index = self.embeddings.rebuild_bounded(
             &self.model,
             ExactIndex::new(self.dimensions)?,
             limit,
         )?;
-        Ok(index
-            .filter(|index| !index.is_empty())
-            .map(|index| Published {
-                model: self.model_key.clone(),
-                dimensions: self.dimensions,
-                index,
-            }))
+        Ok(Published {
+            model: self.model_key.clone(),
+            dimensions: self.dimensions,
+            index: index.filter(|index| !index.is_empty()),
+        })
     }
 }
 
@@ -795,9 +879,10 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let snapshot = db.snapshot().unwrap().unwrap();
+        let snapshot = db.snapshot().unwrap();
         let hit = snapshot
             .index
+            .unwrap()
             .search(&[1.0, 0.0], 1)
             .unwrap()
             .pop()
@@ -889,9 +974,10 @@ mod tests {
         let first = db.next().unwrap().0.unwrap();
         assert_eq!(first.revision, revision);
         assert!(db.save(first, vec![vec![1.0, 0.0]]).unwrap());
-        let old_snapshot = db.snapshot().unwrap().unwrap();
+        let old_snapshot = db.snapshot().unwrap();
         let old_hit = old_snapshot
             .index
+            .unwrap()
             .search(&[1.0, 0.0], 1)
             .unwrap()
             .pop()
@@ -929,8 +1015,8 @@ mod tests {
         let hit = db
             .snapshot()
             .unwrap()
-            .unwrap()
             .index
+            .unwrap()
             .search(&[0.0, 1.0], 1)
             .unwrap()
             .pop()

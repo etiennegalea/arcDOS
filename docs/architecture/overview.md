@@ -31,6 +31,8 @@ Document embeddings still use at most the first eight 1,024-character chunks, wi
 
 Optional CLIP encoders match text queries against supported raster images in a separate embedding space. The server sends bounded image bytes from the confined root and checks the file revision before publishing or returning a match. Search fuses keyword, document, and image rankings. The result graph uses distances from the query and same-model cosine links among authorized hits. [Image search setup](../deployment/local-ai.md#enable-image-search) · [Decision](decisions.md#adr-021--index-raster-images-with-local-clip-encoders)
 
+The workspace file map pages through authorized live files and shows a three-dimensional projection of current embeddings. Files without embeddings remain browsable in the map. Text and image models occupy independent spaces. [Search API](../api/search-v1.md) · [Decision](decisions.md#adr-024--project-workspace-embeddings-for-the-file-map)
+
 Future inference can propose file changes for user approval. The server owns validation, execution, and auditing.
 
 The Android client uses generated Connect bindings and a Room change journal. It signs in through Keycloak and uses an authentication-bound Android Keystore key to unlock its saved session. [Android setup](../android.md)

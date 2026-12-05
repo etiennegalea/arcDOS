@@ -31,6 +31,10 @@ pub mod __buffa {
         reg.register_json_any(super::__GET_INDEXING_STATUS_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__SET_TAGS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SET_TAGS_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__LIST_VECTOR_FILES_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__VECTOR_POSITION_JSON_ANY);
+        reg.register_json_any(super::__VECTOR_FILE_JSON_ANY);
+        reg.register_json_any(super::__LIST_VECTOR_FILES_RESPONSE_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -69,5 +73,21 @@ pub use self::__buffa::view::SetTagsRequestOwnedView;
 pub use self::__buffa::view::SetTagsResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::SetTagsResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ListVectorFilesRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::ListVectorFilesRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::VectorPositionView;
+#[doc(inline)]
+pub use self::__buffa::view::VectorPositionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::VectorFileView;
+#[doc(inline)]
+pub use self::__buffa::view::VectorFileOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ListVectorFilesResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::ListVectorFilesResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -30,6 +30,7 @@ const AI_TOKEN: &str = "fixture-embedding-worker-token-00000000000";
 const FILE_TOKEN: &str = "fixture-file-access-token-000000000000000";
 const SEARCH: &str = "/arcdos.search.v1.SearchService/SearchFiles";
 const INDEXING_STATUS: &str = "/arcdos.search.v1.SearchService/GetIndexingStatus";
+const VECTOR_FILES: &str = "/arcdos.search.v1.SearchService/ListVectorFiles";
 
 async fn indexing_status(app: &Router, token: Option<&str>) -> (StatusCode, Vec<u8>) {
     let mut request = Request::post(INDEXING_STATUS)
@@ -281,7 +282,16 @@ async fn search_with_mode(
 }
 
 async fn search_json(app: &Router, payload: Value, authorized: bool) -> (StatusCode, Value) {
-    let mut request = Request::post(SEARCH)
+    search_rpc_json(app, SEARCH, payload, authorized).await
+}
+
+async fn search_rpc_json(
+    app: &Router,
+    procedure: &str,
+    payload: Value,
+    authorized: bool,
+) -> (StatusCode, Value) {
+    let mut request = Request::post(procedure)
         .header(header::CONTENT_TYPE, "application/json")
         .header("connect-protocol-version", "1");
     if authorized {
@@ -598,9 +608,28 @@ async fn semantic_results_obey_access_and_revisions_and_keyword_search_survives_
         before_keyword_only,
         "keyword-only searches must not call the embedding worker"
     );
+    assert_eq!(
+        search_rpc_json(&app, VECTOR_FILES, json!({}), false)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, map) = search_rpc_json(&app, VECTOR_FILES, json!({}), true).await;
+    assert_eq!(status, StatusCode::OK);
+    let point = &map["files"][0];
+    assert_eq!(point["path"], "measurements.txt");
+    assert_eq!(point["position"]["space"], "VECTOR_SPACE_TEXT");
+    for axis in ["x", "y", "z"] {
+        assert_eq!(point["position"][axis].as_f64().unwrap().abs(), 1.0);
+    }
+    assert_eq!(query_calls.load(Ordering::SeqCst), before_keyword_only);
     query_busy.store(false, Ordering::SeqCst);
 
     fs::write(&source, "unrelated laboratory notebook").unwrap();
+    let (status, changed) = search_rpc_json(&app, VECTOR_FILES, json!({}), true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(changed["files"][0]["path"], "measurements.txt");
+    assert!(changed["files"][0].get("position").is_none());
     let (status, response) = search(&app, query, true).await;
     assert_eq!(status, StatusCode::OK);
     assert!(response["hits"].as_array().is_none_or(Vec::is_empty));

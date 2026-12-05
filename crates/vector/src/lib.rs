@@ -6,7 +6,7 @@ mod store;
 #[cfg(feature = "usearch")]
 pub use index::UsearchIndex;
 pub use index::{ExactIndex, Neighbor, VectorIndex};
-pub use store::{Chunk, EmbeddingStore, Match, Model, Snapshot, SourceChunk};
+pub use store::{Chunk, EmbeddingReader, EmbeddingStore, Match, Model, Snapshot, SourceChunk};
 
 const MAX_DIMENSIONS: usize = 4096;
 const MAX_NEIGHBORS: usize = 100;

@@ -12,17 +12,24 @@
   import EntryMenu, { type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
   import IndexingStatus from './IndexingStatus.svelte';
+  import PaneResize from './PaneResize.svelte';
   import Preview from './Preview.svelte';
   import { loadThumbnail } from './preview';
   import SearchDialog from './SearchDialog.svelte';
   import TransferPanel from './TransferPanel.svelte';
+  import VectorMapDialog from './VectorMapDialog.svelte';
+  import WorkspaceStatus from './WorkspaceStatus.svelte';
   import WorkspaceStorage from './WorkspaceStorage.svelte';
   import { createTransferQueue, type TransferJob } from './transfers';
 
   const drive = new Drive();
   const sidebarPreference = 'arcdos.sidebar-width';
+  const previewPreference = 'arcdos.preview-width';
   const minSidebarWidth = 160;
   const maxSidebarWidth = 400;
+  const minPreviewWidth = 224;
+  const maxPreviewWidth = 640;
+  const minFileListWidth = 240;
   const sections = [
     { id: 'files', label: 'My files', icon: 'folder' },
     { id: 'recent', label: 'Recent', icon: 'clock' },
@@ -37,9 +44,12 @@
   let token = $state('');
   let filter = $state('');
   let searchOpen = $state(false);
+  let vectorMapOpen = $state(false);
   let entryMenu = $state.raw<EntryMenuTarget>();
   let sidebarWidth = $state<number>();
   let sidebarActualWidth = $state(0);
+  let previewWidth = $state<number>();
+  let previewActualWidth = $state(0);
   let windowWidth = $state(0);
   let semanticEnabled = $state(true);
   let sort = $state<Sort>('default');
@@ -61,7 +71,6 @@
   let activeOperation: AbortController | undefined;
   let navigation: AbortController | undefined;
   let inspectTimer: ReturnType<typeof setTimeout> | undefined;
-  let sidebarDrag: { pointerId: number; x: number; width: number } | undefined;
 
   const queue = createTransferQueue((items) => { jobs = items; }, (entry) => {
     drive.remember(entry);
@@ -85,12 +94,12 @@
     : dialog?.kind === 'rename' ? 'Rename item' : 'Move to trash');
   const pageOptions = $derived(sort === 'default' && section === 'recent' ? 'Recently opened' : 'Name A–Z');
   const sidebarMaximum = $derived(Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Math.round(windowWidth * 0.42))));
+  const previewMaximum = $derived(Math.min(maxPreviewWidth,
+    Math.max(minPreviewWidth, windowWidth - sidebarActualWidth - minFileListWidth)));
 
   onMount(() => {
-    try {
-      const saved = Number(localStorage.getItem(sidebarPreference));
-      if (saved >= minSidebarWidth && saved <= maxSidebarWidth) sidebarWidth = saved;
-    } catch { /* Storage is optional for layout preferences. */ }
+    sidebarWidth = readPaneWidth(sidebarPreference, minSidebarWidth, maxSidebarWidth);
+    previewWidth = readPaneWidth(previewPreference, minPreviewWidth, maxPreviewWidth);
     drive.onWorkspaceLocked = () => {
       storagePanel?.lock();
       if (activeWorkspace?.secure) void chooseWorkspace();
@@ -126,6 +135,7 @@
       clearSelection();
       filter = '';
       searchOpen = false;
+      vectorMapOpen = false;
       entryMenu = undefined;
       preview = null;
       notice = '';
@@ -153,6 +163,7 @@
     clearSelection();
     token = '';
     searchOpen = false;
+    vectorMapOpen = false;
     entryMenu = undefined;
     clipboard = null;
     preview = null;
@@ -179,6 +190,7 @@
   async function navigate(destination: Section, entry?: Entry, replaceState = false) {
     clearTimeout(inspectTimer);
     searchOpen = false;
+    vectorMapOpen = false;
     entryMenu = undefined;
     navigation?.abort();
     const request = new AbortController();
@@ -208,6 +220,12 @@
     }
   }
 
+  function openVectorMap() {
+    entryMenu = undefined;
+    searchOpen = false;
+    vectorMapOpen = true;
+  }
+
   function inspectEntry(entry: Entry) {
     clearTimeout(inspectTimer);
     if (!entry.trashed && entry.kind === EntryKind.FILE) drive.remember(entry);
@@ -229,49 +247,17 @@
     }
   }
 
-  function setSidebarWidth(width: number) {
-    sidebarWidth = Math.min(sidebarMaximum, Math.max(minSidebarWidth, width));
-  }
-
-  function saveSidebarWidth() {
-    if (sidebarWidth === undefined) return;
+  function readPaneWidth(preference: string, minimum: number, maximum: number) {
     try {
-      localStorage.setItem(sidebarPreference, String(sidebarWidth));
+      const saved = Number(localStorage.getItem(preference));
+      if (saved >= minimum && saved <= maximum) return saved;
+    } catch { /* Storage is optional for layout preferences. */ }
+  }
+
+  function savePaneWidth(preference: string, width: number) {
+    try {
+      localStorage.setItem(preference, String(width));
     } catch { /* The new width still applies to the current page. */ }
-  }
-
-  function beginSidebarResize(event: PointerEvent & { currentTarget: HTMLDivElement }) {
-    if (event.button !== 0 || sidebarDrag) return;
-    event.preventDefault();
-    event.currentTarget.focus();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    sidebarDrag = { pointerId: event.pointerId, x: event.clientX, width: sidebarActualWidth };
-  }
-
-  function moveSidebarResize(event: PointerEvent) {
-    if (sidebarDrag?.pointerId === event.pointerId) {
-      setSidebarWidth(sidebarDrag.width + event.clientX - sidebarDrag.x);
-    }
-  }
-
-  function endSidebarResize(event: PointerEvent) {
-    if (sidebarDrag?.pointerId !== event.pointerId) return;
-    sidebarDrag = undefined;
-    saveSidebarWidth();
-  }
-
-  function resizeSidebarByKey(event: KeyboardEvent) {
-    let width: number;
-    switch (event.key) {
-      case 'ArrowLeft': width = sidebarActualWidth - 16; break;
-      case 'ArrowRight': width = sidebarActualWidth + 16; break;
-      case 'Home': width = minSidebarWidth; break;
-      case 'End': width = sidebarMaximum; break;
-      default: return;
-    }
-    event.preventDefault();
-    setSidebarWidth(width);
-    saveSidebarWidth();
   }
 
   function clearSelection() {
@@ -477,7 +463,7 @@
   }
 
   function shortcuts(event: KeyboardEvent) {
-    if (!drive.client || drive.openedFile || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
+    if (!drive.client || drive.openedFile || vectorMapOpen || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key.toLowerCase() === 'k') {
       event.preventDefault();
@@ -524,7 +510,7 @@
 </svelte:head>
 <svelte:window onkeydown={shortcuts} bind:innerWidth={windowWidth} />
 
-<div class="arc-workspace" style:--drive-preview-width={preview ? 'clamp(17rem, 40vw, 23rem)' : '0px'}
+<div class="arc-workspace" style:--drive-preview-width={previewWidth === undefined ? undefined : `${previewWidth}px`}
   style:--drive-sidebar-width={sidebarWidth === undefined ? undefined : `${sidebarWidth}px`}>
   {#if !drive.client}
     <main class="drive-gate">
@@ -570,7 +556,7 @@
             <button class="drive-primary" type="button" onclick={() => drive.loadSession()}>Check session again</button>
           {/if}
         {/if}
-        <a class="drive-back" href={resolve('status/')} data-sveltekit-reload>← Server status</a>
+        <WorkspaceStatus />
       </section>
     </main>
   {:else}
@@ -590,12 +576,12 @@
         onSelect={chooseWorkspace} bind:this={storagePanel} />
       <div class="drive-sidebar-foot">
         {#if account}
-          <span class="drive-account" title={account.name}><i></i> {account.name}</span>
-          <span>{drive.session?.mode === 'oidc' ? 'Keycloak' : 'Cloudflare Access'}</span>
+          <span class="drive-account" title={account.name}>{account.name}</span>
+          {#if drive.session?.mode === 'cloudflare'}<span>Cloudflare Access</span>{/if}
         {:else}
-          <span><i></i> {drive.session?.mode === 'disabled' ? 'Authentication disabled' : 'Development session'}</span>
+          <span>{drive.session?.mode === 'disabled' ? 'Authentication disabled' : 'Development session'}</span>
         {/if}
-        <a href={resolve('status/')} data-sveltekit-reload>Server status</a>
+        <WorkspaceStatus />
         {#if drive.session?.mode !== 'disabled'}
           <button type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
             {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
@@ -603,12 +589,8 @@
         {/if}
       </div>
     </aside>
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable separator is a keyboard-focusable window splitter.) -->
-    <div class="drive-sidebar-resize" role="separator" tabindex="0" aria-label="Resize sidebar"
-      aria-controls="drive-sidebar" aria-orientation="vertical" aria-valuemin={minSidebarWidth}
-      aria-valuemax={sidebarMaximum} aria-valuenow={sidebarActualWidth}
-      onpointerdown={beginSidebarResize} onpointermove={moveSidebarResize} onlostpointercapture={endSidebarResize}
-      onkeydown={resizeSidebarByKey}></div>
+    <PaneResize panel="sidebar" width={sidebarActualWidth} minimum={minSidebarWidth} maximum={sidebarMaximum}
+      onResize={(width) => { sidebarWidth = width; }} onCommit={(width) => savePaneWidth(sidebarPreference, width)} />
 
     <main class="drive-main" aria-busy={drive.loading}>
       <header class="drive-top">
@@ -630,6 +612,9 @@
           aria-haspopup="dialog" onclick={() => { entryMenu = undefined; searchOpen = true; }}>
           <Icon name="search" size={18} />
         </button>
+        <button class="drive-search-launch" type="button" aria-label="File map" title="File map" aria-haspopup="dialog" onclick={openVectorMap}>
+          <Icon name="network" size={18} />
+        </button>
         <ThemeControl />
         {#if drive.session?.mode !== 'disabled'}
           <button class="drive-mobile-disconnect" type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
@@ -638,8 +623,8 @@
         {/if}
       </header>
 
-      <div class="drive-body">
-      <div class="drive-content">
+      <div class="drive-body" style:--drive-preview-limit={`${previewMaximum}px`}>
+      <div class="drive-content" style:--drive-transfer-offset={preview && windowWidth > 630 ? `${previewActualWidth}px` : undefined}>
         {#if drive.authError}<p class="drive-gate-error" role="alert">{drive.authError}</p>{/if}
         <div class="drive-heading">
           <div>
@@ -745,8 +730,12 @@
         {/if}
       </div>
       {#if preview}
-        <Preview entry={preview} load={drive.client.content} onClose={() => { preview = null; }}
-          onDownload={download} onOpenFolder={openEntry} />
+        <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
+          onResize={(width) => { previewWidth = width; }} onCommit={(width) => savePaneWidth(previewPreference, width)} />
+        <div class="drive-preview" id="drive-preview" bind:offsetWidth={previewActualWidth}>
+          <Preview entry={preview} load={drive.client.content} onClose={() => { preview = null; }}
+            onDownload={download} onOpenFolder={openEntry} />
+        </div>
       {/if}
       </div>
     </main>
@@ -764,7 +753,10 @@
     {#if searchOpen}
       <SearchDialog client={drive.client} folderId={section === 'files' ? drive.location.folderId : ''}
         bind:semanticEnabled allowChanges={!operationBusy} onAction={runEntryAction}
-        onClose={() => { searchOpen = false; }} onOpen={openEntry} />
+        onClose={() => { searchOpen = false; }} onOpen={openEntry} onOpenMap={openVectorMap} />
+    {/if}
+    {#if vectorMapOpen}
+      <VectorMapDialog client={drive.client} onClose={() => { vectorMapOpen = false; }} onOpen={openEntry} />
     {/if}
   {/if}
 

@@ -64,6 +64,12 @@ pub(super) struct SearchHit {
     pub embedding: Option<SearchEmbedding>,
 }
 
+pub(super) struct VectorFile {
+    pub hit: SearchHit,
+    pub indexed: bool,
+    pub content_hash: Option<Vec<u8>>,
+}
+
 pub(super) struct CopyJob {
     files: Arc<Root>,
     source: Resource,
@@ -295,7 +301,9 @@ impl Store {
         )?;
         let mut hits = Vec::new();
         for candidate in candidates {
-            let Some(entry) = self.current_search_entry(&candidate.id, &candidate.revision)? else {
+            let Some(entry) =
+                self.current_search_entry(&candidate.id, Some(&candidate.revision))?
+            else {
                 continue;
             };
             if entry.location.path != candidate.path {
@@ -318,7 +326,8 @@ impl Store {
         )?;
         let mut hits = Vec::new();
         for candidate in candidates {
-            if let Some(entry) = self.current_search_entry(&candidate.id, &candidate.revision)?
+            if let Some(entry) =
+                self.current_search_entry(&candidate.id, Some(&candidate.revision))?
                 && current_content.query_row(
                     rusqlite::params![
                         candidate.id,
@@ -337,9 +346,61 @@ impl Store {
         Ok(hits)
     }
 
-    fn current_search_entry(&self, id: &str, revision: &str) -> Result<Option<Resource>> {
+    pub fn vector_files(&self, token: &str) -> Result<(Vec<VectorFile>, String)> {
+        const PAGE_SIZE: usize = 128;
+        let after = if token.is_empty() {
+            String::new()
+        } else {
+            parse_id(token)?
+        };
+        let mut query = self.catalog.connection().prepare_cached(
+            "SELECT e.id,
+                    CASE WHEN s.indexed_path=e.path AND s.indexed_revision=s.revision
+                         THEN s.revision END,
+                    s.content_sha256
+             FROM entries e LEFT JOIN search_state s ON e.id=s.entry_id
+             WHERE e.id>?1 AND e.area=0 AND e.path!=''
+             ORDER BY e.id LIMIT ?2",
+        )?;
+        let mut rows = query.query(rusqlite::params![after, PAGE_SIZE as i64 + 1])?;
+        let mut candidates = Vec::new();
+        while let Some(row) = rows.next()? {
+            candidates.push((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get(2)?,
+            ));
+        }
+        let has_next = candidates.len() > PAGE_SIZE;
+        candidates.truncate(PAGE_SIZE);
+        let next = if has_next {
+            candidates
+                .last()
+                .map(|(id, _, _)| id.clone())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut files = Vec::new();
+        for (id, indexed_revision, content_hash) in candidates {
+            if let Some(entry) = self.current_search_entry(&id, None)?
+                && entry.entry.kind == Kind::File
+            {
+                files.push(VectorFile {
+                    indexed: indexed_revision.as_deref() == Some(entry.revision.as_str()),
+                    content_hash,
+                    hit: self.search_hit(entry)?,
+                });
+            }
+        }
+        Ok((files, next))
+    }
+
+    fn current_search_entry(&self, id: &str, revision: Option<&str>) -> Result<Option<Resource>> {
         match self.get(id) {
-            Ok(entry) if !entry.trashed() && entry.revision == revision => Ok(Some(entry)),
+            Ok(entry) if !entry.trashed() && revision.is_none_or(|rev| entry.revision == rev) => {
+                Ok(Some(entry))
+            }
             Ok(_) | Err(Error::NotFound | Error::Stale | Error::Forbidden) => Ok(None),
             Err(Error::Storage(error)) if omitted_entry(&error) => Ok(None),
             Err(error) => Err(error),

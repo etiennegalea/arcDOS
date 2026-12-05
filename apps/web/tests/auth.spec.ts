@@ -214,7 +214,8 @@ test('sends CSRF headers for Keycloak uploads and sign-out', async ({ page, base
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   const { calls } = await mockSignedIn(page, baseURL, 'oidc');
   await page.goto('/files/');
-  await expect(page.getByText('Keycloak', { exact: true })).toBeVisible();
+  await expect(page.getByText('Test Member', { exact: true })).toBeVisible();
+  await expect(page.getByText('Keycloak', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: fileName, mimeType: 'text/plain', buffer: Buffer.from('abc')

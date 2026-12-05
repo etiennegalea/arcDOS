@@ -145,25 +145,32 @@
   }
 </script>
 
-<section class="workspace-storage" aria-label="Storage and secure workspace">
-  {#if spaces.length > 1}
-    <nav aria-label="Storage workspaces">
-      {#each spaces as space (space.workspaceId)}
-        <button type="button" class:drive-current={selectedId === space.workspaceId || (!selectedId && space.defaultWorkspace)}
-          disabled={navigating} onclick={() => select(space)}>
-          <Icon name={space.secure ? 'lock' : 'drive'} size={16} /><span>{space.name}</span>
-        </button>
-      {/each}
-    </nav>
-  {/if}
-  {#if secureEnabled}
-    <button class="workspace-lock" type="button" onclick={() => { error = ''; if (secure) lock(); else showUnlock = true; }}>
-      <Icon name="lock" size={16} />{secure ? 'Lock secure workspace' : 'Unlock secure workspace'}
-    </button>
-  {/if}
-  <div class="workspace-disks" aria-label="Disk usage">
+{#if spaces.length > 1 || secureEnabled}
+  <section class="workspace-storage" aria-label="Storage and secure workspace">
+    {#if spaces.length > 1}
+      <nav aria-label="Storage workspaces">
+        {#each spaces as space (space.workspaceId)}
+          <button type="button" class:workspace-vault={space.secure}
+            class:drive-current={selectedId === space.workspaceId || (!selectedId && space.defaultWorkspace)}
+            disabled={navigating} onclick={() => select(space)}>
+            <Icon name={space.secure ? 'unlock' : 'drive'} size={16} /><span>{space.name}</span>
+          </button>
+        {/each}
+      </nav>
+    {/if}
+    {#if secureEnabled}
+      <button class="workspace-lock" type="button" aria-pressed={Boolean(secure)}
+        title={secure ? 'Lock vault' : 'Unlock vault'} onclick={() => { error = ''; if (secure) lock(); else showUnlock = true; }}>
+        <Icon name={secure ? 'unlock' : 'lock'} size={16} />Vault
+      </button>
+    {/if}
+  </section>
+{/if}
+
+<div class="workspace-disks" role="group" aria-label="Disk usage">
+  {#if disks.length || unavailable}
     {#each disks as disk (disk.storageId || disk.workspaceId)}
-      <div class="workspace-disk">
+      <div class="workspace-disk" class:workspace-vault={disk.secure}>
         <Icon name="drive" size={16} />
         <div>
           <span class="workspace-disk-name">{disk.name}</span>
@@ -175,8 +182,8 @@
       </div>
     {/each}
     {#if unavailable}<small role="status">Storage usage unavailable</small>{/if}
-  </div>
-</section>
+  {/if}
+</div>
 
 <dialog class="drive-dialog workspace-unlock" bind:this={dialog} aria-labelledby="workspace-unlock-title"
   oncancel={(event) => { event.preventDefault(); if (!busy) { showUnlock = false; password = ''; } }}>
@@ -194,24 +201,49 @@
 </dialog>
 
 <style>
-  .workspace-storage { margin-top: 1rem; min-width: 0; max-height: calc(100dvh - 20rem); overflow-y: auto; }
-  .workspace-lock { display: flex; align-items: center; gap: .45rem; width: 100%; padding: .5rem .3rem; border: 0; background: transparent; color: var(--drive-text); text-align: left; font-size: .79rem; }
-  .workspace-disks { display: grid; gap: .85rem; margin-top: .8rem; color: var(--drive-muted); }
+  .workspace-storage { display: grid; gap: .5rem; margin-top: .5rem; min-width: 0; }
+  .workspace-storage nav { max-height: min(25dvh, 12rem); overflow-y: auto; }
+  .workspace-lock {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    min-height: 2.45rem;
+    padding: .45rem .65rem;
+    border: 1px solid var(--drive-vault-border);
+    border-radius: .5rem;
+    background: var(--drive-vault-locked);
+    color: var(--drive-vault-text);
+    font-weight: 650;
+  }
+  .workspace-lock[aria-pressed='true'] { background: var(--drive-vault-unlocked); }
+  .workspace-lock:focus-visible { outline-color: var(--drive-vault-accent); }
+  .workspace-storage nav button.workspace-vault { color: var(--drive-vault-text); }
+  .workspace-storage nav button.workspace-vault.drive-current { background: var(--drive-vault-unlocked); }
+  .workspace-disks { display: grid; gap: .85rem; margin-top: auto; color: var(--drive-muted); }
+  .workspace-disks:not(:empty) { max-height: min(28dvh, 15rem); padding: .65rem .45rem 0; overflow-y: auto; }
   .workspace-disk { display: flex; gap: .45rem; align-items: start; font-size: .8rem; }
   .workspace-disk > div { flex: 1; min-width: 0; }
   .workspace-disk-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--drive-text); }
-  progress { display: block; width: 100%; height: 4px; margin: .35rem 0; border: 0; border-radius: 2px; overflow: hidden; background: var(--drive-border); accent-color: var(--drive-accent); }
+  .workspace-disk.workspace-vault .workspace-disk-name { color: var(--drive-vault-text); }
+  progress { --disk-accent: var(--drive-accent); display: block; width: 100%; height: 4px; margin: .35rem 0; border: 0; border-radius: 2px; overflow: hidden; background: var(--drive-border); accent-color: var(--disk-accent); }
+  .workspace-vault progress { --disk-accent: var(--drive-vault-accent); }
   progress::-webkit-progress-bar { background: var(--drive-border); }
-  progress::-webkit-progress-value { background: var(--drive-accent); }
-  progress::-moz-progress-bar { background: var(--drive-accent); }
+  progress::-webkit-progress-value { background: var(--disk-accent); }
+  progress::-moz-progress-bar { background: var(--disk-accent); }
   small { font-size: .68rem; }
+  .workspace-unlock {
+    --drive-accent: var(--drive-vault-accent);
+    --drive-primary-bg: light-dark(#572674, #653878);
+    --drive-primary-hover: light-dark(#74378d, #884989);
+    background: var(--drive-vault-locked);
+  }
   form { display: grid; gap: .65rem; }
   input { min-width: 0; padding: .6rem; border: 1px solid var(--drive-border); border-radius: .4rem; background: var(--drive-surface); color: var(--drive-text); }
   @media (max-width: 630px) {
-    .workspace-storage { margin-top: .25rem; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; max-height: 9rem; overflow: auto; }
+    .workspace-storage { margin-top: .25rem; display: flex; align-items: center; flex-wrap: wrap; max-height: 5rem; overflow: auto; }
     .workspace-storage nav { display: flex; flex-wrap: wrap; }
-    .workspace-lock { width: auto; font-size: .72rem; }
-    .workspace-disks { display: flex; gap: .8rem; margin-top: 0; overflow-x: auto; flex: 1; }
+    .workspace-lock { font-size: .72rem; }
+    .workspace-disks:not(:empty) { display: flex; gap: .8rem; max-height: none; padding: .35rem 0 0; overflow-x: auto; }
     .workspace-disk { min-width: 9rem; flex: 1; }
   }
 </style>

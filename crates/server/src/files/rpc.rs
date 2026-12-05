@@ -42,6 +42,7 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
         search_service::SEARCH_SERVICE_SEARCH_FILES_SPEC.procedure,
         search_service::SEARCH_SERVICE_GET_INDEXING_STATUS_SPEC.procedure,
         search_service::SEARCH_SERVICE_SET_TAGS_SPEC.procedure,
+        search_service::SEARCH_SERVICE_LIST_VECTOR_FILES_SPEC.procedure,
     ];
     let connect = service::FileServiceExt::register(api.clone(), connectrpc::Router::new());
     let connect = service::TransferServiceExt::register(api.clone(), connect);
@@ -199,6 +200,76 @@ impl search_service::SearchService for FileApi {
             .await?;
         Response::ok(search_pb::SetTagsResponse {
             tags,
+            ..Default::default()
+        })
+    }
+
+    async fn list_vector_files(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, search_pb::ListVectorFilesRequest>,
+    ) -> ServiceResult<search_pb::ListVectorFilesResponse> {
+        let token = request.to_owned_message().page_token;
+        let text = self
+            .semantic
+            .as_ref()
+            .and_then(SemanticIndex::vector_source);
+        let image = self
+            .image_semantic
+            .as_ref()
+            .and_then(SemanticIndex::vector_source);
+        let (files, next_page_token) = self.run(move |store| store.vector_files(&token)).await?;
+        let files = tokio::task::spawn_blocking(move || {
+            let text = text.as_ref().map(|source| source.open()).transpose()?;
+            let image = image.as_ref().map(|source| source.open()).transpose()?;
+            files
+                .into_iter()
+                .map(|file| {
+                    let hit = file.hit;
+                    let (reader, space) = if file.content_hash.is_some() {
+                        (&text, search_pb::VectorSpace::Text)
+                    } else {
+                        (&image, search_pb::VectorSpace::Image)
+                    };
+                    let position = if file.indexed
+                        && let Some(reader) = reader
+                    {
+                        reader
+                            .position(
+                                &hit.entry.id,
+                                &hit.entry.revision,
+                                file.content_hash.as_deref(),
+                            )?
+                            .map(|(model, [x, y, z])| search_pb::VectorPosition {
+                                space: space.into(),
+                                model_id: model.to_owned(),
+                                x,
+                                y,
+                                z,
+                                ..Default::default()
+                            })
+                    } else {
+                        None
+                    };
+                    Ok(search_pb::VectorFile {
+                        entry: to_entry(hit.entry).into(),
+                        path: hit.path,
+                        tags: hit.tags,
+                        position: position.into(),
+                        ..Default::default()
+                    })
+                })
+                .collect::<std::result::Result<Vec<_>, super::semantic::SemanticError>>()
+        })
+        .await
+        .map_err(|_| Error::Inconsistent)?
+        .map_err(|error| {
+            tracing::debug!(%error, "could not read workspace vector data");
+            Error::Inconsistent
+        })?;
+        Response::ok(search_pb::ListVectorFilesResponse {
+            files,
+            next_page_token,
             ..Default::default()
         })
     }
