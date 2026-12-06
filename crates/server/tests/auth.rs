@@ -10,7 +10,7 @@ use std::{
 };
 
 use arcdos_auth::AndroidClientConfig;
-use arcdos_server::{KeycloakConfig, app_with_keycloak};
+use arcdos_server::{KeycloakConfig, MfaSecretFiles, app_with_keycloak};
 use axum::{
     Json, Router,
     body::{Body, to_bytes},
@@ -92,8 +92,12 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
         let secret = root.path().join("secret");
+        let signing_key = root.path().join("mfa-signing-key");
+        let edge_token = root.path().join("mfa-edge-token");
         fs::create_dir(&data).unwrap();
         fs::write(&secret, "synthetic-secret").unwrap();
+        fs::write(&signing_key, URL_SAFE_NO_PAD.encode([1; 32])).unwrap();
+        fs::write(&edge_token, URL_SAFE_NO_PAD.encode([2; 32])).unwrap();
         let app = app_with_keycloak(
             &root.path().join("web"),
             &data,
@@ -106,7 +110,10 @@ impl Fixture {
                     issuer: provider.issuer(),
                     client_id: "android".to_owned(),
                 }),
-                mfa_secrets: None,
+                mfa_secrets: Some(MfaSecretFiles {
+                    signing_key,
+                    edge_token,
+                }),
             },
         )
         .await
@@ -367,6 +374,58 @@ fn list() -> axum::http::request::Builder {
     Request::post(LIST)
         .header(header::CONTENT_TYPE, "application/json")
         .header("connect-protocol-version", "1")
+}
+
+#[tokio::test]
+async fn web_and_android_sign_in_accept_country_only_from_the_verified_ingress() {
+    let fixture = Fixture::start().await;
+    let marker = URL_SAFE_NO_PAD.encode([2; 32]);
+    let state = "abcdefghijkabcdefghijk";
+    let nonce = "lmnopqrstuvlmnopqrstuv";
+    let challenge = "a".repeat(43);
+    let android = format!(
+        "/auth/android/login?client_id=android&state={state}&nonce={nonce}&code_challenge={challenge}"
+    );
+    for (path, client, country, trusted, expected) in [
+        ("/auth/login", "web", "NL", true, Some("NL")),
+        ("/auth/login", "web", "US", false, None),
+        (android.as_str(), "android", "NL", true, Some("NL")),
+        (android.as_str(), "android", "T1", true, Some("-")),
+        (android.as_str(), "android", "US", false, None),
+    ] {
+        let mut request = Request::get(path).header("cf-ipcountry", country);
+        if trusted {
+            request = request.header("x-arcdos-edge-token", &marker);
+        }
+        let (status, headers, _) = send(&fixture.app, request, "").await;
+        assert!(status.is_redirection());
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        let target = reqwest::Url::parse(headers[header::LOCATION].to_str().unwrap()).unwrap();
+        let query = target
+            .query_pairs()
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(query["client_id"], client);
+        assert_eq!(query["code_challenge_method"], "S256");
+        assert_eq!(query["prompt"], "login");
+        assert_eq!(
+            query
+                .get("arcdos_mfa")
+                .and_then(|proof| proof.split('.').nth(1)),
+            expected,
+        );
+        if client == "android" {
+            assert_eq!(query["redirect_uri"], "io.arcdos.mobile:/oauth2redirect");
+            assert_eq!(query["state"], state);
+            assert_eq!(query["nonce"], nonce);
+            assert_eq!(query["code_challenge"], challenge);
+        }
+    }
+
+    let mismatched = android.replace("client_id=android", "client_id=web");
+    assert_eq!(
+        send(&fixture.app, Request::get(mismatched), "").await.0,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]

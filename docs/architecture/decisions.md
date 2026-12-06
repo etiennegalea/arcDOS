@@ -187,10 +187,10 @@ Normalize and average each file's chunk embeddings, then apply a fixed signed pr
 
 ## ADR 025 · Remember completed MFA on ArcDOS devices
 
-**Status** Proposed. The current Keycloak flows still require MFA at fresh sign-in.
+**Status** Implemented as an opt-in provider for the ArcDOS Keycloak clients.
 
 Require MFA on the first sign-in for each browser or device and no later than 30 days after its last verified MFA. Ordinary token refresh and fingerprint unlock do not renew that window. Require MFA on sign-in when a reliable country differs from the account's last reliably verified country. Save a country only after MFA succeeds. If the country is unavailable or unreliable, apply the per-device 30-day rule and retain the last verified country. This check applies at sign-in.
 
-Initiate both browser and Android sign-in through the configured ArcDOS origin. If that origin is behind Cloudflare, derive the country from the edge only on requests verified to have arrived through the trusted ingress. Carry the country in a server-side sign-in transaction, bound to the OIDC exchange. The identity service can remain on its private hostname. Treat private routes without reliable country data as unknown. IP geolocation estimates network egress. [Cloudflare IP geolocation](https://developers.cloudflare.com/network/ip-geolocation/)
+Initiate both browser and Android sign-in through the configured ArcDOS origin. ArcDOS authenticates the ingress using a separate edge token and signs a short-lived country assertion bound to the realm issuer, client, OIDC state, and PKCE challenge. A trusted ingress can assert unknown. An unauthenticated ingress cannot opt out of the country check and requires OTP. Keycloak can remain on its private hostname. IP geolocation estimates network egress. [Cloudflare IP geolocation](https://developers.cloudflare.com/network/ip-geolocation/)
 
-Before allowing a sign-in to reuse MFA, verify the identity, the device's previous MFA, and the original MFA deadline. Enforce that deadline against Android refresh as well as web sessions. Require new MFA when the device record or verifiable MFA evidence is missing. Test the first sign-in, same and changed country, unknown country, failed OTP, concurrent attempts, and expiry while a device continues to refresh.
+Keycloak saves the last verified country as an admin-only user attribute. A Secure, HttpOnly cookie carries signed evidence of the original OTP time for the specific realm, client, user, and OTP credentials. Keycloak puts the absolute deadline in the signed refresh token so refresh and later sign-ins cannot extend a token already issued. The standalone provider is pinned to the same Keycloak version as the service image. [Deployment guide](../deployment/keycloak.md)

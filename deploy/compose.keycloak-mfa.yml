@@ -1,0 +1,19 @@
+# Optional country assertions for Keycloak. Keep both files outside ArcDOS storage.
+services:
+  server:
+    environment:
+      ARCDOS_MFA_SIGNING_KEY_FILE: /run/arcdos-mfa-signing-key
+      ARCDOS_MFA_EDGE_TOKEN_FILE: /run/arcdos-mfa-edge-token
+    volumes:
+      - type: bind
+        source: "${ARCDOS_MFA_SIGNING_KEY_PATH:?set ARCDOS_MFA_SIGNING_KEY_PATH}"
+        target: /run/arcdos-mfa-signing-key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ARCDOS_MFA_EDGE_TOKEN_PATH:?set ARCDOS_MFA_EDGE_TOKEN_PATH}"
+        target: /run/arcdos-mfa-edge-token
+        read_only: true
+        bind:
+          create_host_path: false

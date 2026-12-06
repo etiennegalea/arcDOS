@@ -19,6 +19,17 @@ BASH = sys.argv[2]
 VERSION = "v1.2.3-rc.1"
 NAMESPACE = "ghcr.io/example-org/arcdos"
 EPOCH = "1700000000"
+MFA_SOURCES = (
+    "deploy/compose.keycloak-mfa.yml",
+    "deploy/keycloak/compose.arcdos-mfa.yml",
+    "deploy/keycloak/mfa/build-provider.sh",
+    "deploy/keycloak/mfa/src/io/arcdos/keycloak/MfaRefreshTokenFactory.java",
+    "deploy/keycloak/mfa/src/io/arcdos/keycloak/RememberedOtp.java",
+    "deploy/keycloak/mfa/src/io/arcdos/keycloak/RememberedOtpFactory.java",
+    "deploy/keycloak/mfa/src/io/arcdos/keycloak/SignedMfa.java",
+    "deploy/keycloak/mfa/resources/META-INF/services/org.keycloak.authentication.AuthenticatorFactory",
+    "deploy/keycloak/mfa/resources/META-INF/services/org.keycloak.protocol.oidc.refresh.RefreshTokenProviderFactory",
+)
 SOURCES = (
     "scripts/package-release.sh",
     "scripts/prepare-semantic-search.sh",
@@ -33,6 +44,7 @@ SOURCES = (
     "deploy/keycloak/themes/arcdos/login/theme.properties",
     "deploy/keycloak/themes/arcdos/login/messages/messages_en.properties",
     "deploy/keycloak/themes/arcdos/login/resources/css/arcdos.css",
+    *MFA_SOURCES,
     "deploy/keycloak/.env.example",
     "deploy/workspaces.example.json",
     "docs/deployment/cloudflare-tunnel.md",
@@ -117,6 +129,7 @@ class ReleaseBundleTests(unittest.TestCase):
                 "deploy/keycloak/themes/arcdos/login/messages/messages_en.properties",
                 "deploy/keycloak/themes/arcdos/login/resources/css/arcdos.css",
                 "deploy/keycloak/.env.example", "deploy/workspaces.example.json",
+                *MFA_SOURCES,
                 *(relative for relative in SOURCES if relative.startswith("docs/")),
             })
             for member in members:
@@ -182,12 +195,13 @@ class ReleaseBundleTests(unittest.TestCase):
         shutil.copytree(bundle / "deploy/keycloak", project)
         shutil.rmtree(bundle)
         (project / ".env").write_text(
-            "KEYCLOAK_PUBLIC_ORIGIN=https://auth.example.com\nKEYCLOAK_DB_PASSWORD=fixture-password\n",
+            "KEYCLOAK_PUBLIC_ORIGIN=https://auth.example.com\nKEYCLOAK_DB_PASSWORD=fixture-password\n"
+            "KEYCLOAK_ARCDOS_MFA_SIGNING_KEY_PATH=/etc/synthetic/mfa-key\n",
             encoding="utf-8",
         )
         result = subprocess.run(
             ["docker", "compose", "-f", "compose.yml", "-f", "compose.arcdos-theme.yml",
-             "config", "--format", "json"], cwd=project,
+             "-f", "compose.arcdos-mfa.yml", "config", "--format", "json"], cwd=project,
             env=self.environment, text=True, capture_output=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -196,10 +210,15 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertEqual(set(services), {"keycloak", "postgres"})
         self.assertEqual(services["keycloak"]["ports"][0]["host_ip"], "127.0.0.1")
         self.assertNotIn("ports", services["postgres"])
-        theme = services["keycloak"]["volumes"][0]
+        mounts = {mount["target"]: mount for mount in services["keycloak"]["volumes"]}
+        theme = mounts["/opt/keycloak/themes/arcdos"]
         self.assertEqual(theme["source"], str((project / "themes/arcdos").resolve()))
         self.assertEqual(theme["target"], "/opt/keycloak/themes/arcdos")
         self.assertTrue(theme["read_only"])
+        jar = mounts["/opt/keycloak/providers/arcdos-mfa.jar"]
+        self.assertEqual(jar["source"], str((project / "arcdos-mfa.jar").resolve()))
+        self.assertTrue(jar["read_only"])
+        self.assertTrue(mounts["/run/arcdos-mfa-signing-key"]["read_only"])
         self.assertTrue(config["networks"]["database"]["internal"])
         self.assertEqual(services["postgres"]["volumes"][0]["type"], "volume")
 
@@ -220,6 +239,8 @@ class ReleaseBundleTests(unittest.TestCase):
             settings = settings.replace(old, new)
         settings += "\nARCDOS_OIDC_ISSUER=https://auth.example.com/realms/home\n"
         settings += "ARCDOS_OIDC_CLIENT_SECRET_PATH=/etc/synthetic/keycloak-secret\n"
+        settings += "ARCDOS_MFA_SIGNING_KEY_PATH=/etc/synthetic/mfa-key\n"
+        settings += "ARCDOS_MFA_EDGE_TOKEN_PATH=/etc/synthetic/edge-token\n"
         (bundle / ".env").write_text(settings, encoding="utf-8")
         for overlays, expected in (
             ((), {"server"}),
@@ -228,6 +249,7 @@ class ReleaseBundleTests(unittest.TestCase):
             (("ai", "extract"), {"server", "ai-worker", "extract-worker"}),
             (("workspaces",), {"server"}),
             (("keycloak",), {"server"}),
+            (("keycloak", "keycloak-mfa"), {"server"}),
             (("ai", "extract", "workspaces"), {"server", "ai-worker", "extract-worker"}),
         ):
             with self.subTest(overlays=overlays):
@@ -259,6 +281,9 @@ class ReleaseBundleTests(unittest.TestCase):
                         self.assertEqual(service["environment"]["ARCDOS_AUTH_PROVIDER"], "keycloak")
                         self.assertTrue(mounts["/run/arcdos-oidc-secret"]["read_only"])
                         self.assertEqual(mounts["/run/arcdos-oidc-secret"]["source"], "/etc/synthetic/keycloak-secret")
+                    if name == "server" and "keycloak-mfa" in overlays:
+                        self.assertTrue(mounts["/run/arcdos-mfa-signing-key"]["read_only"])
+                        self.assertTrue(mounts["/run/arcdos-mfa-edge-token"]["read_only"])
                     if name == "server" and "workspaces" in overlays:
                         self.assertTrue(mounts["/run/arcdos-workspace-password.hash"]["read_only"])
                         self.assertTrue(mounts["/run/arcdos-workspaces.json"]["read_only"])

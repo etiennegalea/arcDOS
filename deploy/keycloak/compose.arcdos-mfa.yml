@@ -1,0 +1,17 @@
+services:
+  keycloak:
+    environment:
+      ARCDOS_MFA_SIGNING_KEY_FILE: /run/arcdos-mfa-signing-key
+    volumes:
+      - type: bind
+        source: ./arcdos-mfa.jar
+        target: /opt/keycloak/providers/arcdos-mfa.jar
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${KEYCLOAK_ARCDOS_MFA_SIGNING_KEY_PATH:?set KEYCLOAK_ARCDOS_MFA_SIGNING_KEY_PATH}"
+        target: /run/arcdos-mfa-signing-key
+        read_only: true
+        bind:
+          create_host_path: false

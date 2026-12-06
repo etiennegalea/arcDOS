@@ -16,6 +16,21 @@ cargo test --locked --workspace
 
 Normal builds include Keycloak OIDC and Cloudflare Access. On Linux, `cargo test --locked -p arcdos-server --test auth` exercises the OIDC paths with a synthetic provider, including token refresh and live group authorization. Use the [standalone Keycloak guide](deployment/keycloak.md) for deployment acceptance.
 
+Run the remembered MFA regression against a disposable Keycloak 26.8.2 distribution. Use JDK 21, Node.js 24 and the web project's Playwright Chromium installation. The fixture uses an in-memory database and creates a synthetic realm. Run the server from one terminal, then run the test from the repository root in another.
+
+```sh
+fixture_key=$(mktemp)
+node -e 'process.stdout.write(Buffer.alloc(32, 1).toString("base64url"))' > "$fixture_key"
+bash deploy/keycloak/mfa/build-provider.sh "$KEYCLOAK_DIR/lib/lib/main" "$KEYCLOAK_DIR/providers/arcdos-mfa.jar"
+ARCDOS_MFA_SIGNING_KEY_FILE="$fixture_key" KC_BOOTSTRAP_ADMIN_USERNAME=smoke-admin \
+  KC_BOOTSTRAP_ADMIN_PASSWORD=synthetic-admin-only "$KEYCLOAK_DIR/bin/kc.sh" \
+  start-dev --http-host=127.0.0.1 --http-port=18180 --db=dev-mem
+```
+
+```sh
+node deploy/keycloak/mfa/test-provider.mjs
+```
+
 For live UI changes, run `cargo run --locked --bin arcdos-server` and `npm --prefix apps/web run dev` in separate terminals. Open the URL printed by Vite. Its proxy forwards Connect requests to Axum.
 
 ## Regenerate Protobuf bindings

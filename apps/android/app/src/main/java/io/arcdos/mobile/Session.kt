@@ -41,6 +41,7 @@ import net.openid.appauth.AuthorizationRequest
 import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
 import net.openid.appauth.AuthorizationServiceConfiguration
+import net.openid.appauth.AuthorizationServiceDiscovery
 import net.openid.appauth.ResponseTypeValues
 import net.openid.appauth.TokenRequest
 import net.openid.appauth.TokenResponse
@@ -58,6 +59,7 @@ class ArcSession(
     private val clientId: String,
     private val redirectUri: Uri,
 ) : AutoCloseable {
+    private val apiUri = Uri.parse(apiOrigin)
     private val issuerUri = Uri.parse(issuer)
     private val issuerOrigin = httpsOrigin(issuerUri)
     private val binding = JSONArray(listOf(apiOrigin, issuer, clientId, redirectUri.toString()))
@@ -87,7 +89,6 @@ class ArcSession(
     val cacheScope: String? get() = record?.cacheScope
 
     init {
-        val apiUri = Uri.parse(apiOrigin)
         require(httpsOrigin(apiUri) != null && apiUri.path.orEmpty() in listOf("", "/")) {
             "ArcDOS API origin must be HTTPS"
         }
@@ -245,13 +246,16 @@ class ArcSession(
                 )
             }
         }
-        if (configuration == null || configuration.discoveryDoc?.issuer != issuer ||
+        val discovery = configuration?.discoveryDoc
+        if (configuration == null || discovery == null || discovery.issuer != issuer ||
             httpsOrigin(configuration.authorizationEndpoint) != issuerOrigin ||
             httpsOrigin(configuration.tokenEndpoint) != issuerOrigin
         ) {
             throw IOException("Keycloak discovery did not match the configured issuer.")
         }
-        return configuration
+        val relayDiscovery = JSONObject(discovery.docJson.toString())
+            .put("authorization_endpoint", apiUri.buildUpon().path("/auth/android/login").build().toString())
+        return AuthorizationServiceConfiguration(AuthorizationServiceDiscovery(relayDiscovery))
     }
 
     private suspend fun tokenRequest(request: TokenRequest): Pair<TokenResponse?, AuthorizationException?> =
