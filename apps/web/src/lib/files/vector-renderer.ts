@@ -1,9 +1,10 @@
 import {
-  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LineBasicMaterial, LineSegments,
-  PerspectiveCamera, Points, PointsMaterial, Raycaster, Scene, Vector2, Vector3, WebGLRenderer
+  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LineBasicMaterial, LineSegments, Matrix4,
+  PerspectiveCamera, Points, PointsMaterial, Scene, Vector2, Vector3, Vector4, WebGLRenderer
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { colorGroup, groupColor, type ColorMode, type Point } from './vector-map';
+import { colorGroup, groupColor, type ColorMode, type Connection, type Point } from './vector-map';
+import { createPointerRipple } from './vector-ripple';
 
 export function createVectorRenderer(
   canvas: HTMLCanvasElement,
@@ -29,19 +30,32 @@ export function createVectorRenderer(
   const links = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
     color: '#b5cfff', transparent: true, opacity: 0.52, depthWrite: false
   }));
+  const connections = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
+    color: '#b5cfff', transparent: true, opacity: 0.22, depthWrite: false
+  }));
+  const ripple = createPointerRipple();
+  const objects = [connections, cloud, links, marker];
+  for (const object of objects) {
+    ripple.applyTo(object.material);
+    object.frustumCulled = false;
+  }
+  connections.visible = false;
   const markerPosition = new Float32BufferAttribute(3, 3);
   const linkPositions = new Float32BufferAttribute(30, 3);
   marker.geometry.setAttribute('position', markerPosition);
   links.geometry.setAttribute('position', linkPositions);
   marker.geometry.setDrawRange(0, 0);
   links.geometry.setDrawRange(0, 0);
-  marker.frustumCulled = links.frustumCulled = false;
+  connections.renderOrder = -1;
   marker.renderOrder = 2;
   links.renderOrder = 1;
-  scene.add(cloud, links, marker);
-  const raycaster = new Raycaster();
+  scene.add(...objects);
+  const viewProjection = new Matrix4();
+  const clipPoint = new Vector4();
   const pointer = new Vector2();
+  const screenPoint = new Vector2();
   let points: Point[] = [];
+  let connectedPairs: Connection[] | undefined;
   let pendingPick: PointerEvent | undefined;
   let pressed: { id: number; x: number; y: number } | undefined;
   let tween: { start: number; target: Vector3; fromTarget: Vector3; toCamera: Vector3; fromCamera: Vector3 } | undefined;
@@ -63,6 +77,7 @@ export function createVectorRenderer(
       else requestRender();
     }
     controls.update();
+    if (ripple.advance(now)) requestRender();
     renderer.render(scene, camera);
     if (pendingPick) {
       onHover(pick(pendingPick));
@@ -72,6 +87,7 @@ export function createVectorRenderer(
 
   function fit() {
     tween = undefined;
+    ripple.clear();
     cloud.geometry.computeBoundingSphere();
     const bounds = cloud.geometry.boundingSphere;
     const radius = Math.max(bounds?.radius ?? 0, 0.78);
@@ -91,30 +107,63 @@ export function createVectorRenderer(
     if (!clientWidth || !clientHeight) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(clientWidth, clientHeight, false);
+    ripple.resize(clientWidth, clientHeight);
     camera.aspect = clientWidth / clientHeight;
     camera.updateProjectionMatrix();
     if (!hasFitted) fit();
     requestRender();
   }
 
-  function pick(event: PointerEvent) {
+  function pick(event: PointerEvent, allowRestingHit = false) {
     const bounds = canvas.getBoundingClientRect();
-    pointer.set((event.clientX - bounds.left) / bounds.width * 2 - 1, 1 - (event.clientY - bounds.top) / bounds.height * 2);
-    raycaster.setFromCamera(pointer, camera);
-    raycaster.params.Points = { threshold: camera.position.distanceTo(controls.target) * (event.pointerType === 'touch' ? 14 : 6) / bounds.height };
-    const hit = raycaster.intersectObject(cloud)[0];
-    return hit?.index === undefined ? '' : points[hit.index].id;
+    ripple.measure(event, bounds, pointer);
+    camera.updateMatrixWorld();
+    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const radius = event.pointerType === 'touch' ? 14 : 7;
+    const reach = radius + 14;
+    let bestDistance = radius ** 2;
+    let bestDepth = Infinity;
+    let nearestRest = bestDistance;
+    let hit = '';
+    let restingHit = '';
+    for (const point of points) {
+      clipPoint.set(...point.position, 1).applyMatrix4(viewProjection);
+      const { x, y, z, w } = clipPoint;
+      if (w <= 0 || Math.abs(z) > w) continue;
+      const sx = x / w * bounds.width / 2;
+      const sy = y / w * bounds.height / 2;
+      if (Math.abs(sx - pointer.x) > reach || Math.abs(sy - pointer.y) > reach) continue;
+      if (allowRestingHit) {
+        const distance = (sx - pointer.x) ** 2 + (sy - pointer.y) ** 2;
+        if (distance < nearestRest) {
+          nearestRest = distance;
+          restingHit = point.id;
+        }
+      }
+      screenPoint.set(sx, sy);
+      ripple.displace(screenPoint);
+      const distance = screenPoint.distanceToSquared(pointer);
+      if (distance < bestDistance || (distance === bestDistance && w < bestDepth)) {
+        bestDistance = distance;
+        bestDepth = w;
+        hit = point.id;
+      }
+    }
+    return hit || restingHit;
   }
 
   function pointerDown(event: PointerEvent) {
     if (event.isPrimary && event.button === 0) pressed = { id: event.pointerId, x: event.clientX, y: event.clientY };
     tween = undefined;
     pendingPick = undefined;
+    ripple.release();
+    requestRender();
   }
 
   function pointerMove(event: PointerEvent) {
     if (!event.buttons && event.pointerType !== 'touch') {
       pendingPick = event;
+      if (event.pointerType === 'mouse' && !reducedMotion.matches) ripple.move(event, canvas.getBoundingClientRect());
       requestRender();
     }
   }
@@ -122,7 +171,7 @@ export function createVectorRenderer(
   function pointerUp(event: PointerEvent) {
     if (pressed?.id !== event.pointerId) return;
     if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < 5) {
-      const id = pick(event);
+      const id = pick(event, true);
       if (id) onSelect(id);
     }
     pressed = undefined;
@@ -130,6 +179,8 @@ export function createVectorRenderer(
 
   function pointerLeave() {
     pendingPick = undefined;
+    ripple.release();
+    requestRender();
     onHover('');
   }
 
@@ -161,6 +212,7 @@ export function createVectorRenderer(
 
   function motionPreference() {
     controls.enableDamping = !reducedMotion.matches;
+    if (reducedMotion.matches) ripple.clear();
     if (tween && reducedMotion.matches) {
       controls.target.copy(tween.target);
       camera.position.copy(tween.toCamera);
@@ -214,6 +266,22 @@ export function createVectorRenderer(
       }
     },
     setColors,
+    setConnections(pairs: Connection[] | undefined) {
+      links.visible = pairs !== undefined;
+      connections.visible = Boolean(pairs?.length);
+      if (pairs && connectedPairs !== pairs) {
+        const coordinates = new Float32Array(pairs.length * 6);
+        pairs.forEach(([source, target], index) => {
+          coordinates.set(source.position, index * 6);
+          coordinates.set(target.position, index * 6 + 3);
+        });
+        connections.geometry.dispose();
+        connections.geometry = new BufferGeometry();
+        connections.geometry.setAttribute('position', new Float32BufferAttribute(coordinates, 3));
+        connectedPairs = pairs;
+      }
+      requestRender();
+    },
     highlight(point: Point | undefined, neighbors: Point[]) {
       marker.geometry.setDrawRange(0, point ? 1 : 0);
       links.geometry.setDrawRange(0, point ? neighbors.length * 2 : 0);
@@ -254,7 +322,7 @@ export function createVectorRenderer(
       canvas.removeEventListener('keydown', keydown);
       canvas.removeEventListener('webglcontextlost', contextLost);
       cancelAnimationFrame(frame);
-      for (const object of [cloud, links, marker]) {
+      for (const object of objects) {
         object.geometry.dispose();
         object.material.dispose();
       }

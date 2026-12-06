@@ -5,7 +5,7 @@
   import { VectorSpace, type VectorFile } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
   import Icon from './Icon.svelte';
-  import { colorGroup, colorLabel, groupColor, layoutFiles, projectedNeighbors, spaceLabel, type ColorMode, type Point } from './vector-map';
+  import { colorGroup, colorLabel, groupColor, layoutFiles, projectedConnections, projectedNeighbors, spaceLabel, type ColorMode, type Point } from './vector-map';
   import type { createVectorRenderer } from './vector-renderer';
 
   let { client, onClose, onOpen }: { client: FileClient; onClose: () => void; onOpen: (entry: Entry) => void } = $props();
@@ -18,6 +18,7 @@
   let renderer = $state.raw<ReturnType<typeof createVectorRenderer>>();
   let files = $state.raw<VectorFile[]>([]);
   let colorMode = $state<ColorMode>('extension');
+  let showConnections = $state(true);
   let space = $state<VectorSpace>();
   let query = $state('');
   let selectedId = $state('');
@@ -40,6 +41,7 @@
   const selected = $derived(byId.get(selectedId));
   const hovered = $derived(byId.get(hoveredId));
   const neighbors = $derived(selected ? projectedNeighbors(visible, selected) : []);
+  const connections = $derived(projectedConnections(visible));
   const legend = $derived.by(() => {
     const counts = new SvelteMap<string, number>();
     for (const { file } of visible) {
@@ -76,6 +78,7 @@
 
   $effect(() => { renderer?.setPoints(visible, untrack(() => colorMode)); });
   $effect(() => { renderer?.setColors(colorMode); });
+  $effect(() => { renderer?.setConnections(showConnections ? connections : undefined); });
   $effect(() => { renderer?.highlight(hovered ?? selected, hovered && hovered.id !== selectedId ? [] : neighbors); });
 
   async function load(workspace: FileClient, signal: AbortSignal) {
@@ -143,6 +146,11 @@
           {#each spaces as option (option)}<option value={option}>{spaceLabel(option)}</option>{/each}
         </select>
       </label>
+      <button type="button" aria-pressed={showConnections} disabled={!renderer || !visible.length}
+        title="Show links between nearest points in the same embedding space"
+        onclick={() => { showConnections = !showConnections; }}>
+        <Icon name="network" size={15} /> Connections
+      </button>
       <button type="button" disabled={!renderer || !visible.length} onclick={() => renderer?.reset()}>
         <Icon name="refresh" size={15} /> Reset view
       </button>
@@ -248,6 +256,7 @@
   .map-toolbar label { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; font-size: 0.8rem; color: var(--drive-muted); }
   button, select { display: inline-flex; min-height: 2rem; align-items: center; justify-content: center; gap: 0.35rem; padding: 0.25rem 0.55rem; border: 1px solid var(--drive-border); border-radius: 0.4rem; background: var(--drive-surface); color: var(--drive-text); font: inherit; font-size: 0.8rem; }
   button:hover:enabled { background: var(--drive-hover); }
+  button[aria-pressed='true'] { border-color: var(--drive-accent); background: var(--drive-selected); }
   button:disabled { opacity: 0.5; }
   .map-body { display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr) clamp(15rem, 27vw, 21rem); }
   .map-viewport { position: relative; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 48% 42%, #1c2b43 0%, #111b2c 46%, #0a111d 88%); color: #e2e8f0; }

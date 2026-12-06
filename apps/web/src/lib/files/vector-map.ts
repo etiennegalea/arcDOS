@@ -7,6 +7,7 @@ export type Point = {
   space: string;
   position: [number, number, number];
 };
+export type Connection = [Point, Point];
 
 export const spaceLabel = (space: VectorSpace | undefined) => space === VectorSpace.TEXT ? 'Text embeddings'
   : space === VectorSpace.IMAGE ? 'Image embeddings' : 'No embedding';
@@ -86,4 +87,62 @@ export function projectedNeighbors(points: Point[], source: Point): Point[] {
     if (nearest.length > 5) nearest.pop();
   }
   return nearest.map(({ point }) => point);
+}
+
+type SpatialNode = {
+  point: Point;
+  axis: number;
+  left?: SpatialNode;
+  right?: SpatialNode;
+};
+
+export function projectedConnections(points: Point[]): Connection[] {
+  const groups = new Map<string, Point[]>();
+  for (const point of points) {
+    if (!point.space) continue;
+    const group = groups.get(point.space);
+    if (group) group.push(point);
+    else groups.set(point.space, [point]);
+  }
+
+  const connections: Connection[] = [];
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const tree = spatialTree(group);
+    const neighbors = new Map<Point, Point>();
+    for (const point of group) {
+      const nearest: { point?: Point; distance: number } = { distance: Infinity };
+      findNearest(tree, point, nearest);
+      if (nearest.point) neighbors.set(point, nearest.point);
+    }
+    for (const [source, target] of neighbors) {
+      if (neighbors.get(target) !== source || source.id < target.id) connections.push([source, target]);
+    }
+  }
+  return connections;
+}
+
+function spatialTree(points: Point[], axis = 0): SpatialNode | undefined {
+  if (!points.length) return undefined;
+  points.sort((a, b) => a.position[axis] - b.position[axis]);
+  const middle = Math.floor(points.length / 2);
+  const nextAxis = (axis + 1) % 3;
+  return { point: points[middle], axis,
+    left: spatialTree(points.slice(0, middle), nextAxis),
+    right: spatialTree(points.slice(middle + 1), nextAxis) };
+}
+
+function findNearest(node: SpatialNode | undefined, source: Point, nearest: { point?: Point; distance: number }) {
+  if (!node) return;
+  const { point, axis, left, right } = node;
+  const [x, y, z] = source.position;
+  const [a, b, c] = point.position;
+  const distance = (x - a) ** 2 + (y - b) ** 2 + (z - c) ** 2;
+  if (point !== source && distance < nearest.distance) {
+    nearest.point = point;
+    nearest.distance = distance;
+  }
+  const offset = source.position[axis] - point.position[axis];
+  findNearest(offset < 0 ? left : right, source, nearest);
+  if (offset ** 2 < nearest.distance) findNearest(offset < 0 ? right : left, source, nearest);
 }
