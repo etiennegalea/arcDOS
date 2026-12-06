@@ -1,10 +1,20 @@
 import {
   BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LineBasicMaterial, LineSegments, Matrix4,
-  PerspectiveCamera, Points, PointsMaterial, Scene, Vector2, Vector3, Vector4, WebGLRenderer
+  PerspectiveCamera, Points, PointsMaterial, Scene, Spherical, Vector3, Vector4, WebGLRenderer
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { colorGroup, groupColor, type ColorMode, type Connection, type Point } from './vector-map';
-import { createPointerRipple } from './vector-ripple';
+
+type CameraTransition = {
+  start: number;
+  fromTarget: Vector3;
+  target: Vector3;
+  from: Spherical;
+  to: Spherical;
+  offset: Vector3;
+};
+
+const rotationSpeed = 2 * Math.PI / 150;
 
 export function createVectorRenderer(
   canvas: HTMLCanvasElement,
@@ -33,12 +43,8 @@ export function createVectorRenderer(
   const connections = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
     color: '#b5cfff', transparent: true, opacity: 0.22, depthWrite: false
   }));
-  const ripple = createPointerRipple();
   const objects = [connections, cloud, links, marker];
-  for (const object of objects) {
-    ripple.applyTo(object.material);
-    object.frustumCulled = false;
-  }
+  marker.frustumCulled = links.frustumCulled = false;
   connections.visible = false;
   const markerPosition = new Float32BufferAttribute(3, 3);
   const linkPositions = new Float32BufferAttribute(30, 3);
@@ -52,13 +58,15 @@ export function createVectorRenderer(
   scene.add(...objects);
   const viewProjection = new Matrix4();
   const clipPoint = new Vector4();
-  const pointer = new Vector2();
-  const screenPoint = new Vector2();
   let points: Point[] = [];
   let connectedPairs: Connection[] | undefined;
   let pendingPick: PointerEvent | undefined;
   let pressed: { id: number; x: number; y: number } | undefined;
-  let tween: { start: number; target: Vector3; fromTarget: Vector3; toCamera: Vector3; fromCamera: Vector3 } | undefined;
+  let tween: CameraTransition | undefined;
+  let autoRotate = false;
+  let pointerInside = false;
+  let interacting = false;
+  let lastRotationFrame: number | undefined;
   let frame = 0;
   let hasFitted = false;
 
@@ -69,15 +77,28 @@ export function createVectorRenderer(
   function render(now: number) {
     frame = 0;
     if (tween) {
-      const progress = Math.min(1, (now - tween.start) / 460);
-      const eased = 1 - (1 - progress) ** 3;
-      controls.target.lerpVectors(tween.fromTarget, tween.target, eased);
-      camera.position.lerpVectors(tween.fromCamera, tween.toCamera, eased);
-      if (progress === 1) tween = undefined;
-      else requestRender();
+      const progress = Math.max(0, Math.min(1, (now - tween.start) / 500));
+      if (progress === 1) finishTransition();
+      else {
+        const eased = progress * progress * (3 - 2 * progress);
+        const { from, to } = tween;
+        controls.target.lerpVectors(tween.fromTarget, tween.target, eased);
+        camera.position.setFromSphericalCoords(
+          from.radius + (to.radius - from.radius) * eased,
+          from.phi + (to.phi - from.phi) * eased,
+          from.theta + (to.theta - from.theta) * eased
+        ).add(controls.target);
+      }
     }
+    const rotating = autoRotate && !pointerInside && !interacting && !tween && points.length > 0;
+    if (rotating && lastRotationFrame !== undefined) {
+      const seconds = Math.min(0.05, (now - lastRotationFrame) / 1000);
+      // Positive camera yaw gives the graph a clockwise turn when viewed from above.
+      camera.position.sub(controls.target).applyAxisAngle(camera.up, seconds * rotationSpeed).add(controls.target);
+    }
+    lastRotationFrame = rotating ? now : undefined;
+    if (tween || rotating) requestRender();
     controls.update();
-    if (ripple.advance(now)) requestRender();
     renderer.render(scene, camera);
     if (pendingPick) {
       onHover(pick(pendingPick));
@@ -85,21 +106,48 @@ export function createVectorRenderer(
     }
   }
 
-  function fit() {
+  function finishTransition() {
+    if (!tween) return;
+    controls.target.copy(tween.target);
+    camera.position.copy(tween.offset).add(tween.target);
     tween = undefined;
-    ripple.clear();
+  }
+
+  function moveCamera(target: Vector3, offset: Vector3, animate: boolean) {
+    const fromTarget = controls.target.clone();
+    const fromPosition = camera.position.clone();
+    if (controls.enableDamping) {
+      // Discard residual drag inertia before handing the camera to the transition.
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = true;
+      controls.target.copy(fromTarget);
+      camera.position.copy(fromPosition);
+    }
+    if (!animate || reducedMotion.matches) {
+      tween = undefined;
+      controls.target.copy(target);
+      camera.position.copy(offset).add(target);
+    } else {
+      const from = new Spherical().setFromVector3(fromPosition.sub(fromTarget));
+      const to = new Spherical().setFromVector3(offset);
+      const azimuth = to.theta - from.theta;
+      to.theta = from.theta + Math.atan2(Math.sin(azimuth), Math.cos(azimuth));
+      tween = { start: performance.now(), fromTarget, target, from, to, offset };
+    }
+    requestRender();
+  }
+
+  function fit(animate = false) {
     cloud.geometry.computeBoundingSphere();
     const bounds = cloud.geometry.boundingSphere;
     const radius = Math.max(bounds?.radius ?? 0, 0.78);
     const angle = Math.atan(Math.tan(Math.PI / 8) * Math.min(camera.aspect, 1));
     const distance = radius / Math.sin(angle) * 1.12;
-    controls.target.copy(bounds?.center ?? new Vector3());
-    camera.position.copy(controls.target).add(new Vector3(0.13, 0.28, 1).setLength(distance));
     camera.far = Math.max(50, distance * 10);
-    controls.maxDistance = distance * 4;
+    controls.maxDistance = animate ? Math.max(distance * 4, camera.position.distanceTo(controls.target)) : distance * 4;
     camera.updateProjectionMatrix();
-    controls.update();
-    requestRender();
+    moveCamera(bounds?.center.clone() ?? new Vector3(), new Vector3(0.13, 0.28, 1).setLength(distance), animate);
   }
 
   function resize() {
@@ -107,63 +155,51 @@ export function createVectorRenderer(
     if (!clientWidth || !clientHeight) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(clientWidth, clientHeight, false);
-    ripple.resize(clientWidth, clientHeight);
     camera.aspect = clientWidth / clientHeight;
     camera.updateProjectionMatrix();
     if (!hasFitted) fit();
     requestRender();
   }
 
-  function pick(event: PointerEvent, allowRestingHit = false) {
+  function pick(event: PointerEvent) {
     const bounds = canvas.getBoundingClientRect();
-    ripple.measure(event, bounds, pointer);
+    const cursorX = event.clientX - bounds.left - bounds.width / 2;
+    const cursorY = bounds.top + bounds.height / 2 - event.clientY;
     camera.updateMatrixWorld();
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const radius = event.pointerType === 'touch' ? 14 : 7;
-    const reach = radius + 14;
     let bestDistance = radius ** 2;
     let bestDepth = Infinity;
-    let nearestRest = bestDistance;
     let hit = '';
-    let restingHit = '';
     for (const point of points) {
       clipPoint.set(...point.position, 1).applyMatrix4(viewProjection);
       const { x, y, z, w } = clipPoint;
       if (w <= 0 || Math.abs(z) > w) continue;
       const sx = x / w * bounds.width / 2;
       const sy = y / w * bounds.height / 2;
-      if (Math.abs(sx - pointer.x) > reach || Math.abs(sy - pointer.y) > reach) continue;
-      if (allowRestingHit) {
-        const distance = (sx - pointer.x) ** 2 + (sy - pointer.y) ** 2;
-        if (distance < nearestRest) {
-          nearestRest = distance;
-          restingHit = point.id;
-        }
-      }
-      screenPoint.set(sx, sy);
-      ripple.displace(screenPoint);
-      const distance = screenPoint.distanceToSquared(pointer);
+      const distance = (sx - cursorX) ** 2 + (sy - cursorY) ** 2;
       if (distance < bestDistance || (distance === bestDistance && w < bestDepth)) {
         bestDistance = distance;
         bestDepth = w;
         hit = point.id;
       }
     }
-    return hit || restingHit;
+    return hit;
   }
 
   function pointerDown(event: PointerEvent) {
     if (event.isPrimary && event.button === 0) pressed = { id: event.pointerId, x: event.clientX, y: event.clientY };
     tween = undefined;
     pendingPick = undefined;
-    ripple.release();
-    requestRender();
+  }
+
+  function pointerEnter(event: PointerEvent) {
+    if (event.pointerType === 'mouse') pointerInside = true;
   }
 
   function pointerMove(event: PointerEvent) {
     if (!event.buttons && event.pointerType !== 'touch') {
       pendingPick = event;
-      if (event.pointerType === 'mouse' && !reducedMotion.matches) ripple.move(event, canvas.getBoundingClientRect());
       requestRender();
     }
   }
@@ -171,7 +207,7 @@ export function createVectorRenderer(
   function pointerUp(event: PointerEvent) {
     if (pressed?.id !== event.pointerId) return;
     if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < 5) {
-      const id = pick(event, true);
+      const id = pick(event);
       if (id) onSelect(id);
     }
     pressed = undefined;
@@ -179,7 +215,7 @@ export function createVectorRenderer(
 
   function pointerLeave() {
     pendingPick = undefined;
-    ripple.release();
+    pointerInside = false;
     requestRender();
     onHover('');
   }
@@ -187,6 +223,16 @@ export function createVectorRenderer(
   function pointerCancel() {
     pressed = undefined;
     pointerLeave();
+  }
+
+  function beginInteraction() {
+    interacting = true;
+    tween = undefined;
+  }
+
+  function endInteraction() {
+    interacting = false;
+    requestRender();
   }
 
   function keydown(event: KeyboardEvent) {
@@ -212,20 +258,18 @@ export function createVectorRenderer(
 
   function motionPreference() {
     controls.enableDamping = !reducedMotion.matches;
-    if (reducedMotion.matches) ripple.clear();
-    if (tween && reducedMotion.matches) {
-      controls.target.copy(tween.target);
-      camera.position.copy(tween.toCamera);
-      tween = undefined;
-    }
+    if (reducedMotion.matches) finishTransition();
     requestRender();
   }
 
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   controls.addEventListener('change', requestRender);
+  controls.addEventListener('start', beginInteraction);
+  controls.addEventListener('end', endInteraction);
   reducedMotion.addEventListener('change', motionPreference);
   canvas.addEventListener('pointerdown', pointerDown);
+  canvas.addEventListener('pointerenter', pointerEnter);
   canvas.addEventListener('pointermove', pointerMove);
   canvas.addEventListener('pointerup', pointerUp);
   canvas.addEventListener('pointerleave', pointerLeave);
@@ -299,22 +343,23 @@ export function createVectorRenderer(
     focus(point: Point) {
       const target = new Vector3(...point.position);
       const offset = camera.position.clone().sub(controls.target);
-      const toCamera = target.clone().add(offset.setLength(Math.min(1.6, offset.length())));
-      if (reducedMotion.matches) {
-        controls.target.copy(target);
-        camera.position.copy(toCamera);
-      } else {
-        tween = { start: performance.now(), target, fromTarget: controls.target.clone(), toCamera, fromCamera: camera.position.clone() };
-      }
+      moveCamera(target, offset.setLength(Math.min(1.6, offset.length())), true);
+    },
+    reset() { fit(true); },
+    setAutoRotate(enabled: boolean) {
+      autoRotate = enabled;
+      lastRotationFrame = undefined;
       requestRender();
     },
-    reset: fit,
     dispose() {
       observer.disconnect();
       controls.removeEventListener('change', requestRender);
+      controls.removeEventListener('start', beginInteraction);
+      controls.removeEventListener('end', endInteraction);
       controls.dispose();
       reducedMotion.removeEventListener('change', motionPreference);
       canvas.removeEventListener('pointerdown', pointerDown);
+      canvas.removeEventListener('pointerenter', pointerEnter);
       canvas.removeEventListener('pointermove', pointerMove);
       canvas.removeEventListener('pointerup', pointerUp);
       canvas.removeEventListener('pointerleave', pointerLeave);

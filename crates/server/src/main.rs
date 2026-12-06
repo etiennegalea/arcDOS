@@ -89,6 +89,8 @@ async fn configured_app(web: &Path) -> Result<axum::Router, Box<dyn Error + Send
         "ARCDOS_OIDC_CLIENT_SECRET_FILE",
         "ARCDOS_ANDROID_ISSUER",
         "ARCDOS_ANDROID_CLIENT_ID",
+        "ARCDOS_MFA_SIGNING_KEY_FILE",
+        "ARCDOS_MFA_EDGE_TOKEN_FILE",
     ];
     let data = env::var_os("ARCDOS_DATA_DIR");
     let dev = env::var_os("ARCDOS_DEV_TOKEN_FILE");
@@ -165,12 +167,24 @@ fn keycloak_config() -> io::Result<arcdos_server::KeycloakConfig> {
         Err(env::VarError::NotPresent) => None,
         Err(error) => return Err(io::Error::other(error)),
     };
+    let mfa_secrets = match (
+        env::var_os("ARCDOS_MFA_SIGNING_KEY_FILE"),
+        env::var_os("ARCDOS_MFA_EDGE_TOKEN_FILE"),
+    ) {
+        (None, None) => None,
+        (Some(signing_key), Some(edge_token)) => Some(arcdos_server::MfaSecretFiles {
+            signing_key: PathBuf::from(signing_key),
+            edge_token: PathBuf::from(edge_token),
+        }),
+        _ => return Err(io::Error::other("set both ArcDOS MFA secret files")),
+    };
     Ok(arcdos_server::KeycloakConfig {
         issuer,
         public_origin: required("ARCDOS_PUBLIC_ORIGIN")?,
         client_id: required("ARCDOS_OIDC_CLIENT_ID")?,
         client_secret_file: PathBuf::from(required("ARCDOS_OIDC_CLIENT_SECRET_FILE")?),
         android,
+        mfa_secrets,
     })
 }
 

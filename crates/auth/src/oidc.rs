@@ -22,6 +22,9 @@ use openidconnect::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use subtle::ConstantTimeEq;
 
+use crate::mfa::{PARAMETER, Signer};
+
+const ANDROID_REDIRECT: &str = "io.arcdos.mobile:/oauth2redirect";
 const ROLE_SCOPE: &str = "arcdos";
 const ROLES: [&str; 2] = ["drive-users", "drive-admins"];
 const SIGNING_ALGORITHM: CoreJwsSigningAlgorithm = CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256;
@@ -118,6 +121,8 @@ pub struct OidcProvider {
     client: Client,
     http: ProviderHttp,
     public_origin: String,
+    issuer: Url,
+    authorization_endpoint: Url,
     userinfo: Url,
     revocation: Url,
     client_id: ClientId,
@@ -167,7 +172,8 @@ impl OidcProvider {
         let metadata = Metadata::discover_async(issuer_url, &http)
             .await
             .map_err(|_| OidcError::Unavailable)?;
-        endpoint(metadata.authorization_endpoint().as_str(), &http.origin)?;
+        let authorization_endpoint =
+            endpoint(metadata.authorization_endpoint().as_str(), &http.origin)?;
         endpoint(
             metadata
                 .token_endpoint()
@@ -239,6 +245,8 @@ impl OidcProvider {
             client,
             http,
             public_origin: public_origin.origin().ascii_serialization(),
+            issuer,
+            authorization_endpoint,
             userinfo,
             revocation,
             client_id,
@@ -253,8 +261,12 @@ impl OidcProvider {
     }
 
     pub fn start_login(&self) -> LoginFlow {
+        self.start_login_at_ingress(None)
+    }
+
+    pub fn start_login_at_ingress(&self, ingress: Option<(&Signer, &str)>) -> LoginFlow {
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-        let (url, state, nonce) = self
+        let (mut url, state, nonce) = self
             .client
             .authorize_url(
                 CoreAuthenticationFlow::AuthorizationCode,
@@ -263,13 +275,68 @@ impl OidcProvider {
             )
             .add_scope(Scope::new(ROLE_SCOPE.to_owned()))
             .add_prompt(CoreAuthPrompt::Login)
-            .set_pkce_challenge(challenge)
+            .set_pkce_challenge(challenge.clone())
             .url();
+        self.attach_country(
+            &mut url,
+            self.client_id.as_str(),
+            state.secret(),
+            challenge.as_str(),
+            ingress,
+        );
         LoginFlow {
             authorization_url: url.to_string(),
             state: state.into_secret(),
             nonce: nonce.into_secret(),
             pkce_verifier: verifier.into_secret(),
+        }
+    }
+
+    pub fn android_login(
+        &self,
+        client_id: &str,
+        state: &str,
+        nonce: &str,
+        challenge: &str,
+        ingress: Option<(&Signer, &str)>,
+    ) -> Option<Url> {
+        let android = self.android.as_ref().filter(|_| self.keycloak)?;
+        if client_id != android.client_id
+            || !base64url_value(state, 20, 128)
+            || !base64url_value(nonce, 20, 128)
+            || !base64url_value(challenge, 43, 43)
+        {
+            return None;
+        }
+        let mut url = self.authorization_endpoint.clone();
+        url.query_pairs_mut().extend_pairs([
+            ("client_id", client_id),
+            ("response_type", "code"),
+            ("redirect_uri", ANDROID_REDIRECT),
+            ("scope", "openid arcdos offline_access"),
+            ("prompt", "login"),
+            ("state", state),
+            ("nonce", nonce),
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
+        ]);
+        self.attach_country(&mut url, client_id, state, challenge, ingress);
+        Some(url)
+    }
+
+    fn attach_country(
+        &self,
+        url: &mut Url,
+        client: &str,
+        state: &str,
+        challenge: &str,
+        ingress: Option<(&Signer, &str)>,
+    ) {
+        if let Some((signer, country)) = ingress
+            && let Ok(now) = unix_time()
+        {
+            let proof = signer.proof(self.issuer.as_str(), client, state, challenge, country, now);
+            url.query_pairs_mut().append_pair(PARAMETER, &proof);
         }
     }
 
@@ -706,6 +773,13 @@ fn unix_time() -> Result<u64> {
 
 fn valid_credential(value: &str, maximum: usize) -> bool {
     !value.is_empty() && value.len() <= maximum && value.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+fn base64url_value(value: &str, min: usize, max: usize) -> bool {
+    (min..=max).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn valid_subject(value: &str) -> bool {

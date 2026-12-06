@@ -47,10 +47,10 @@ pub fn app_without_auth_with_workspaces(
 
 #[cfg(target_os = "linux")]
 pub use auth::CloudflareConfig;
-#[cfg(target_os = "linux")]
-pub use oidc::KeycloakConfig;
 #[cfg(all(target_os = "linux", feature = "authentik"))]
 pub use oidc::KeycloakConfig as AuthentikConfig;
+#[cfg(target_os = "linux")]
+pub use oidc::{KeycloakConfig, MfaSecretFiles};
 
 #[cfg(target_os = "linux")]
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -114,11 +114,11 @@ async fn app_with_oidc(
     keycloak: bool,
 ) -> Result<axum::Router, BoxError> {
     let workspaces = WorkspaceConfig::configured(web_dir, data_dir)?;
-    let provider = config
+    let (provider, signer) = config
         .discover(web_dir, data_dir, &workspaces, keycloak)
         .await?;
     let files = workspaces::router(web_dir, data_dir, workspaces)?;
-    let access = oidc::OidcAccess::open(provider, data_dir, keycloak)?;
+    let access = oidc::OidcAccess::open(provider, data_dir, keycloak, signer)?;
     Ok(base_app(web_dir).merge(oidc::router(files, access)))
 }
 

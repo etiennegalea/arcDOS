@@ -2,6 +2,8 @@
 
 pub mod cloudflare;
 #[cfg(feature = "oidc")]
+pub mod mfa;
+#[cfg(feature = "oidc")]
 mod oidc;
 #[cfg(feature = "oidc")]
 pub mod session;

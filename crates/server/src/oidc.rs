@@ -7,6 +7,7 @@ use std::{
 
 use arcdos_auth::{
     AndroidClientConfig, Identity, OidcConfig, OidcProvider,
+    mfa::Signer,
     session::{Credentials, LOGIN_TTL_SECONDS, PendingLogin, SESSION_TTL_SECONDS, Session, Store},
 };
 use axum::{
@@ -33,6 +34,8 @@ use crate::{BoxError, WorkspaceConfig, auth::read_secret};
 const SESSION_COOKIE: &str = "__Host-arcdos-session";
 const LOGIN_COOKIE: &str = "__Host-arcdos-login";
 const CSRF_HEADER: HeaderName = HeaderName::from_static("x-csrf-token");
+const EDGE_TOKEN_HEADER: HeaderName = HeaderName::from_static("x-arcdos-edge-token");
+const COUNTRY_HEADER: HeaderName = HeaderName::from_static("cf-ipcountry");
 
 const FILES_PAGE: &str = "/files/";
 
@@ -43,6 +46,12 @@ pub struct KeycloakConfig {
     pub client_id: String,
     pub client_secret_file: PathBuf,
     pub android: Option<AndroidClientConfig>,
+    pub mfa_secrets: Option<MfaSecretFiles>,
+}
+
+pub struct MfaSecretFiles {
+    pub signing_key: PathBuf,
+    pub edge_token: PathBuf,
 }
 
 impl KeycloakConfig {
@@ -52,27 +61,42 @@ impl KeycloakConfig {
         data: &Path,
         workspaces: &WorkspaceConfig,
         keycloak: bool,
-    ) -> Result<OidcProvider, BoxError> {
-        let secret_path = self.client_secret_file.canonicalize()?;
-        if workspaces
-            .roots(data)?
-            .iter()
-            .any(|root| secret_path.starts_with(root))
-        {
-            return Err(io::Error::other("OIDC secret must be outside all storage roots").into());
-        }
+    ) -> Result<(OidcProvider, Option<Signer>), BoxError> {
+        let roots = workspaces.roots(data)?;
+        let secret = |file: &Path, min, max| {
+            let path = file.canonicalize()?;
+            if roots.iter().any(|root| path.starts_with(root)) {
+                return Err(io::Error::other(
+                    "OIDC secret must be outside all storage roots",
+                ));
+            }
+            read_secret(web, data, &path, min, max)
+        };
+        let signer = self
+            .mfa_secrets
+            .map(|files| {
+                let key = secret(&files.signing_key, 43, 43)?;
+                let marker = secret(&files.edge_token, 43, 43)?;
+                Signer::from_secrets(&key, &marker).ok_or_else(|| {
+                    io::Error::other(
+                        "MFA secrets must be two distinct base64url-encoded 32-byte keys",
+                    )
+                })
+            })
+            .transpose()?;
         let config = OidcConfig {
             issuer: self.issuer,
             public_origin: self.public_origin,
             client_id: self.client_id,
-            client_secret: read_secret(web, data, &secret_path, 1, 4096)?,
+            client_secret: secret(&self.client_secret_file, 1, 4096)?,
             android: self.android,
         };
-        if keycloak {
-            Ok(OidcProvider::discover_keycloak(config).await?)
+        let provider = if keycloak {
+            OidcProvider::discover_keycloak(config).await?
         } else {
-            Ok(OidcProvider::discover(config).await?)
-        }
+            OidcProvider::discover(config).await?
+        };
+        Ok((provider, signer))
     }
 }
 
@@ -81,6 +105,7 @@ pub(super) struct OidcAccess {
     sessions: Arc<Store>,
     refresh_locks: [Mutex<()>; 16],
     keycloak: bool,
+    mfa_signer: Option<Signer>,
 }
 
 impl OidcAccess {
@@ -88,6 +113,7 @@ impl OidcAccess {
         provider: OidcProvider,
         data: &Path,
         keycloak: bool,
+        mfa_signer: Option<Signer>,
     ) -> Result<Arc<Self>, BoxError> {
         let database = if keycloak {
             "state/keycloak-sessions.sqlite3"
@@ -99,6 +125,7 @@ impl OidcAccess {
             sessions: Arc::new(Store::open(&data.join(database))?),
             refresh_locks: Default::default(),
             keycloak,
+            mfa_signer,
         }))
     }
 }
@@ -108,6 +135,7 @@ pub(super) fn router(files: Router, access: Arc<OidcAccess>) -> Router {
     let routes = Router::new()
         .route("/auth/session", get(session_status))
         .route("/auth/login", get(login))
+        .route("/auth/android/login", get(android_login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
         .route(
@@ -204,6 +232,13 @@ impl IntoResponse for Denial {
 }
 
 impl OidcAccess {
+    fn country_proof_input<'a>(&'a self, headers: &'a HeaderMap) -> Option<(&'a Signer, &'a str)> {
+        let signer = self.mfa_signer.as_ref()?;
+        let marker = single_header(headers, &EDGE_TOKEN_HEADER)?;
+        let country = signer.trusted_country(marker, single_header(headers, &COUNTRY_HEADER))?;
+        Some((signer, country))
+    }
+
     async fn db<T: Send + 'static>(
         &self,
         operation: impl FnOnce(&Store) -> Result<T, arcdos_auth::session::Error> + Send + 'static,
@@ -361,8 +396,13 @@ async fn session_status(
     Ok(response)
 }
 
-async fn login(State(state): State<Arc<OidcAccess>>) -> Result<Response, Denial> {
-    let flow = state.provider.start_login();
+async fn login(
+    State(state): State<Arc<OidcAccess>>,
+    headers: HeaderMap,
+) -> Result<Response, Denial> {
+    let flow = state
+        .provider
+        .start_login_at_ingress(state.country_proof_input(&headers));
     let id = state
         .db(move |store| {
             store.begin_login(
@@ -378,6 +418,34 @@ async fn login(State(state): State<Arc<OidcAccess>>) -> Result<Response, Denial>
     let mut response = redirect(&flow.authorization_url)?;
     set_cookie(&mut response, LOGIN_COOKIE, &id, LOGIN_TTL_SECONDS as u64);
     Ok(response)
+}
+
+#[derive(Deserialize)]
+struct AndroidLogin {
+    client_id: String,
+    state: String,
+    nonce: String,
+    code_challenge: String,
+}
+
+async fn android_login(
+    State(access): State<Arc<OidcAccess>>,
+    headers: HeaderMap,
+    Query(request): Query<AndroidLogin>,
+) -> Response {
+    let Some(url) = access.provider.android_login(
+        &request.client_id,
+        &request.state,
+        &request.nonce,
+        &request.code_challenge,
+        access.country_proof_input(&headers),
+    ) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    match redirect(url.as_str()) {
+        Ok(response) => response,
+        Err(error) => error.into_response(),
+    }
 }
 
 #[derive(Deserialize)]

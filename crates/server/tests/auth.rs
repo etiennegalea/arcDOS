@@ -106,6 +106,7 @@ impl Fixture {
                     issuer: provider.issuer(),
                     client_id: "android".to_owned(),
                 }),
+                mfa_secrets: None,
             },
         )
         .await
