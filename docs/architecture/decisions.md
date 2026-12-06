@@ -184,3 +184,13 @@ Keep credentials and MFA in Keycloak. Browser sessions use Secure, HttpOnly cook
 Page over observed files through the workspace's authorized SearchService. Check the confined filesystem, metadata revision, and current derived content identity before attaching a position. Use the existing model records to read file vectors without initiating inference or depending on the in-memory search snapshot size.
 
 Normalize and average each file's chunk embeddings, then apply a fixed signed projection to three dimensions. Send only those coordinates and an opaque model identity. The browser keeps incomparable model spaces apart and connects a selected file to its closest points in the same projection. Proximity is approximate. Files without current embeddings have a separate layout with no similarity links. This preserves the private embedding store and the secure workspace's inference boundary. [Search API](../api/search-v1.md)
+
+## ADR 025 · Remember completed MFA on ArcDOS devices
+
+**Status** Proposed. The current Keycloak flows still require MFA at fresh sign-in.
+
+Require MFA on the first sign-in for each browser or device and no later than 30 days after its last verified MFA. Ordinary token refresh and fingerprint unlock do not renew that window. Require MFA on sign-in when a reliable country differs from the account's last reliably verified country. Save a country only after MFA succeeds. If the country is unavailable or unreliable, apply the per-device 30-day rule and retain the last verified country. This check applies at sign-in.
+
+Initiate both browser and Android sign-in through the configured ArcDOS origin. If that origin is behind Cloudflare, derive the country from the edge only on requests verified to have arrived through the trusted ingress. Carry the country in a server-side sign-in transaction, bound to the OIDC exchange. The identity service can remain on its private hostname. Treat private routes without reliable country data as unknown. IP geolocation estimates network egress. [Cloudflare IP geolocation](https://developers.cloudflare.com/network/ip-geolocation/)
+
+Before allowing a sign-in to reuse MFA, verify the identity, the device's previous MFA, and the original MFA deadline. Enforce that deadline against Android refresh as well as web sessions. Require new MFA when the device record or verifiable MFA evidence is missing. Test the first sign-in, same and changed country, unknown country, failed OTP, concurrent attempts, and expiry while a device continues to refresh.

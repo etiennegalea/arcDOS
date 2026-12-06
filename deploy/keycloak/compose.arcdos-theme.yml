@@ -1,0 +1,9 @@
+services:
+  keycloak:
+    volumes:
+      - type: bind
+        source: ./themes/arcdos
+        target: /opt/keycloak/themes/arcdos
+        read_only: true
+        bind:
+          create_host_path: false

@@ -18,6 +18,17 @@ The stack binds Keycloak HTTP to `127.0.0.1:8180` by default. PostgreSQL and the
 
 Create a permanent administrator and verify it before removing the temporary bootstrap administrator and deleting its two environment settings. Recreate the Keycloak container to drop the bootstrap values from its environment. Back up the independent PostgreSQL database and keep the deployment settings private. Do not remove the database volume during an upgrade.
 
+## Use the ArcDOS login theme
+
+Copy [the theme overlay](../../deploy/keycloak/compose.arcdos-theme.yml) and the [themes directory](../../deploy/keycloak/themes) beside the standalone Keycloak Compose file. Recreate Keycloak with the overlay.
+
+```sh
+cd /srv/keycloak
+sudo docker compose -f compose.yml -f compose.arcdos-theme.yml up -d --wait --wait-timeout 360
+```
+
+In Keycloak, open each ArcDOS client and set **Settings → Login settings → Login theme** to **arcdos**. Use the same overlay on future Keycloak Compose commands. Test the password and Authy screens in a private browser window. The theme extends Keycloak's bundled login templates and follows the browser's light or dark preference. [Keycloak themes](https://www.keycloak.org/ui-customization/themes)
+
 ## Create the realm and require Authy
 
 1. In Keycloak, create a realm such as `home`. Create top-level groups named `drive-users` and `drive-admins`. Assign ArcDOS users to at least one of these groups. Both groups can read and write shared files. The admin group also grants ArcDOS browser-session revocation.

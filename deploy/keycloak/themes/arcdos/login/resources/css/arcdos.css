@@ -1,0 +1,121 @@
+:root {
+  color-scheme: light;
+  --arcdos-bg: #f5f7f3;
+  --arcdos-surface: #fff;
+  --arcdos-panel: #fff;
+  --arcdos-text: #24302a;
+  --arcdos-muted: #56635b;
+  --arcdos-border: #dce5db;
+  --arcdos-control-border: #87978a;
+  --arcdos-accent: #214b37;
+  --arcdos-primary: #214b37;
+  --arcdos-primary-hover: #2b6046;
+  --arcdos-shadow: #19271f1c;
+}
+
+:root.pf-v5-theme-dark {
+  color-scheme: dark;
+  --arcdos-bg: #111217;
+  --arcdos-surface: #17181f;
+  --arcdos-panel: #1e2029;
+  --arcdos-text: #f0eff7;
+  --arcdos-muted: #aaaab9;
+  --arcdos-border: #353744;
+  --arcdos-control-border: #6e7184;
+  --arcdos-accent: #a4eadb;
+  --arcdos-primary: #285a52;
+  --arcdos-primary-hover: #316e63;
+  --arcdos-shadow: #0008;
+}
+
+body#keycloak-bg {
+  background: var(--arcdos-bg);
+  color: var(--arcdos-text);
+  font-family: system-ui, sans-serif;
+}
+
+#keycloak-bg .pf-v5-c-login {
+  min-height: 100dvh;
+  padding: clamp(1rem, 5vw, 2rem);
+  background: none;
+  color: var(--arcdos-text);
+}
+
+#keycloak-bg .pf-v5-c-login__container {
+  display: block;
+  width: min(100%, 27rem);
+  margin-inline: auto;
+}
+
+#keycloak-bg .pf-v5-c-login__header {
+  margin-block-end: 1rem;
+}
+
+#keycloak-bg #kc-header-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--arcdos-text);
+  font-size: 1.18rem;
+  font-weight: 740;
+  letter-spacing: -0.04em;
+}
+
+#keycloak-bg #kc-header-wrapper::before {
+  content: "";
+  flex: 0 0 2.35rem;
+  height: 2.35rem;
+  border-radius: 0.65rem;
+  background: var(--arcdos-primary) center / 1.25rem no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f6fff8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E");
+}
+
+#keycloak-bg .pf-v5-c-login__main {
+  overflow: hidden;
+  border: 1px solid var(--arcdos-border);
+  border-radius: 1rem;
+  background: var(--arcdos-surface);
+  color: var(--arcdos-text);
+  box-shadow: 0 12px 38px var(--arcdos-shadow);
+}
+
+#keycloak-bg #kc-page-title {
+  color: var(--arcdos-text);
+  font-family: inherit;
+  font-size: clamp(1.7rem, 6vw, 2.15rem);
+  font-weight: 740;
+  letter-spacing: -0.052em;
+  line-height: 1.07;
+}
+
+#keycloak-bg .pf-v5-c-login__main-footer-band {
+  background: var(--arcdos-panel);
+  color: var(--arcdos-muted);
+}
+
+#keycloak-bg a {
+  color: var(--arcdos-accent);
+}
+
+#keycloak-bg .pf-v5-c-form-control {
+  --pf-v5-c-form-control--BackgroundColor: var(--arcdos-panel);
+  --pf-v5-c-form-control--Color: var(--arcdos-text);
+  --pf-v5-c-form-control--BorderBottomColor: var(--arcdos-control-border);
+  border-radius: 0.48rem;
+}
+
+#keycloak-bg .pf-v5-c-button.pf-m-primary {
+  min-height: 2.7rem;
+  border-radius: 0.55rem;
+  background-color: var(--arcdos-primary);
+  color: #fff;
+  font-weight: 650;
+}
+
+#keycloak-bg .pf-v5-c-button.pf-m-primary:hover {
+  background-color: var(--arcdos-primary-hover);
+}
+
+#keycloak-bg :is(a, button, input, select):focus-visible {
+  outline: 2px solid var(--arcdos-accent);
+  outline-offset: 2px;
+}

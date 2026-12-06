@@ -29,6 +29,10 @@ SOURCES = (
     "deploy/compose.workspaces.yml",
     "deploy/compose.keycloak.yml",
     "deploy/keycloak/compose.yml",
+    "deploy/keycloak/compose.arcdos-theme.yml",
+    "deploy/keycloak/themes/arcdos/login/theme.properties",
+    "deploy/keycloak/themes/arcdos/login/messages/messages_en.properties",
+    "deploy/keycloak/themes/arcdos/login/resources/css/arcdos.css",
     "deploy/keycloak/.env.example",
     "deploy/workspaces.example.json",
     "docs/deployment/cloudflare-tunnel.md",
@@ -106,9 +110,13 @@ class ReleaseBundleTests(unittest.TestCase):
                 "LICENSE", "scripts/prepare-semantic-search.sh", "deploy/compose.tunnel.yml",
                 "deploy/compose.ai.yml", "deploy/compose.extract.yml", ".env.example", "VERSION", "RELEASE.json", "README.md",
                 "deploy/compose.workspaces.yml",
-    "deploy/compose.keycloak.yml",
-    "deploy/keycloak/compose.yml",
-    "deploy/keycloak/.env.example", "deploy/workspaces.example.json",
+                "deploy/compose.keycloak.yml",
+                "deploy/keycloak/compose.yml",
+                "deploy/keycloak/compose.arcdos-theme.yml",
+                "deploy/keycloak/themes/arcdos/login/theme.properties",
+                "deploy/keycloak/themes/arcdos/login/messages/messages_en.properties",
+                "deploy/keycloak/themes/arcdos/login/resources/css/arcdos.css",
+                "deploy/keycloak/.env.example", "deploy/workspaces.example.json",
                 *(relative for relative in SOURCES if relative.startswith("docs/")),
             })
             for member in members:
@@ -178,7 +186,8 @@ class ReleaseBundleTests(unittest.TestCase):
             encoding="utf-8",
         )
         result = subprocess.run(
-            ["docker", "compose", "config", "--format", "json"], cwd=project,
+            ["docker", "compose", "-f", "compose.yml", "-f", "compose.arcdos-theme.yml",
+             "config", "--format", "json"], cwd=project,
             env=self.environment, text=True, capture_output=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -187,6 +196,10 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertEqual(set(services), {"keycloak", "postgres"})
         self.assertEqual(services["keycloak"]["ports"][0]["host_ip"], "127.0.0.1")
         self.assertNotIn("ports", services["postgres"])
+        theme = services["keycloak"]["volumes"][0]
+        self.assertEqual(theme["source"], str((project / "themes/arcdos").resolve()))
+        self.assertEqual(theme["target"], "/opt/keycloak/themes/arcdos")
+        self.assertTrue(theme["read_only"])
         self.assertTrue(config["networks"]["database"]["internal"])
         self.assertEqual(services["postgres"]["volumes"][0]["type"], "volume")
 
