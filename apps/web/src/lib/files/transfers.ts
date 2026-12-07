@@ -5,6 +5,7 @@ import { withReplacement, type FileClient } from './client';
 
 const hashChunk = 1024 * 1024;
 const uploadChunk = 8 * 1024 * 1024;
+const concurrentUploads = 3;
 const browserDownloadLimit = 64 * 1024 * 1024;
 const rpcTimeout = 10_000;
 const commitTimeout = 120_000;
@@ -40,6 +41,7 @@ interface UploadTask {
   client: FileClient;
   file: File;
   parentId: string;
+  createOnly?: boolean;
   digest?: Uint8Array;
   uploadId?: string;
   readyToCommit?: boolean;
@@ -61,13 +63,25 @@ interface Job {
 
 type Progress = (status: TransferStatus, bytes: number, total?: number) => void;
 
+export function isActiveTransfer(job: TransferJob) {
+  return job.status !== 'completed' && job.status !== 'failed' && job.status !== 'canceled';
+}
+
 export function createTransferQueue(
   onChange: (jobs: readonly TransferJob[]) => void,
   onUpload: (entry: Entry) => void
 ) {
   const jobs = new Map<number, Job>();
   let serial = 0;
-  let active: Job | undefined;
+  const active = new Map<Job, UploadTask | DownloadTask>();
+  let uploadMetadata = Promise.resolve();
+
+  // Read the destination revision and use it before another queued upload can publish.
+  function withUploadMetadata<T>(operation: () => Promise<T>): Promise<T> {
+    const result = uploadMetadata.then(operation);
+    uploadMetadata = result.then(() => undefined, () => undefined);
+    return result;
+  }
 
   function publish() {
     const history = [...jobs.values()].filter(
@@ -103,6 +117,12 @@ export function createTransferQueue(
 
   function upload(client: FileClient, files: readonly File[], parentId: string) {
     for (const file of files) add({ kind: 'upload', client, file, parentId }, file.name, file.size);
+    publish();
+    pump();
+  }
+
+  function createFile(client: FileClient, name: string, parentId: string) {
+    add({ kind: 'upload', client, file: new File([], name), parentId, createOnly: true }, name, 0);
     publish();
     pump();
   }
@@ -152,14 +172,25 @@ export function createTransferQueue(
   }
 
   function pump() {
-    if (active) return;
-    const job = [...jobs.values()].find(({ view }) => view.status === 'queued');
-    if (!job?.task) return;
-    active = job;
-    const task = job.task;
-    const controller = new AbortController();
-    job.controller = controller;
-    void run(job, task, controller.signal);
+    const uploads = [...active.values()].filter((task) => task.kind === 'upload');
+    let downloading = active.size > uploads.length;
+    for (const job of jobs.values()) {
+      const { task } = job;
+      if (job.view.status !== 'queued' || !task || active.has(job)) continue;
+      if (task.kind === 'upload') {
+        if (uploads.length >= concurrentUploads || uploads.some((other) =>
+          other.client === task.client && other.parentId === task.parentId && other.file.name === task.file.name
+        )) continue;
+        uploads.push(task);
+      } else {
+        if (downloading) continue;
+        downloading = true;
+      }
+      const controller = new AbortController();
+      active.set(job, task);
+      job.controller = controller;
+      void run(job, task, controller.signal);
+    }
   }
 
   async function run(job: Job, task: UploadTask | DownloadTask, signal: AbortSignal) {
@@ -168,7 +199,7 @@ export function createTransferQueue(
         if (!job.cancelRequested) update(job, { status, bytes, total: total ?? job.view.total });
       };
       const entry = task.kind === 'upload'
-        ? await uploadFile(task, signal, progress)
+        ? await uploadFile(task, signal, progress, withUploadMetadata)
         : await downloadFile(task, job.view.name, signal, progress);
       if (job.cancelRequested) {
         await finishCancellation(job);
@@ -182,7 +213,7 @@ export function createTransferQueue(
       else update(job, { status: 'failed', message: transferError(error) });
     } finally {
       job.controller = undefined;
-      active = undefined;
+      active.delete(job);
       pump();
     }
   }
@@ -235,11 +266,17 @@ export function createTransferQueue(
     publish();
   }
 
-  return { upload, download, cancel, retry, dismiss, dispose };
+  return { upload, createFile, download, cancel, retry, dismiss, dispose };
 }
 
-async function uploadFile(task: UploadTask, signal: AbortSignal, progress: Progress): Promise<Entry> {
+async function uploadFile(
+  task: UploadTask, signal: AbortSignal, progress: Progress,
+  withUploadMetadata: <T>(operation: () => Promise<T>) => Promise<T>
+): Promise<Entry> {
   const { client, file, parentId } = task;
+  function replaceIfConfirmed<T>(operation: (revisions: string[]) => Promise<T>) {
+    return task.createOnly ? operation([]) : withReplacement(operation, signal);
+  }
   let initialOffset: number | undefined;
   if (!task.uploadId) {
     if (!task.digest) {
@@ -253,17 +290,20 @@ async function uploadFile(task: UploadTask, signal: AbortSignal, progress: Progr
       }
       task.digest = hash.digest();
     }
-    const revision = await parentRevision(client, parentId, signal);
-    signal.throwIfAborted();
-    // Keep the request alive on cancellation long enough to obtain the upload ID.
-    const { upload } = await withReplacement(([replaceRevision]) => client.transfers.beginUpload({
-      parentId,
-      name: file.name,
-      expectedParentRevision: revision,
-      sizeBytes: BigInt(file.size),
-      sha256: task.digest,
-      replaceRevision
-    }, { timeoutMs: rpcTimeout }), signal);
+    const { upload } = await withUploadMetadata(async () => {
+      signal.throwIfAborted();
+      const revision = await parentRevision(client, parentId, signal);
+      signal.throwIfAborted();
+      // Keep the request alive on cancellation long enough to obtain the upload ID.
+      return replaceIfConfirmed(([replaceRevision]) => client.transfers.beginUpload({
+        parentId,
+        name: file.name,
+        expectedParentRevision: revision,
+        sizeBytes: BigInt(file.size),
+        sha256: task.digest,
+        replaceRevision
+      }, { timeoutMs: rpcTimeout }));
+    });
     if (!upload?.uploadId) throw new Error('The server did not return an upload ID.');
     task.uploadId = upload.uploadId;
     initialOffset = uploadOffset(upload, task.uploadId, file.size);
@@ -300,22 +340,25 @@ async function uploadFile(task: UploadTask, signal: AbortSignal, progress: Progr
     task.readyToCommit = true;
   }
 
-  for (let attempt = 0; ; attempt++) {
-    const revision = await parentRevision(client, parentId, signal);
-    signal.throwIfAborted();
-    progress('committing', file.size, file.size);
-    try {
-      const { entry } = await withReplacement(([replaceRevision]) => client.transfers.commitUpload({
-        uploadId: task.uploadId,
-        expectedParentRevision: revision,
-        replaceRevision
-      }, { timeoutMs: commitTimeout }), signal);
-      if (!entry) throw new Error('The server did not return the published file.');
-      return entry;
-    } catch (error) {
-      if (attempt > 0 || ConnectError.from(error).code !== Code.Aborted) throw error;
+  return withUploadMetadata(async () => {
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      const revision = await parentRevision(client, parentId, signal);
+      signal.throwIfAborted();
+      progress('committing', file.size, file.size);
+      try {
+        const { entry } = await replaceIfConfirmed(([replaceRevision]) => client.transfers.commitUpload({
+          uploadId: task.uploadId,
+          expectedParentRevision: revision,
+          replaceRevision
+        }, { timeoutMs: commitTimeout }));
+        if (!entry) throw new Error('The server did not return the published file.');
+        return entry;
+      } catch (error) {
+        if (attempt > 0 || ConnectError.from(error).code !== Code.Aborted) throw error;
+      }
     }
-  }
+  });
 }
 
 async function sendChunk(client: FileClient, id: string, bytes: Blob, offset: number, signal: AbortSignal) {

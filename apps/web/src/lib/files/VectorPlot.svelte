@@ -7,7 +7,7 @@
   import type { ColorMode, Connection, Point } from './vector-map';
   import type { createVectorRenderer } from './vector-renderer';
 
-  let { label, points, colorMode = 'extension', connections, activePoint, activeNeighbors = [], autoRotate = false,
+  let { label, points, colorMode = 'extension', connections, activePoint, activeNeighbors = [], autoRotate = true,
     shown = true, status = $bindable<PlotStatus>('loading'), onHover, onSelect }: {
     label: string;
     points: Point[];

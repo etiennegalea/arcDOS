@@ -1,6 +1,6 @@
 import {
-  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LineBasicMaterial, LineSegments, Matrix4,
-  PerspectiveCamera, Points, PointsMaterial, Scene, Spherical, Vector3, Vector4, WebGLRenderer
+  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LineSegments, Matrix4,
+  PerspectiveCamera, Points, PointsMaterial, Quaternion, Scene, ShaderMaterial, Spherical, Vector3, Vector4, WebGLRenderer
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { colorGroup, groupColor, type ColorMode, type Connection, type Point } from './vector-map';
@@ -15,6 +15,8 @@ type CameraTransition = {
 };
 
 const rotationSpeed = 2 * Math.PI / 150;
+
+type GlintUniforms = { travel: { value: number }; glint: { value: number } };
 
 export function createVectorRenderer(
   canvas: HTMLCanvasElement,
@@ -37,19 +39,14 @@ export function createVectorRenderer(
   const marker = new Points(new BufferGeometry(), new PointsMaterial({
     map: ring, size: 22, sizeAttenuation: false, alphaTest: 0.25, depthTest: false, transparent: true
   }));
-  const links = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
-    color: '#b5cfff', transparent: true, opacity: 0.52, depthWrite: false
-  }));
-  const connections = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
-    color: '#b5cfff', transparent: true, opacity: 0.22, depthWrite: false
-  }));
+  const glintUniforms: GlintUniforms = { travel: { value: 0 }, glint: { value: 0 } };
+  const links = new LineSegments(strandGeometry(5), strandMaterial(0.52, glintUniforms));
+  const connections = new LineSegments(strandGeometry(0), strandMaterial(0.22, glintUniforms));
   const objects = [connections, cloud, links, marker];
   marker.frustumCulled = links.frustumCulled = false;
   connections.visible = false;
   const markerPosition = new Float32BufferAttribute(3, 3);
-  let linkPositions = new Float32BufferAttribute(30, 3);
   marker.geometry.setAttribute('position', markerPosition);
-  links.geometry.setAttribute('position', linkPositions);
   marker.geometry.setDrawRange(0, 0);
   links.geometry.setDrawRange(0, 0);
   connections.renderOrder = -1;
@@ -58,6 +55,7 @@ export function createVectorRenderer(
   scene.add(...objects);
   const viewProjection = new Matrix4();
   const clipPoint = new Vector4();
+  let lastOrientation: Quaternion | undefined;
   let points: Point[] = [];
   let connectedPairs: Connection[] | undefined;
   let pendingPick: PointerEvent | undefined;
@@ -90,7 +88,7 @@ export function createVectorRenderer(
         ).add(controls.target);
       }
     }
-    const rotating = autoRotate && !pointerInside && !interacting && !tween && points.length > 0;
+    const rotating = autoRotate && !reducedMotion.matches && !pointerInside && !interacting && !tween && points.length > 0;
     if (rotating && lastRotationFrame !== undefined) {
       const seconds = Math.min(0.05, (now - lastRotationFrame) / 1000);
       // Positive camera yaw gives the graph a clockwise turn when viewed from above.
@@ -99,6 +97,11 @@ export function createVectorRenderer(
     lastRotationFrame = rotating ? now : undefined;
     if (tween || rotating) requestRender();
     controls.update();
+    const turn = lastOrientation?.angleTo(camera.quaternion) ?? 0;
+    (lastOrientation ??= new Quaternion()).copy(camera.quaternion);
+    glintUniforms.glint.value = !reducedMotion.matches && turn > 0.00005 ? 1 : 0;
+    glintUniforms.travel.value = (glintUniforms.travel.value + turn * 8) % 1;
+    if (glintUniforms.glint.value) requestRender();
     renderer.render(scene, camera);
     if (pendingPick) {
       onHover(pick(pendingPick));
@@ -314,28 +317,26 @@ export function createVectorRenderer(
       links.visible = pairs !== undefined;
       connections.visible = Boolean(pairs?.length);
       if (pairs && connectedPairs !== pairs) {
-        const coordinates = new Float32Array(pairs.length * 6);
-        pairs.forEach(([source, target], index) => {
-          coordinates.set(source.position, index * 6);
-          coordinates.set(target.position, index * 6 + 3);
-        });
         connections.geometry.dispose();
-        connections.geometry = new BufferGeometry();
-        connections.geometry.setAttribute('position', new Float32BufferAttribute(coordinates, 3));
+        connections.geometry = strandGeometry(pairs.length);
+        const coordinates = connections.geometry.getAttribute('position');
+        pairs.forEach(([source, target], index) => {
+          coordinates.setXYZ(index * 2, ...source.position);
+          coordinates.setXYZ(index * 2 + 1, ...target.position);
+        });
         connectedPairs = pairs;
       }
       requestRender();
     },
     highlight(point: Point | undefined, neighbors: Point[]) {
-      if (neighbors.length * 2 > linkPositions.count) {
+      if (neighbors.length * 2 > links.geometry.getAttribute('position').count) {
         links.geometry.dispose();
-        links.geometry = new BufferGeometry();
-        linkPositions = new Float32BufferAttribute(neighbors.length * 6, 3);
-        links.geometry.setAttribute('position', linkPositions);
+        links.geometry = strandGeometry(neighbors.length);
       }
       marker.geometry.setDrawRange(0, point ? 1 : 0);
       links.geometry.setDrawRange(0, point ? neighbors.length * 2 : 0);
       if (point) {
+        const linkPositions = links.geometry.getAttribute('position');
         markerPosition.setXYZ(0, ...point.position);
         markerPosition.needsUpdate = true;
         neighbors.forEach((neighbor, index) => {
@@ -383,6 +384,48 @@ export function createVectorRenderer(
       renderer.forceContextLoss();
     }
   };
+}
+
+function strandGeometry(count: number) {
+  const along = new Float32Array(count * 4);
+  for (let index = 0; index < count; index += 1) {
+    const offset = (index * 0.61803398875 + 0.42) % 1;
+    along.set([0, offset, 1, offset], index * 4);
+  }
+  return new BufferGeometry()
+    .setAttribute('position', new Float32BufferAttribute(count * 6, 3))
+    .setAttribute('strand', new Float32BufferAttribute(along, 2));
+}
+
+function strandMaterial(opacity: number, glints: GlintUniforms) {
+  return new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { ...glints, ink: { value: new Color('#b5cfff') }, opacity: { value: opacity } },
+    vertexShader: /* glsl */`
+      attribute vec2 strand;
+      varying vec2 along;
+      void main() {
+        along = strand;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform vec3 ink;
+      uniform float opacity;
+      uniform float travel;
+      uniform float glint;
+      varying vec2 along;
+      void main() {
+        float distanceFromGlint = abs(fract(along.x + along.y - travel + 0.5) - 0.5);
+        float core = 1.0 - smoothstep(0.014, 0.060, distanceFromGlint);
+        float fringe = 1.0 - smoothstep(0.04, 0.18, distanceFromGlint);
+        float sparkle = glint * (0.78 * core + 0.18 * fringe);
+        gl_FragColor = vec4(mix(ink, vec3(1.0), sparkle), mix(opacity, 0.92, sparkle));
+        #include <colorspace_fragment>
+      }
+    `
+  });
 }
 
 function circleTexture(ring: boolean) {

@@ -9,7 +9,7 @@
   import { fileError, requireEntry, rpcOptions, withReplacement, type FileClient } from './client';
   import { Drive, locationFrom, viewEntries, type Section, type Sort } from './drive.svelte';
   import Entries from './Entries.svelte';
-  import EntryMenu, { type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
+  import EntryMenu, { type CanvasMenuTarget, type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
   import IndexingStatus from './IndexingStatus.svelte';
   import PaneResize from './PaneResize.svelte';
@@ -38,14 +38,14 @@
   ] as const;
 
   type Clipboard = { mode: 'move' | 'copy'; entries: Entry[] };
-  type Dialog = { kind: 'create' } | { kind: 'rename'; entry: Entry }
+  type Dialog = { kind: 'create-folder' | 'create-file' } | { kind: 'rename'; entry: Entry }
     | { kind: 'trash'; entries: Entry[] };
 
   let token = $state('');
   let filter = $state('');
   let searchOpen = $state(false);
   let vectorMapOpen = $state(false);
-  let entryMenu = $state.raw<EntryMenuTarget>();
+  let entryMenu = $state.raw<EntryMenuTarget | CanvasMenuTarget>();
   let sidebarWidth = $state<number>();
   let sidebarActualWidth = $state(0);
   let previewWidth = $state<number>();
@@ -90,7 +90,8 @@
   ));
   const selection = $derived([...selected].map((id) => lookup.get(id)).filter((entry): entry is Entry => Boolean(entry)));
   const writable = $derived(section === 'files' && drive.folder !== null && !operationBusy);
-  const dialogTitle = $derived(dialog?.kind === 'create' ? 'New folder'
+  const dialogTitle = $derived(dialog?.kind === 'create-folder' ? 'New folder'
+    : dialog?.kind === 'create-file' ? 'Create file'
     : dialog?.kind === 'rename' ? 'Rename item' : 'Move to trash');
   const pageOptions = $derived(sort === 'default' && section === 'recent' ? 'Recently opened' : 'Name A–Z');
   const sidebarMaximum = $derived(Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Math.round(windowWidth * 0.42))));
@@ -329,9 +330,15 @@
       dialogError = 'Enter a single file or folder name.';
       return;
     }
+    if (active.kind === 'create-file') {
+      if (!writable || !drive.client || !parent) return;
+      queue.createFile(drive.client, name, parent.entryId);
+      dialog = null;
+      return;
+    }
     let changed = 0;
     const done = await runOperation(async (client, signal) => {
-      if (active.kind === 'create' && parent) {
+      if (active.kind === 'create-folder' && parent) {
         await client.files.createDirectory({
           parentId: parent.entryId, name, expectedParentRevision: parent.revision
         }, rpcOptions(signal));
@@ -357,7 +364,7 @@
           }
         }
       }
-    }, active.kind === 'create' ? 'Folder created.' : active.kind === 'rename' ? 'Item renamed.' : 'Moved to trash.');
+    }, active.kind === 'create-folder' ? 'Folder created.' : active.kind === 'rename' ? 'Item renamed.' : 'Moved to trash.');
     if (done || changed > 0) {
       if (!done) warning = dialogError;
       dialog = null;
@@ -615,6 +622,9 @@
         <button class="drive-search-launch" type="button" aria-label="File map" title="File map" aria-haspopup="dialog" onclick={openVectorMap}>
           <Icon name="network" size={18} />
         </button>
+        {#if jobs.length}
+          <TransferPanel {jobs} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
+        {/if}
         <ThemeControl />
         {#if drive.session?.mode !== 'disabled'}
           <button class="drive-mobile-disconnect" type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
@@ -624,7 +634,7 @@
       </header>
 
       <div class="drive-body" style:--drive-preview-limit={`${previewMaximum}px`}>
-      <div class="drive-content" style:--drive-transfer-offset={preview && windowWidth > 630 ? `${previewActualWidth}px` : undefined}>
+      <div class="drive-content">
         {#if drive.authError}<p class="drive-gate-error" role="alert">{drive.authError}</p>{/if}
         <div class="drive-heading">
           <div>
@@ -634,9 +644,6 @@
           <div class="drive-create">
             {#if section === 'files'}
               <input type="file" multiple hidden bind:this={fileInput} onchange={uploadSelected} />
-              <button type="button" disabled={!writable} onclick={() => pickDialog({ kind: 'create' })}>
-                <Icon name="folder-plus" size={16} /> New folder
-              </button>
               <button class="drive-primary" type="button" disabled={!writable} onclick={() => fileInput?.click()}>
                 <Icon name="upload" size={16} /> Upload
               </button>
@@ -716,6 +723,7 @@
               onOpen={openEntry} onInspect={scheduleInspection}
               onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}
               onContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
+              onCanvasContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
               onSelect={selectEntry} onFavorite={(entry) => drive.toggleFavorite(entry)}
               onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} />
           {/if}
@@ -725,9 +733,6 @@
           <IndexingStatus client={drive.client} />
           <span class="drive-footer-details">{drive.total.toLocaleString()} {drive.total === 1n ? 'item' : 'items'}{selected.size ? ` (${selected.size} selected)` : ''}{!drive.totalKnown && drive.next ? ' loaded' : ''}</span>
         </footer>
-        {#if jobs.length}
-          <TransferPanel {jobs} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
-        {/if}
       </div>
       {#if preview}
         <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
@@ -746,7 +751,8 @@
     {/if}
     {#if entryMenu}
       {#key entryMenu}
-        <EntryMenu target={entryMenu} allowChanges={!operationBusy} onAction={runEntryAction}
+        <EntryMenu target={entryMenu} allowChanges={entryMenu.entry ? !operationBusy : writable} onAction={runEntryAction}
+          onCreate={(kind) => { if (writable) pickDialog({ kind }); }}
           onDismiss={() => { entryMenu = undefined; }} />
       {/key}
     {/if}
@@ -768,14 +774,15 @@
         {#if dialog.kind === 'trash'}
           <p>{dialog.entries.length === 1 ? `Move “${dialog.entries[0].name}” to trash?` : `Move ${dialog.entries.length} items to trash?`} Items are permanently deleted after 30 days. You can restore them before then.</p>
         {:else}
-          <label for="drive-entry-name">{dialog.kind === 'create' ? 'Folder name' : 'Name'}</label>
+          <label for="drive-entry-name">{dialog.kind === 'create-folder' ? 'Folder name' : dialog.kind === 'create-file' ? 'File name' : 'Name'}</label>
           <input id="drive-entry-name" type="text" bind:value={dialogName} maxlength="255" required disabled={operationBusy} />
         {/if}
         {#if dialogError}<p class="drive-gate-error" role="alert">{dialogError}</p>{/if}
         <div class="drive-dialog-actions">
           <button type="button" disabled={operationBusy} onclick={() => { dialog = null; }}>Cancel</button>
           <button type="submit" class:drive-danger={dialog.kind === 'trash'} class="drive-primary" disabled={operationBusy}>
-            {operationBusy ? 'Working…' : dialog.kind === 'create' ? 'Create folder' : dialog.kind === 'rename' ? 'Save name' : 'Move to trash'}
+            {operationBusy ? 'Working…' : dialog.kind === 'create-folder' ? 'Create folder'
+              : dialog.kind === 'create-file' ? 'Create file' : dialog.kind === 'rename' ? 'Save name' : 'Move to trash'}
           </button>
         </div>
       </form>

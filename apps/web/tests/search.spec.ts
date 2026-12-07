@@ -67,6 +67,7 @@ async function openSearch(page: Page) {
 test.describe('workspace file map', () => {
   test('loads all pages, renders an orbitable graph, colors files, and opens a selection', async ({ page, baseURL }) => {
     if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await mockWorkspace(page, baseURL);
     const text = { entry: file, path: `${folder.name}/${file.name}`, tags: ['review', '2026'],
       position: { space: VectorSpace.TEXT, modelId: 'text', x: -0.5, y: 0.6, z: 0.3 } };
@@ -98,6 +99,12 @@ test.describe('workspace file map', () => {
     const paint = () => page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     }));
+    const rotate = map.getByRole('button', { name: 'Auto-rotate' });
+    await expect(rotate).toHaveAttribute('aria-pressed', 'true');
+    await expect(rotate).toHaveText('');
+    await rotate.click();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await paint();
     const before = await snapshot();
     const connections = map.getByRole('button', { name: 'Connections' });
     await expect(connections).toHaveAttribute('aria-pressed', 'true');
@@ -121,11 +128,25 @@ test.describe('workspace file map', () => {
     await reset.click();
     await expect.poll(snapshot).toBe(before);
 
-    const rotate = map.getByRole('button', { name: 'Auto-rotate' });
     await expect(rotate).toHaveAttribute('aria-pressed', 'false');
     await rotate.click();
     await expect(rotate).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(snapshot).not.toBe(before);
+    await expect.poll(async () => page.evaluate(async (png) => {
+      const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const crop = new OffscreenCanvas(bitmap.width, Math.floor(bitmap.height * 0.8));
+      const context = crop.getContext('2d')!;
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const pixels = context.getImageData(0, 0, crop.width, crop.height).data;
+      for (let index = 0; index < pixels.length; index += 4) {
+        const [red, green, blue] = [pixels[index], pixels[index + 1], pixels[index + 2]];
+        const dimmest = Math.min(red, green, blue);
+        if (dimmest > 175 && Math.max(red, green, blue) - dimmest < 35) return true;
+      }
+      return false;
+    }, (await canvas.screenshot()).toString('base64'))).toBe(true);
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 24);
     await paint();
     const paused = await snapshot();
@@ -152,6 +173,10 @@ test.describe('workspace file map', () => {
     const legend = map.getByRole('list', { name: 'Color legend' });
     await expect(legend.getByText('.txt', { exact: true })).toBeVisible();
     await expect(map.getByText('Drag to orbit', { exact: false })).toHaveCount(0);
+    await map.getByLabel('Color by').selectOption({ label: 'File type' });
+    await expect(legend.getByText('Documents', { exact: true })).toBeVisible();
+    await expect(legend.getByText('Archives', { exact: true })).toBeVisible();
+    await expect(legend.getByText('Images', { exact: true })).toBeVisible();
     await map.getByLabel('Color by').selectOption({ label: 'Tag' });
     await expect(legend.getByText('review', { exact: true })).toBeVisible();
     await expect(legend.getByText('Untagged', { exact: true })).toBeVisible();
@@ -197,6 +222,7 @@ test.describe('workspace file map', () => {
 
 test('shows an interactive 3D search graph and syncs it with scrollable results', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await mockWorkspace(page, baseURL);
   const image = { ...file, entryId: 'image-fixture', name: 'sailboat.webp' };
   const otherImage = { ...file, entryId: 'new-image-fixture', name: 'harbor.png' };
@@ -241,6 +267,16 @@ test('shows an interactive 3D search graph and syncs it with scrollable results'
   await expect(legend.getByText('.webp', { exact: true })).toBeVisible();
   await expect(legend.getByText('.txt', { exact: true })).toBeVisible();
   await expect(canvas).toHaveCSS('opacity', '1');
+  const rotation = graph.getByRole('button', { name: 'Auto-rotate' });
+  await expect(rotation).toHaveText('');
+  await expect(rotation).toHaveAttribute('aria-pressed', 'true');
+  await rotation.click();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await graph.getByLabel('Color by').selectOption({ label: 'File type' });
+  await expect(legend.getByText('Documents', { exact: true })).toBeVisible();
+  await expect(legend.getByText('Images', { exact: true })).toBeVisible();
+  await graph.getByLabel('Color by').selectOption({ label: 'File extension' });
+  await expect(legend.getByText('.webp', { exact: true })).toBeVisible();
   const snapshot = async () => createHash('sha256').update(await canvas.screenshot()).digest('hex');
   const initial = await snapshot();
   const connections = graph.getByRole('button', { name: 'Connections' });
@@ -248,7 +284,6 @@ test('shows an interactive 3D search graph and syncs it with scrollable results'
   await expect.poll(snapshot).not.toBe(initial);
   await connections.click();
   await expect.poll(snapshot).toBe(initial);
-  const rotation = graph.getByRole('button', { name: 'Auto-rotate' });
   await rotation.click();
   await expect.poll(snapshot).not.toBe(initial);
   await rotation.click();

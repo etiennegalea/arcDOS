@@ -8,6 +8,7 @@
   import EntryMenu, { type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
   import SearchGraph from './SearchGraph.svelte';
+  import { searchableFileTypes } from './file-types';
 
   let { client, folderId, semanticEnabled = $bindable(true), allowChanges, onAction, onOpen, onClose, onOpenMap }: {
     client: FileClient;
@@ -24,11 +25,7 @@
     { id: 'all', label: 'All types', extensions: [] },
     { id: 'folders', label: 'Folders', extensions: [] },
     { id: 'files', label: 'Files', extensions: [] },
-    { id: 'documents', label: 'Docs', extensions: 'pdf doc docx odt rtf txt md xls xlsx ods csv tsv ppt pptx odp'.split(' ') },
-    { id: 'images', label: 'Images', extensions: 'avif bmp gif heic ico jpeg jpg png svg tif tiff webp'.split(' ') },
-    { id: 'audio', label: 'Audio', extensions: 'aac aiff flac m4a mp3 oga ogg opus wav'.split(' ') },
-    { id: 'video', label: 'Video', extensions: 'avi m4v mkv mov mp4 mpeg mpg ogv webm'.split(' ') },
-    { id: 'code', label: 'Code', extensions: 'c cpp cs css go h html java js json jsx kotlin kt mjs php py rb rs sh sql svelte swift toml ts tsx xml yaml yml'.split(' ') }
+    ...searchableFileTypes
   ] as const;
 
   let modal: HTMLDialogElement;

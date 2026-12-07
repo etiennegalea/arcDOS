@@ -2,7 +2,7 @@
   import { tick, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
-  import type { EntryMenuTarget } from './EntryMenu.svelte';
+  import type { CanvasMenuTarget, EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
 
   type ThumbnailLoader = (entry: Entry, signal: AbortSignal) => Promise<Blob | null>;
@@ -15,6 +15,7 @@
     onInspect?: (entry: Entry) => void;
     onSelectionChange?: (ids: ReadonlySet<string>, anchor?: string) => void;
     onContext?: (target: EntryMenuTarget) => void;
+    onCanvasContext?: (target: CanvasMenuTarget) => void;
     onSelect: (entry: Entry, event: MouseEvent | KeyboardEvent) => void;
     onFavorite: (entry: Entry) => void;
     onMoveDrop: (target: Entry, ids: string[]) => void;
@@ -31,7 +32,7 @@
   let {
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
-    readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange, onContext
+    readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange, onContext, onCanvasContext
   }: Props = $props();
 
   const OVERSCAN = 4;
@@ -217,6 +218,18 @@
     if (!onContext || !anchor) return;
     event.preventDefault();
     onContext({ entry, anchor, point: { x: event.clientX, y: event.clientY } });
+  }
+
+  function canvasContextMenu(event: MouseEvent | KeyboardEvent) {
+    if (readOnly || !onCanvasContext || event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest('[data-entry-index]')) return;
+    if (event instanceof KeyboardEvent && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    event.preventDefault();
+    const bounds = viewport.getBoundingClientRect();
+    const point = event instanceof MouseEvent
+      ? { x: event.clientX, y: event.clientY }
+      : { x: bounds.left + 4, y: bounds.top + 4 };
+    onCanvasContext({ anchor: viewport, point });
   }
 
   async function navigateKey(index: number, entry: Entry, event: KeyboardEvent & { currentTarget: HTMLButtonElement }) {
@@ -407,12 +420,15 @@
     </div>
   {/if}
 
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The scrollable canvas is the keyboard anchor for its context menu.) -->
   <div
     class="entry-viewport"
     class:drop-zone={dropId === ''}
     class:selecting={marquee !== null}
     role="region"
     aria-label="File entries"
+    tabindex={onCanvasContext && !readOnly ? 0 : undefined}
+    aria-keyshortcuts={onCanvasContext && !readOnly ? 'Shift+F10 ContextMenu' : undefined}
     bind:this={viewport}
     bind:clientHeight={viewportHeight}
     bind:clientWidth={viewportWidth}
@@ -425,6 +441,8 @@
     onpointerup={finishSelection}
     onpointercancel={stopSelection}
     onlostpointercapture={stopSelection}
+    oncontextmenu={canvasContextMenu}
+    onkeydown={canvasContextMenu}
   >
     <div class="entry-space" style:height={`${rows * rowHeight}px`}>
       {#if marquee}
@@ -545,6 +563,7 @@
     scrollbar-gutter: stable;
     overscroll-behavior: contain;
   }
+  .entry-viewport:focus-visible { outline: 2px solid var(--drive-accent); outline-offset: -2px; }
 
   .entry-viewport.drop-zone {
     background: var(--drive-selected, #e8f2eb);

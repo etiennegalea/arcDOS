@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { TransferJob, TransferStatus } from './transfers';
+  import Icon from './Icon.svelte';
+  import { isActiveTransfer, type TransferJob, type TransferStatus } from './transfers';
 
   interface Props {
     jobs: readonly TransferJob[];
@@ -9,9 +10,26 @@
   }
 
   let { jobs, onCancel, onRetry, onDismiss }: Props = $props();
-  let collapsed = $state(false);
-  let current = $derived(jobs.filter((job) => !['completed', 'failed', 'canceled'].includes(job.status)).length);
-  let failed = $derived(jobs.filter((job) => job.status === 'failed').length);
+  let expanded = $state(false);
+  let trigger = $state<HTMLButtonElement>();
+  let active = $derived(jobs.filter(isActiveTransfer));
+  let interrupted = $derived(jobs.filter((job) => job.status === 'failed'));
+  let history = $derived(jobs.filter((job) => job.status === 'completed' || job.status === 'canceled').reverse());
+  let failed = $derived(interrupted.length);
+  let completed = $derived(history.filter((job) => job.status === 'completed').length);
+  let summary = $derived(active.length ? `${active.length} active` : failed ? `${failed} interrupted`
+    : completed ? `${completed} complete` : 'Canceled');
+  let total = $derived(active.reduce((sum, job) => sum + job.total, 0));
+  let transferred = $derived(active.reduce((sum, job) =>
+    sum + (job.status === 'queued' || job.status === 'hashing' ? 0 : Math.min(job.bytes, job.total)), 0));
+  let overall = $derived(total ? Math.floor(transferred / total * 100) : completed && !active.length && !failed ? 100 : 0);
+
+  function minimize(event: KeyboardEvent) {
+    if (!expanded || event.key !== 'Escape') return;
+    event.preventDefault();
+    expanded = false;
+    trigger?.focus();
+  }
 
   const labels: Record<TransferStatus, string> = {
     queued: 'Queued',
@@ -37,77 +55,75 @@
 </script>
 
 {#if jobs.length}
-  <section class="transfers" aria-label="Transfers">
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape minimizes the panel from any focused transfer control.) -->
+  <section class="transfers" aria-label="Transfers" onkeydown={minimize}>
     <button
       type="button"
-      class="panel-header"
-      aria-expanded={!collapsed}
+      class="transfer-toggle"
+      bind:this={trigger}
+      aria-label={`Transfers, ${summary}${active.length && failed ? `, ${failed} interrupted` : ''}${total ? `, ${overall}% of active bytes transferred` : ''}`}
+      title={expanded ? 'Minimize transfers' : 'Expand transfers'}
+      aria-expanded={expanded}
       aria-controls="transfer-jobs"
-      onclick={() => { collapsed = !collapsed; }}
+      onclick={() => { expanded = !expanded; }}
     >
-      <span class="panel-title">Transfers</span>
-      <span class="summary">{current} active{failed ? `, ${failed} interrupted` : ''}</span>
-      <svg class:rotated={collapsed} width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
+      <Icon name="download" size={15} />
+      <span class="indicator">
+        <span class="summary">{summary}</span>
+        <span class="track" class:interrupted={!!failed} aria-hidden="true">
+          <span style:width={`${overall}%`}></span>
+        </span>
+      </span>
+      <span class:rotated={expanded}><Icon name="chevron-down" size={12} /></span>
     </button>
-    <ul id="transfer-jobs" hidden={collapsed}>
-      {#each jobs as job (job.id)}
-        <li>
-          <div class="job-title">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              {#if job.direction === 'upload'}
-                <path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
-              {:else}
-                <path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
-              {/if}
-            </svg>
-            <strong title={job.name}>{job.name}</strong>
-            <span class="phase" class:failed={job.status === 'failed'} aria-live="polite">
-              {labels[job.status]}
-            </span>
-          </div>
-          {#if isProgress(job)}
-            <div class="job-progress">
-              <progress aria-label={`${labels[job.status]} ${job.name}`} max="100" value={percentage(job)}></progress>
-              <span aria-hidden="true">{percentage(job)}%</span>
+    <div class="transfer-details" id="transfer-jobs" hidden={!expanded}>
+      <div class="panel-heading">
+        <strong>Transfers</strong>
+        <span>{summary}{active.length && failed ? `, ${failed} interrupted` : ''}</span>
+      </div>
+      <ul>
+        {#each [...active, ...interrupted, ...history] as job (job.id)}
+          <li>
+            <div class="job-title">
+              <Icon name={job.direction} size={16} />
+              <strong title={job.name}>{job.name}</strong>
+              <span class="phase" class:failed={job.status === 'failed'} aria-live="polite">
+                {labels[job.status]}
+              </span>
             </div>
-          {/if}
-          {#if job.message}
-            <p>{job.message}</p>
-          {/if}
-          {#if job.canRetry || job.canCancel || job.canDismiss}
-            <div class="job-actions">
-              {#if job.canRetry}
-                <button type="button" aria-label={`Retry ${job.name}`} onclick={() => onRetry(job.id)}>Retry</button>
-              {/if}
-              {#if job.canCancel}
-                <button type="button" aria-label={`Cancel ${job.name}`} onclick={() => onCancel(job.id)}>Cancel</button>
-              {/if}
-              {#if job.canDismiss}
-                <button type="button" aria-label={`Dismiss ${job.name}`} onclick={() => onDismiss(job.id)}>Dismiss</button>
-              {/if}
-            </div>
-          {/if}
-        </li>
-      {/each}
-    </ul>
+            {#if isProgress(job)}
+              <div class="job-progress">
+                <progress aria-label={`${labels[job.status]} ${job.name}`} max="100" value={percentage(job)}></progress>
+                <span aria-hidden="true">{percentage(job)}%</span>
+              </div>
+            {/if}
+            {#if job.message}
+              <p>{job.message}</p>
+            {/if}
+            {#if job.canRetry || job.canCancel || job.canDismiss}
+              <div class="job-actions">
+                {#if job.canRetry}
+                  <button type="button" aria-label={`Retry ${job.name}`} onclick={() => onRetry(job.id)}>Retry</button>
+                {/if}
+                {#if job.canCancel}
+                  <button type="button" aria-label={`Cancel ${job.name}`} onclick={() => onCancel(job.id)}>Cancel</button>
+                {/if}
+                {#if job.canDismiss}
+                  <button type="button" aria-label={`Dismiss ${job.name}`} onclick={() => onDismiss(job.id)}>Dismiss</button>
+                {/if}
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </div>
   </section>
 {/if}
 
 <style>
   .transfers {
-    position: fixed;
-    z-index: 5;
-    inset-block-end: 1rem;
-    inset-inline-end: calc(1rem + var(--drive-transfer-offset, 0px));
-    width: min(24rem, calc(100vw - var(--drive-transfer-offset, 0px) - 2rem));
-    overflow: hidden;
-    border: 1px solid var(--drive-border, #dbe1db);
-    border-radius: .75rem;
-    color: var(--drive-text, #24332a);
-    background: var(--drive-surface, #fff);
-    box-shadow: 0 .6rem 2rem var(--drive-shadow, #1a38252a);
+    position: relative;
+    flex: none;
   }
 
   button {
@@ -120,33 +136,77 @@
     outline-offset: -2px;
   }
 
-  .panel-header {
+  .transfer-toggle {
     display: flex;
     align-items: center;
-    gap: .55rem;
-    width: 100%;
-    min-height: 2.75rem;
-    padding: .55rem .8rem;
-    border: 0;
+    gap: .35rem;
+    min-height: 2rem;
+    padding: .18rem .45rem;
+    border: 1px solid var(--drive-border);
+    border-radius: .48rem;
     color: inherit;
     text-align: start;
-    background: var(--drive-hover, #edf4ee);
+    background: var(--drive-panel);
   }
 
-  .panel-title {
-    font-weight: 650;
+  .transfer-toggle:hover { background: var(--drive-hover); }
+  .transfer-toggle > span:last-child { display: flex; }
+
+  .indicator {
+    display: grid;
+    gap: .13rem;
+    width: 5.3rem;
   }
 
   .summary {
-    flex: 1;
-    color: var(--drive-muted, #516458);
+    overflow: hidden;
+    color: var(--drive-muted);
+    font-size: .68rem;
+    line-height: 1.1;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .track {
+    height: .25rem;
+    overflow: hidden;
+    border-radius: 1rem;
+    background: var(--drive-border);
+  }
+
+  .track > span {
+    display: block;
+    height: 100%;
+    background: var(--drive-accent);
+  }
+
+  .track.interrupted {
+    background: var(--drive-error);
+  }
+
+  .transfer-details {
+    position: absolute;
+    z-index: 7;
+    inset: calc(100% + .45rem) 0 auto auto;
+    width: min(24rem, calc(100vw - 1.5rem));
+    overflow: hidden;
+    border: 1px solid var(--drive-border);
+    border-radius: .65rem;
+    background: var(--drive-panel);
+    box-shadow: 0 .6rem 2rem var(--drive-shadow);
+  }
+
+  .panel-heading {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    padding: .6rem .8rem;
+    border-bottom: 1px solid var(--drive-border);
+    color: var(--drive-muted);
     font-size: .75rem;
   }
 
-  svg {
-    flex: none;
-  }
-
+  .panel-heading strong { color: var(--drive-text); }
   .rotated {
     transform: rotate(180deg);
   }
@@ -220,5 +280,11 @@
     color: var(--drive-text, #24332a);
     background: var(--drive-surface, #fff);
     font-size: .75rem;
+  }
+
+  @media (max-width: 630px) {
+    .transfers { position: static; }
+    .transfer-details { inset: calc(100% + .3rem) .75rem auto auto; }
+    .indicator { width: 3.65rem; }
   }
 </style>

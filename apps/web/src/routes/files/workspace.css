@@ -178,6 +178,7 @@
 .drive-bin-notice { margin: 0.6rem 0; padding: 0.55rem 0.7rem; border-radius: 0.4rem; background: var(--drive-bg); color: var(--drive-muted); }
 .drive-main { background: var(--drive-surface); }
 .drive-top {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.9rem;

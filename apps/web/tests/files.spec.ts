@@ -16,11 +16,15 @@ async function connect(page: Page, fromStatus = false) {
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
   }
   await expect(page.getByRole('heading', { name: 'My files', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'New folder' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
 }
 
 async function createFolder(page: Page, name: string) {
-  await page.getByRole('button', { name: 'New folder' }).click();
+  const canvas = page.getByRole('region', { name: 'File entries' });
+  const bounds = await canvas.boundingBox();
+  if (!bounds) throw new Error('The file canvas is missing');
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height - 8, { button: 'right' });
+  await page.getByRole('menuitem', { name: 'New folder' }).click();
   const dialog = page.getByRole('dialog', { name: 'New folder' });
   await dialog.getByLabel('Folder name').fill(name);
   await dialog.getByRole('button', { name: 'Create folder' }).click();
@@ -48,9 +52,18 @@ test.describe('file manager against synthetic storage', () => {
     await page.goForward();
     await expect(page.getByRole('heading', { name: folder })).toBeVisible();
 
-    await page.locator('input[type="file"]').setInputFiles({
-      name: 'hello.txt', mimeType: 'text/plain', buffer: Buffer.from('ArcDOS browser fixture')
-    });
+    await page.getByRole('region', { name: 'File entries' }).click({ button: 'right', position: { x: 20, y: 80 } });
+    await page.getByRole('menuitem', { name: 'Create file' }).click();
+    const createFile = page.getByRole('dialog', { name: 'Create file' });
+    await createFile.getByLabel('File name').fill('empty.txt');
+    await createFile.getByRole('button', { name: 'Create file' }).click();
+    await expect(page.getByRole('button', { name: 'empty.txt', exact: true })).toBeVisible();
+
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: 'hello.txt', mimeType: 'text/plain', buffer: Buffer.from('ArcDOS browser fixture') },
+      { name: 'second.txt', mimeType: 'text/plain', buffer: Buffer.from('Another browser fixture') }
+    ]);
+    await expect(page.getByRole('button', { name: 'second.txt', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'hello.txt', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'hello.txt', exact: true }).click();
     const preview = page.getByRole('complementary', { name: 'hello.txt' });
@@ -96,6 +109,14 @@ test.describe('file manager against synthetic storage', () => {
     await openFolder(page, 'Destination');
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
+    const transfers = page.getByRole('button', { name: /^Transfers,/ });
+    await transfers.click();
+    const details = page.locator('#transfer-jobs');
+    await expect(details).toBeVisible();
+    const bounds = await details.boundingBox();
+    expect(bounds?.x).toBeGreaterThanOrEqual(0);
+    expect(bounds && bounds.x + bounds.width).toBeLessThanOrEqual(390);
+    await transfers.click();
     await page.getByRole('button', { name: 'Grid view' }).click();
     await expect(page.getByRole('button', { name: 'Grid view' })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('searchbox', { name: 'Filter files' }).fill('nothing matches this');
@@ -136,7 +157,7 @@ test.describe('file manager against synthetic storage', () => {
     const cancel = page.waitForEvent('dialog').then((dialog) => dialog.dismiss());
     await upload('declined fixture');
     await cancel;
-    await expect(page.getByText('Canceled', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Transfers, Canceled' })).toBeVisible();
     await item.click();
     await expect(preview.getByLabel('File contents')).toHaveText('original fixture');
     await preview.getByRole('button', { name: 'Close preview' }).click();
@@ -147,7 +168,7 @@ test.describe('file manager against synthetic storage', () => {
     });
     await upload('replacement fixture');
     await confirm;
-    await expect(page.getByText('Complete', { exact: true }).last()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Transfers, 1 complete' })).toBeVisible();
     await item.dblclick();
     await expect(openedFile.getByLabel('File contents')).toHaveText('replacement fixture');
     await openedFile.getByRole('button', { name: 'Close preview' }).click();

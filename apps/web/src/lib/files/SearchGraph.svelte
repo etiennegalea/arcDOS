@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { SearchHit, SearchLink } from '../gen/arcdos/search/v1/search_pb';
+  import Icon from './Icon.svelte';
   import VectorLegend from './VectorLegend.svelte';
   import VectorPlot, { type PlotStatus } from './VectorPlot.svelte';
-  import { layoutFiles, type Connection } from './vector-map';
+  import { colorModes, layoutFiles, type ColorMode, type Connection } from './vector-map';
 
   let { hits, links, activeId, onHover, onOpen }: {
     hits: SearchHit[];
@@ -15,7 +16,8 @@
   let plot: ReturnType<typeof VectorPlot>;
   let plotStatus = $state<PlotStatus>('loading');
   let showConnections = $state(true);
-  let autoRotate = $state(false);
+  let autoRotate = $state(true);
+  let colorMode = $state<ColorMode>('extension');
 
   const points = $derived(layoutFiles(hits.filter((hit) => hit.position && hit.entry)));
   const pointsById = $derived(new Map(points.map((point) => [point.id, point])));
@@ -38,20 +40,23 @@
 <figure aria-label="Embedding graph">
   <figcaption>
     <strong>Related results</strong>
+    <select aria-label="Color by" bind:value={colorMode}>
+      {#each colorModes as mode (mode.id)}<option value={mode.id}>{mode.label}</option>{/each}
+    </select>
     {#if connections.length}
       <button type="button" aria-pressed={showConnections} disabled={!ready}
         onclick={() => { showConnections = !showConnections; }}>Connections</button>
     {/if}
-    <button type="button" aria-pressed={autoRotate} disabled={!ready}
-      onclick={() => { autoRotate = !autoRotate; }}>Auto-rotate</button>
+    <button class="rotate" type="button" aria-label="Auto-rotate" aria-pressed={autoRotate} disabled={!ready}
+      title="Auto-rotate" onclick={() => { autoRotate = !autoRotate; }}><Icon name="auto-rotate" size={15} /></button>
     <button type="button" disabled={!ready} onclick={() => plot?.reset()}>Reset view</button>
   </figcaption>
   <div class="plot">
     <VectorPlot bind:this={plot} bind:status={plotStatus} label="Interactive three-dimensional search result graph"
-      {points} {autoRotate} connections={showConnections ? connections : undefined} {activePoint} {activeNeighbors}
+      {points} {colorMode} {autoRotate} connections={showConnections ? connections : undefined} {activePoint} {activeNeighbors}
       {onHover} onSelect={openPoint} />
     {#if ready}
-      <VectorLegend {points} />
+      <VectorLegend {points} mode={colorMode} />
     {:else}
       <p role="status">{plotStatus === 'unavailable' ? '3D rendering is unavailable in this browser.' : 'Starting 3D view…'}</p>
     {/if}
@@ -63,7 +68,8 @@
   figure { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0; overflow: hidden; border: 1px solid var(--drive-border); border-radius: 0.55rem; background: var(--drive-bg); }
   figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; padding: 0.42rem 0.55rem; font-size: 0.76rem; }
   figcaption strong { margin-inline-end: auto; }
-  button { padding: 0.18rem 0.36rem; border: 1px solid var(--drive-border); border-radius: 0.35rem; background: var(--drive-panel); color: var(--drive-text); font: inherit; }
+  button, select { padding: 0.18rem 0.36rem; border: 1px solid var(--drive-border); border-radius: 0.35rem; background: var(--drive-panel); color: var(--drive-text); font: inherit; }
+  .rotate { display: inline-grid; place-items: center; }
   button:hover:enabled { background: var(--drive-hover); }
   button[aria-pressed='true'] { border-color: var(--drive-accent); background: var(--drive-selected); }
   button:disabled { opacity: 0.5; }

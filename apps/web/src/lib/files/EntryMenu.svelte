@@ -2,21 +2,23 @@
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
 
   export type EntryAction = 'preview' | 'rename' | 'trash';
-  export type EntryMenuTarget = {
-    entry: Entry;
-    anchor: HTMLButtonElement;
+  type MenuAnchor = {
+    anchor: HTMLElement;
     point?: { x: number; y: number };
   };
+  export type EntryMenuTarget = MenuAnchor & { entry: Entry };
+  export type CanvasMenuTarget = MenuAnchor & { entry?: never };
 </script>
 
 <script lang="ts">
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
 
-  let { target, allowChanges, onAction, onDismiss }: {
-    target: EntryMenuTarget;
+  let { target, allowChanges, onAction, onCreate, onDismiss }: {
+    target: EntryMenuTarget | CanvasMenuTarget;
     allowChanges: boolean;
     onAction: (action: EntryAction, entry: Entry) => void;
+    onCreate?: (kind: 'create-folder' | 'create-file') => void;
     onDismiss: () => void;
   } = $props();
 
@@ -34,13 +36,19 @@
 
   function choose(action: EntryAction) {
     menu.hidePopover();
-    onAction(action, target.entry);
+    if (target.entry) onAction(action, target.entry);
+  }
+
+  function create(kind: 'create-folder' | 'create-file') {
+    menu.hidePopover();
+    onCreate?.(kind);
   }
 
   function navigate(event: KeyboardEvent) {
     if (event.key === 'Escape' || event.key === 'Tab') {
       if (event.key === 'Escape') event.preventDefault();
       menu.hidePopover();
+      if (event.key === 'Escape') target.anchor.focus({ preventScroll: true });
       return;
     }
     const items = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
@@ -58,13 +66,21 @@
   }
 </script>
 
-<div class="entry-menu" popover="auto" bind:this={menu} role="menu" tabindex="-1" aria-label={`Actions for ${target.entry.name}`}
+<div class="entry-menu" popover="auto" bind:this={menu} role="menu" tabindex="-1"
+  aria-label={target.entry ? `Actions for ${target.entry.name}` : 'Folder actions'}
   onkeydown={navigate} ontoggle={(event) => { if (event.newState === 'closed') onDismiss(); }}>
-  <button type="button" role="menuitem" tabindex="-1" onclick={() => choose('preview')}><Icon name="eye" size={16} /> Preview</button>
-  <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges || target.entry.trashed}
-    onclick={() => choose('rename')}><Icon name="rename" size={16} /> Rename</button>
-  <button type="button" role="menuitem" tabindex="-1" class="delete" disabled={!allowChanges || target.entry.trashed}
-    onclick={() => choose('trash')}><Icon name="trash" size={16} /> Delete</button>
+  {#if target.entry}
+    <button type="button" role="menuitem" tabindex="-1" onclick={() => choose('preview')}><Icon name="eye" size={16} /> Preview</button>
+    <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges || target.entry.trashed}
+      onclick={() => choose('rename')}><Icon name="rename" size={16} /> Rename</button>
+    <button type="button" role="menuitem" tabindex="-1" class="delete" disabled={!allowChanges || target.entry.trashed}
+      onclick={() => choose('trash')}><Icon name="trash" size={16} /> Delete</button>
+  {:else}
+    <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
+      onclick={() => create('create-folder')}><Icon name="folder-plus" size={16} /> New folder</button>
+    <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
+      onclick={() => create('create-file')}><Icon name="file" size={16} /> Create file</button>
+  {/if}
 </div>
 
 <style>

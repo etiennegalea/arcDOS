@@ -1,6 +1,12 @@
 import { VectorSpace, type VectorFile } from '../gen/arcdos/search/v1/search_pb';
+import { fileType } from './file-types';
 
-export type ColorMode = 'extension' | 'tag';
+export const colorModes = [
+  { id: 'extension', label: 'File extension' },
+  { id: 'type', label: 'File type' },
+  { id: 'tag', label: 'Tag' }
+] as const;
+export type ColorMode = (typeof colorModes)[number]['id'];
 type VectorEntry = Pick<VectorFile, 'entry' | 'path' | 'tags' | 'position'>;
 export type Point = {
   file: VectorEntry;
@@ -17,7 +23,8 @@ export function colorGroup(file: VectorEntry, mode: ColorMode): string {
   if (mode === 'tag') return file.tags[0] ?? '';
   const name = file.entry?.name ?? '';
   const dot = name.lastIndexOf('.');
-  return dot > 0 && dot < name.length - 1 ? name.slice(dot).toLowerCase() : '';
+  const extension = dot > 0 && dot < name.length - 1 ? name.slice(dot).toLowerCase() : '';
+  return mode === 'type' ? fileType(extension.slice(1)) : extension;
 }
 
 export const colorLabel = (group: string, mode: ColorMode) => group || (mode === 'tag' ? 'Untagged' : 'No extension');

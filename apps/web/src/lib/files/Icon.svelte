@@ -32,6 +32,7 @@
     check: 'm5 12 4 4L19 6',
     close: 'm6 6 12 12M18 6 6 18',
     refresh: 'M20 8a8 8 0 1 0 0 8M20 4v4h-4',
+    'auto-rotate': 'M20 4v5h-5m5 0a8 8 0 1 0 0 6M10 9l5 3-5 3z',
     back: 'm10 6-6 6 6 6M4 12h16',
     forward: 'm14 6 6 6-6 6M20 12H4',
     up: 'm6 10 6-6 6 6M12 4v16',

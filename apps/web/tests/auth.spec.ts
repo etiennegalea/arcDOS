@@ -1,8 +1,9 @@
-import { create, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
+import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
 import { expect, test, type Page } from '@playwright/test';
 import {
-  BeginUploadResponseSchema, CommitUploadResponseSchema, EntryKind, EntrySchema,
-  GetEntryResponseSchema, ListChangesResponseSchema, ListEntriesResponseSchema, UploadSchema
+  BeginUploadRequestSchema, BeginUploadResponseSchema, CommitUploadRequestSchema, CommitUploadResponseSchema,
+  EntryKind, EntrySchema, GetEntryResponseSchema, ListChangesResponseSchema, ListEntriesResponseSchema, UploadSchema,
+  type Entry
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import { GetIndexingStatusResponseSchema } from '../src/lib/gen/arcdos/search/v1/search_pb';
 import { mockStorageDiscovery } from './storage-fixture';
@@ -97,6 +98,97 @@ async function mockSignedIn(page: Page, baseURL: string, mode: 'cloudflare' | 'd
   };
 }
 
+test('uploads up to three files concurrently and expands transfer details on demand', async ({ page, baseURL }) => {
+  await mockSignedIn(page, baseURL!, 'disabled');
+  const stages = new Map<string, { name: string; sizeBytes: bigint }>();
+  const entries: Entry[] = [];
+  let revision = 0;
+  const chunks: string[] = [];
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route('**/arcdos.files.v1.FileService/GetEntry', route => route.fulfill(wire(GetEntryResponseSchema, {
+    entry: create(EntrySchema, { entryId: 'root', kind: EntryKind.DIRECTORY, revision: String(revision) })
+  })));
+  await page.route('**/arcdos.files.v1.FileService/ListEntries', route =>
+    route.fulfill(wire(ListEntriesResponseSchema, { entries })));
+  await page.route('**/arcdos.files.v1.TransferService/BeginUpload', async (route) => {
+    const request = fromBinary(BeginUploadRequestSchema, route.request().postDataBuffer()!);
+    expect(request.expectedParentRevision).toBe(String(revision));
+    stages.set(request.name, request);
+    await route.fulfill(wire(BeginUploadResponseSchema, {
+      upload: create(UploadSchema, { uploadId: request.name, sizeBytes: request.sizeBytes })
+    }));
+  });
+  await page.route('**/arcdos.files.v1.TransferService/CommitUpload', async (route) => {
+    const request = fromBinary(CommitUploadRequestSchema, route.request().postDataBuffer()!);
+    expect(request.expectedParentRevision).toBe(String(revision));
+    revision += 1;
+    const { name, sizeBytes } = stages.get(request.uploadId)!;
+    const entry = create(EntrySchema, {
+      name, sizeBytes, entryId: request.uploadId, parentId: 'root', kind: EntryKind.FILE, revision: 'file-revision'
+    });
+    entries.push(entry);
+    await route.fulfill(wire(CommitUploadResponseSchema, { entry }));
+  });
+  await page.route('**/api/files/v1/uploads/*', async (route) => {
+    chunks.push(new URL(route.request().url()).pathname.split('/').at(-1)!);
+    await held;
+    await route.fulfill({ status: 204, headers: { 'Upload-Offset': '3' } });
+  });
+
+  await page.goto('/files/');
+  await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
+  const names = ['alpha.txt', 'bravo.txt', 'charlie.txt', 'delta.txt'];
+  try {
+    await page.locator('input[type="file"]').setInputFiles(names.map(name => ({
+      name, mimeType: 'text/plain', buffer: Buffer.from('abc')
+    })));
+    await expect.poll(() => [...chunks].sort()).toEqual(names.slice(0, 3));
+    const header = page.locator('.drive-top');
+    const toggle = header.getByRole('button', { name: /^Transfers, 4 active/ });
+    await expect(header.getByRole('button', { name: /^Appearance:/ })).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByText('Queued', { exact: true })).toBeHidden();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('Uploading', { exact: true })).toHaveCount(3);
+    await expect(page.getByText('Queued', { exact: true })).toBeVisible();
+    await toggle.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('button', { name: 'Transfers, 4 complete' })).toBeVisible();
+  for (const name of names) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+
+  const canvas = page.getByRole('region', { name: 'File entries' });
+  await canvas.press('Shift+F10');
+  await page.getByRole('menuitem', { name: 'Create file' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create file' });
+  await dialog.getByLabel('File name').fill('empty.txt');
+  await dialog.getByRole('button', { name: 'Create file' }).click();
+  await expect(page.getByRole('button', { name: 'empty.txt', exact: true })).toBeVisible();
+  expect(stages.get('empty.txt')?.sizeBytes).toBe(0n);
+  expect(chunks).not.toContain('empty.txt');
+});
+
+test('opens creation actions only from the empty writable canvas', async ({ page, baseURL }) => {
+  await mockSignedIn(page, baseURL!, 'disabled');
+  await page.goto('/files/');
+  await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'New folder' })).toHaveCount(0);
+  const canvas = page.getByRole('region', { name: 'File entries' });
+  await canvas.click({ button: 'right', position: { x: 20, y: 80 } });
+  const menu = page.getByRole('menu', { name: 'Folder actions' });
+  await expect(menu.getByRole('menuitem', { name: 'Create file' })).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'New folder' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New folder' });
+  await expect(dialog.getByLabel('Folder name')).toBeFocused();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Rubbish bin' }).click();
+  await canvas.click({ button: 'right', position: { x: 20, y: 80 } });
+  await expect(menu).toBeHidden();
+});
+
 test('starts Cloudflare sign-in with a full same-origin navigation', async ({ page }) => {
   await page.route('**/auth/session', (route) => route.fulfill({ json: { mode: 'cloudflare' } }));
   await page.goto('/files/');
@@ -146,7 +238,7 @@ test('clears the workspace after a rejected Connect session', async ({ page, bas
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   const { revokeSession } = await mockSignedIn(page, baseURL);
   await page.goto('/files/');
-  await expect(page.getByRole('button', { name: 'New folder' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
   revokeSession();
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('Your session ended. Sign in to continue.');
@@ -220,7 +312,7 @@ test('sends CSRF headers for Keycloak uploads and sign-out', async ({ page, base
   await page.locator('input[type="file"]').setInputFiles({
     name: fileName, mimeType: 'text/plain', buffer: Buffer.from('abc')
   });
-  await expect(page.getByText(fileName, { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: fileName, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Sign out', exact: true }).filter({ visible: true }).click();
   await expect(page.getByRole('button', { name: 'Sign in with Keycloak' })).toBeVisible();
   for (const operation of ['POST BeginUpload', 'PATCH upload', 'POST CommitUpload', 'POST logout']) {

@@ -62,7 +62,7 @@ async function historicalJournal(page: Page) {
 test('catches up full journal pages and checks the folder at an empty initial tail', async ({ page }) => {
   const journal = await historicalJournal(page);
   await page.goto('/files/');
-  await expect(page.getByRole('button', { name: 'New folder' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
   expect(journal.folderReads()).toBe(1);
   journal.release();
 

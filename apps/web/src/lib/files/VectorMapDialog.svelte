@@ -8,7 +8,7 @@
   import PaneResize from './PaneResize.svelte';
   import VectorLegend from './VectorLegend.svelte';
   import VectorPlot, { type PlotStatus } from './VectorPlot.svelte';
-  import { colorGroup, groupColor, layoutFiles, projectedConnections, projectedNeighbors, spaceLabel, type ColorMode, type Point } from './vector-map';
+  import { colorGroup, colorModes, groupColor, layoutFiles, projectedConnections, projectedNeighbors, spaceLabel, type ColorMode, type Point } from './vector-map';
 
   let { client, onClose, onOpen }: { client: FileClient; onClose: () => void; onOpen: (entry: Entry) => void } = $props();
   const titleId = $props.id();
@@ -22,7 +22,7 @@
   let files = $state.raw<VectorFile[]>([]);
   let colorMode = $state<ColorMode>('extension');
   let showConnections = $state(true);
-  let autoRotate = $state(false);
+  let autoRotate = $state(true);
   let bodyWidth = $state(0);
   let sidebarWidth = $state<number>();
   let measuredSidebarWidth = $state(0);
@@ -120,8 +120,7 @@
     <div class="map-toolbar">
       <label>Color by
         <select bind:value={colorMode}>
-          <option value="extension">File extension</option>
-          <option value="tag">Tag</option>
+          {#each colorModes as mode (mode.id)}<option value={mode.id}>{mode.label}</option>{/each}
         </select>
       </label>
       <label>Embedding space
@@ -138,9 +137,8 @@
       <button type="button" disabled={!plotReady || !visible.length} onclick={() => plot?.reset()}>
         <Icon name="refresh" size={15} /> Reset view
       </button>
-      <button type="button" aria-pressed={autoRotate} disabled={!plotReady || !visible.length}
-        title="Rotate clockwise. Pauses while the mouse is over the map."
-        onclick={() => { autoRotate = !autoRotate; }}>Auto-rotate</button>
+      <button type="button" aria-label="Auto-rotate" aria-pressed={autoRotate} disabled={!plotReady || !visible.length}
+        title="Auto-rotate" onclick={() => { autoRotate = !autoRotate; }}><Icon name="auto-rotate" size={17} /></button>
     </div>
     <div class="map-body" bind:clientWidth={bodyWidth}
       style:--map-sidebar-width={sidebarWidth === undefined ? undefined : `${sidebarWidth}px`}
