@@ -105,6 +105,7 @@ test('uploads up to three files concurrently and expands transfer details on dem
   let revision = 0;
   const chunks: string[] = [];
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  const { promise: firstHeld, resolve: releaseFirst } = Promise.withResolvers<void>();
   await page.route('**/arcdos.files.v1.FileService/GetEntry', route => route.fulfill(wire(GetEntryResponseSchema, {
     entry: create(EntrySchema, { entryId: 'root', kind: EntryKind.DIRECTORY, revision: String(revision) })
   })));
@@ -130,8 +131,9 @@ test('uploads up to three files concurrently and expands transfer details on dem
     await route.fulfill(wire(CommitUploadResponseSchema, { entry }));
   });
   await page.route('**/api/files/v1/uploads/*', async (route) => {
-    chunks.push(new URL(route.request().url()).pathname.split('/').at(-1)!);
-    await held;
+    const name = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    chunks.push(name);
+    await (name === 'alpha.txt' ? firstHeld : held);
     await route.fulfill({ status: 204, headers: { 'Upload-Offset': '3' } });
   });
 
@@ -144,8 +146,9 @@ test('uploads up to three files concurrently and expands transfer details on dem
     })));
     await expect.poll(() => [...chunks].sort()).toEqual(names.slice(0, 3));
     const header = page.locator('.drive-top');
-    const toggle = header.getByRole('button', { name: /^Transfers, 4 active/ });
+    const toggle = header.getByRole('button', { name: /^Transfers,/ });
     await expect(header.getByRole('button', { name: /^Appearance:/ })).toBeVisible();
+    await expect(toggle).toHaveText('0/4');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByText('Queued', { exact: true })).toBeHidden();
     await toggle.click();
@@ -154,10 +157,13 @@ test('uploads up to three files concurrently and expands transfer details on dem
     await expect(page.getByText('Queued', { exact: true })).toBeVisible();
     await toggle.press('Escape');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    releaseFirst();
+    await expect(toggle).toHaveText('1/4');
   } finally {
+    releaseFirst();
     release();
   }
-  await expect(page.getByRole('button', { name: 'Transfers, 4 complete' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Transfers, 4 of 4 complete' })).toHaveText('4/4');
   for (const name of names) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
 
   const canvas = page.getByRole('region', { name: 'File entries' });
@@ -167,6 +173,7 @@ test('uploads up to three files concurrently and expands transfer details on dem
   await dialog.getByLabel('File name').fill('empty.txt');
   await dialog.getByRole('button', { name: 'Create file' }).click();
   await expect(page.getByRole('button', { name: 'empty.txt', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Transfers, 1 of 1 complete' })).toHaveText('1/1');
   expect(stages.get('empty.txt')?.sizeBytes).toBe(0n);
   expect(chunks).not.toContain('empty.txt');
 });

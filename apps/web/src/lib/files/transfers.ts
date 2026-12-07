@@ -63,15 +63,19 @@ interface Job {
 
 type Progress = (status: TransferStatus, bytes: number, total?: number) => void;
 
-export function isActiveTransfer(job: TransferJob) {
+export type TransferCounts = { completed: number; total: number };
+
+export function isActiveTransfer(job: Pick<TransferJob, 'status'>) {
   return job.status !== 'completed' && job.status !== 'failed' && job.status !== 'canceled';
 }
 
 export function createTransferQueue(
-  onChange: (jobs: readonly TransferJob[]) => void,
+  onChange: (jobs: readonly TransferJob[], counts: TransferCounts) => void,
   onUpload: (entry: Entry) => void
 ) {
   const jobs = new Map<number, Job>();
+  const batch = new Set<number>();
+  let completed = 0;
   let serial = 0;
   const active = new Map<Job, UploadTask | DownloadTask>();
   let uploadMetadata = Promise.resolve();
@@ -89,7 +93,7 @@ export function createTransferQueue(
     );
     for (const job of history.slice(0, Math.max(0, history.length - 20))) jobs.delete(job.view.id);
     onChange([...jobs.values()].map(({ view, task }) => {
-      const terminal = ['completed', 'failed', 'canceled'].includes(view.status);
+      const terminal = !isActiveTransfer(view);
       const hasStage = task?.kind === 'upload' && !!task.uploadId;
       return {
         ...view,
@@ -98,12 +102,22 @@ export function createTransferQueue(
         canRetry: view.status === 'failed' && !!task,
         canDismiss: terminal && !hasStage
       };
-    }));
+    }), { completed, total: batch.size });
   }
 
   function update(job: Job, changes: Partial<Job['view']>) {
     Object.assign(job.view, changes);
-    if (jobs.has(job.view.id)) publish();
+    if (!jobs.has(job.view.id)) return;
+    if (changes.status === 'completed' && batch.has(job.view.id)) completed += 1;
+    publish();
+  }
+
+  function beginBatchIfIdle() {
+    for (const { view } of jobs.values()) {
+      if (isActiveTransfer(view)) return;
+    }
+    batch.clear();
+    completed = 0;
   }
 
   function add(task: NonNullable<Job['task']>, name: string, total: number): Job {
@@ -111,23 +125,28 @@ export function createTransferQueue(
       view: { id: ++serial, name, direction: task.kind, status: 'queued', bytes: 0, total },
       task
     };
+    batch.add(job.view.id);
     jobs.set(job.view.id, job);
     return job;
   }
 
   function upload(client: FileClient, files: readonly File[], parentId: string) {
+    if (!files.length) return;
+    beginBatchIfIdle();
     for (const file of files) add({ kind: 'upload', client, file, parentId }, file.name, file.size);
     publish();
     pump();
   }
 
   function createFile(client: FileClient, name: string, parentId: string) {
+    beginBatchIfIdle();
     add({ kind: 'upload', client, file: new File([], name), parentId, createOnly: true }, name, 0);
     publish();
     pump();
   }
 
   function download(client: FileClient, entry: Entry) {
+    beginBatchIfIdle();
     const job = add({ kind: 'download', client, entryId: entry.entryId }, entry.name, Number(entry.sizeBytes));
     queueDownload(job);
   }
@@ -242,6 +261,10 @@ export function createTransferQueue(
   function retry(id: number) {
     const job = jobs.get(id);
     if (!job?.task || job.view.status !== 'failed') return;
+    if (!batch.has(id)) {
+      beginBatchIfIdle();
+      batch.add(id);
+    }
     if (job.task.kind === 'download') {
       queueDownload(job);
     } else {
@@ -263,6 +286,8 @@ export function createTransferQueue(
       if (job.view.status !== 'committing') cancel(job.view.id);
     }
     jobs.clear();
+    batch.clear();
+    completed = 0;
     publish();
   }
 

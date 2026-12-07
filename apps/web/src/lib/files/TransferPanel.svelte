@@ -1,28 +1,28 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import { isActiveTransfer, type TransferJob, type TransferStatus } from './transfers';
+  import { isActiveTransfer, type TransferCounts, type TransferJob, type TransferStatus } from './transfers';
 
   interface Props {
     jobs: readonly TransferJob[];
+    counts: TransferCounts;
     onCancel: (id: number) => void;
     onRetry: (id: number) => void;
     onDismiss: (id: number) => void;
   }
 
-  let { jobs, onCancel, onRetry, onDismiss }: Props = $props();
+  let { jobs, counts, onCancel, onRetry, onDismiss }: Props = $props();
   let expanded = $state(false);
   let trigger = $state<HTMLButtonElement>();
   let active = $derived(jobs.filter(isActiveTransfer));
   let interrupted = $derived(jobs.filter((job) => job.status === 'failed'));
   let history = $derived(jobs.filter((job) => job.status === 'completed' || job.status === 'canceled').reverse());
   let failed = $derived(interrupted.length);
-  let completed = $derived(history.filter((job) => job.status === 'completed').length);
-  let summary = $derived(active.length ? `${active.length} active` : failed ? `${failed} interrupted`
-    : completed ? `${completed} complete` : 'Canceled');
+  let summary = $derived(`${counts.completed} of ${counts.total} complete`);
   let total = $derived(active.reduce((sum, job) => sum + job.total, 0));
   let transferred = $derived(active.reduce((sum, job) =>
     sum + (job.status === 'queued' || job.status === 'hashing' ? 0 : Math.min(job.bytes, job.total)), 0));
-  let overall = $derived(total ? Math.floor(transferred / total * 100) : completed && !active.length && !failed ? 100 : 0);
+  let overall = $derived(total ? Math.floor(transferred / total * 100)
+    : !active.length && counts.total ? Math.floor(counts.completed / counts.total * 100) : 0);
 
   function minimize(event: KeyboardEvent) {
     if (!expanded || event.key !== 'Escape') return;
@@ -61,7 +61,7 @@
       type="button"
       class="transfer-toggle"
       bind:this={trigger}
-      aria-label={`Transfers, ${summary}${active.length && failed ? `, ${failed} interrupted` : ''}${total ? `, ${overall}% of active bytes transferred` : ''}`}
+      aria-label={`Transfers, ${summary}${failed ? `, ${failed} interrupted` : ''}${total ? `, ${overall}% of active bytes transferred` : ''}`}
       title={expanded ? 'Minimize transfers' : 'Expand transfers'}
       aria-expanded={expanded}
       aria-controls="transfer-jobs"
@@ -69,17 +69,17 @@
     >
       <Icon name="download" size={15} />
       <span class="indicator">
-        <span class="summary">{summary}</span>
         <span class="track" class:interrupted={!!failed} aria-hidden="true">
           <span style:width={`${overall}%`}></span>
         </span>
+        <span class="count">{counts.completed}/{counts.total}</span>
       </span>
       <span class:rotated={expanded}><Icon name="chevron-down" size={12} /></span>
     </button>
     <div class="transfer-details" id="transfer-jobs" hidden={!expanded}>
       <div class="panel-heading">
         <strong>Transfers</strong>
-        <span>{summary}{active.length && failed ? `, ${failed} interrupted` : ''}</span>
+        <span>{counts.completed}/{counts.total}{failed ? ` · ${failed} interrupted` : ''}</span>
       </div>
       <ul>
         {#each [...active, ...interrupted, ...history] as job (job.id)}
@@ -154,16 +154,17 @@
 
   .indicator {
     display: grid;
-    gap: .13rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .35rem;
     width: 5.3rem;
   }
 
-  .summary {
-    overflow: hidden;
+  .count {
     color: var(--drive-muted);
-    font-size: .68rem;
+    font-size: .75rem;
+    font-variant-numeric: tabular-nums;
     line-height: 1.1;
-    text-overflow: ellipsis;
     white-space: nowrap;
   }
 

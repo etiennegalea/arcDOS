@@ -20,7 +20,7 @@
   import VectorMapDialog from './VectorMapDialog.svelte';
   import WorkspaceStatus from './WorkspaceStatus.svelte';
   import WorkspaceStorage from './WorkspaceStorage.svelte';
-  import { createTransferQueue, type TransferJob } from './transfers';
+  import { createTransferQueue, type TransferCounts, type TransferJob } from './transfers';
 
   const drive = new Drive();
   const sidebarPreference = 'arcdos.sidebar-width';
@@ -66,13 +66,17 @@
   let warning = $state('');
   let fileInput = $state<HTMLInputElement>();
   let jobs = $state.raw<readonly TransferJob[]>([]);
+  let transferCounts = $state.raw<TransferCounts>({ completed: 0, total: 0 });
   let activeWorkspace = $state.raw<Workspace | undefined>();
   let storagePanel = $state<{ lock(): void }>();
   let activeOperation: AbortController | undefined;
   let navigation: AbortController | undefined;
   let inspectTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const queue = createTransferQueue((items) => { jobs = items; }, (entry) => {
+  const queue = createTransferQueue((items, counts) => {
+    jobs = items;
+    transferCounts = counts;
+  }, (entry) => {
     drive.remember(entry);
     if (drive.folder?.entryId === entry.parentId || drive.location.section === 'recent') void drive.refresh();
   });
@@ -623,7 +627,7 @@
           <Icon name="network" size={18} />
         </button>
         {#if jobs.length}
-          <TransferPanel {jobs} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
+          <TransferPanel {jobs} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
         {/if}
         <ThemeControl />
         {#if drive.session?.mode !== 'disabled'}

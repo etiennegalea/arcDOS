@@ -157,7 +157,7 @@ test.describe('file manager against synthetic storage', () => {
     const cancel = page.waitForEvent('dialog').then((dialog) => dialog.dismiss());
     await upload('declined fixture');
     await cancel;
-    await expect(page.getByRole('button', { name: 'Transfers, Canceled' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Transfers, 0 of 1 complete' })).toHaveText('0/1');
     await item.click();
     await expect(preview.getByLabel('File contents')).toHaveText('original fixture');
     await preview.getByRole('button', { name: 'Close preview' }).click();
@@ -168,7 +168,7 @@ test.describe('file manager against synthetic storage', () => {
     });
     await upload('replacement fixture');
     await confirm;
-    await expect(page.getByRole('button', { name: 'Transfers, 1 complete' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Transfers, 1 of 1 complete' })).toHaveText('1/1');
     await item.dblclick();
     await expect(openedFile.getByLabel('File contents')).toHaveText('replacement fixture');
     await openedFile.getByRole('button', { name: 'Close preview' }).click();

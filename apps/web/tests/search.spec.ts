@@ -128,11 +128,7 @@ test.describe('workspace file map', () => {
     await reset.click();
     await expect.poll(snapshot).toBe(before);
 
-    await expect(rotate).toHaveAttribute('aria-pressed', 'false');
-    await rotate.click();
-    await expect(rotate).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(snapshot).not.toBe(before);
-    await expect.poll(async () => page.evaluate(async (png) => {
+    const brightSpan = async () => page.evaluate(async (png) => {
       const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
       const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
       const crop = new OffscreenCanvas(bitmap.width, Math.floor(bitmap.height * 0.8));
@@ -140,13 +136,27 @@ test.describe('workspace file map', () => {
       context.drawImage(bitmap, 0, 0);
       bitmap.close();
       const pixels = context.getImageData(0, 0, crop.width, crop.height).data;
+      let left = crop.width;
+      let right = 0;
       for (let index = 0; index < pixels.length; index += 4) {
         const [red, green, blue] = [pixels[index], pixels[index + 1], pixels[index + 2]];
         const dimmest = Math.min(red, green, blue);
-        if (dimmest > 175 && Math.max(red, green, blue) - dimmest < 35) return true;
+        if (dimmest > 175 && Math.max(red, green, blue) - dimmest < 35) {
+          const x = (index / 4) % crop.width;
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+        }
       }
-      return false;
-    }, (await canvas.screenshot()).toString('base64'))).toBe(true);
+      return Math.max(0, right - left);
+    }, (await canvas.screenshot()).toString('base64'));
+
+    expect(await brightSpan()).toBe(0);
+    await expect(rotate).toHaveAttribute('aria-pressed', 'false');
+    await rotate.click();
+    await expect(rotate).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(snapshot).not.toBe(before);
+    await expect.poll(brightSpan, { intervals: [60] }).toBeGreaterThan(45);
+    await expect.poll(brightSpan, { intervals: [60], timeout: 1000 }).toBe(0);
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 24);
     await paint();
     const paused = await snapshot();
