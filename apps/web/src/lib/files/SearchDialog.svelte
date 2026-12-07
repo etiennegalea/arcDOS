@@ -61,6 +61,7 @@
 
   const term = $derived(query.trim());
   const activeId = $derived(hoveredId || focusedId);
+  const hasGraph = $derived(hits.some((hit) => hit.position));
   const tags = $derived(tagLines(exactTags));
   const requestedExtensions = $derived(category.id === 'folders' ? [] : [...new Set(
     customExtensions.toLowerCase().split(/[\s,]+/).filter(Boolean).map((value) => value.replace(/^\./, ''))
@@ -384,9 +385,10 @@
               {/if}
             {/each}
           </ol>
-          <SearchGraph {hits} {links} {activeId} query={term} onOpen={openHit}
-            onHover={(id) => { hoveredId = id; revealMatch(id); }}
-            onFocus={(id) => { focusedId = id; revealMatch(id); }} />
+          {#if hasGraph}
+            <SearchGraph {hits} {links} {activeId} onOpen={openHit}
+              onHover={(id) => { hoveredId = id; revealMatch(id); }} />
+          {/if}
         </div>
       {/if}
     </div>

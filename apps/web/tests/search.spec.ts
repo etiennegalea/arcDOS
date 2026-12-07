@@ -195,26 +195,35 @@ test.describe('workspace file map', () => {
   });
 });
 
-test('highlights graph nodes and scrollable matches together and opens a file from its node', async ({ page, baseURL }) => {
+test('shows an interactive 3D search graph and syncs it with scrollable results', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   const image = { ...file, entryId: 'image-fixture', name: 'sailboat.webp' };
+  const otherImage = { ...file, entryId: 'new-image-fixture', name: 'harbor.png' };
+  const report = { entry: file, path: `${folder.name}/${file.name}`, semanticDistance: 0.1,
+    position: { space: VectorSpace.TEXT, modelId: 'text', x: -0.5, y: 0.6, z: 0.3 } };
   const otherHits = Array.from({ length: 20 }, (_, index) => {
     const name = `fixture-${index}.txt`;
     return { entry: { ...file, entryId: `file-${index}`, name }, path: `${folder.name}/${name}` };
   });
+  const related = { ...otherHits[0], position: { ...report.position, x: 0.6, y: -0.2 } };
+  const imagePosition = { space: VectorSpace.IMAGE, modelId: 'b' };
   await page.route(searchRpc, (route) => {
     const request = fromBinary(SearchFilesRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
     const hits = request.semanticEnabled ? [
-      { entry: file, path: `${folder.name}/${file.name}`, semanticDistance: 0.1 },
-      ...otherHits,
-      { entry: image, path: `${folder.name}/${image.name}`, semanticDistance: 0.65 },
+      report,
+      related,
+      ...otherHits.slice(1),
+      { entry: image, path: image.name, position: { space: VectorSpace.IMAGE, modelId: 'a', x: 1, y: 0, z: 0 } },
+      { entry: otherImage, path: otherImage.name, position: { ...report.position, ...imagePosition } },
+      { entry: { ...otherImage, entryId: 'extra-image', name: 'shore.png' }, path: 'shore.png',
+        position: { ...related.position, ...imagePosition } },
       { entry: folder, path: folder.name }
     ] : [{ entry: folder, path: folder.name }];
     return route.fulfill(wire(SearchFilesResponseSchema, {
-      hits,
-      links: request.semanticEnabled ? [
-        { sourceId: file.entryId, targetId: image.entryId, similarity: 0.8 }
+      hits: request.query === 'report' ? [report] : hits,
+      links: request.query === 'harbor' && request.semanticEnabled ? [
+        { sourceId: file.entryId, targetId: related.entry.entryId, similarity: 0.8 }
       ] : []
     }));
   });
@@ -224,37 +233,41 @@ test('highlights graph nodes and scrollable matches together and opens a file fr
   const dialog = await openSearch(page);
   await dialog.getByRole('searchbox').fill('harbor');
   const graph = dialog.getByRole('figure', { name: 'Embedding graph' });
+  const canvas = graph.getByLabel('Interactive three-dimensional search result graph');
   const matches = dialog.getByRole('list', { name: 'Search matches' });
   const fileRow = matches.getByRole('listitem').filter({ has: page.getByRole('button', { name: file.name, exact: true }) });
   const imageRow = matches.getByRole('listitem').filter({ has: page.getByRole('button', { name: image.name, exact: true }) });
-  const close = graph.getByRole('button', { name: 'Open report.txt from graph' });
-  const far = graph.getByRole('button', { name: 'Open sailboat.webp from graph' });
-  await expect(close).toBeVisible();
-  await expect(graph.locator('.result-edge')).toHaveCount(1);
-  await expect(graph.getByRole('button')).toHaveCount(2);
-  const query = await graph.getByText('Query', { exact: true }).boundingBox();
-  const distance = (point: NonNullable<typeof query>) => Math.hypot(
-    point.x + point.width / 2 - (query!.x + query!.width / 2),
-    point.y + point.height / 2 - (query!.y + query!.height / 2)
-  );
-  expect(distance((await far.boundingBox())!)).toBeGreaterThan(distance((await close.boundingBox())!));
-  const opacity = (button: typeof close) => button.locator('span').evaluate((dot) => Number(getComputedStyle(dot).opacity));
-  expect(await opacity(far)).toBeGreaterThan(await opacity(close));
+  const legend = graph.getByRole('list', { name: 'Color legend' });
+  await expect(legend.getByText('.webp', { exact: true })).toBeVisible();
+  await expect(legend.getByText('.txt', { exact: true })).toBeVisible();
+  await expect(canvas).toHaveCSS('opacity', '1');
+  const snapshot = async () => createHash('sha256').update(await canvas.screenshot()).digest('hex');
+  const initial = await snapshot();
+  const connections = graph.getByRole('button', { name: 'Connections' });
+  await connections.click();
+  await expect.poll(snapshot).not.toBe(initial);
+  await connections.click();
+  await expect.poll(snapshot).toBe(initial);
+  const rotation = graph.getByRole('button', { name: 'Auto-rotate' });
+  await rotation.click();
+  await expect.poll(snapshot).not.toBe(initial);
+  await rotation.click();
+  await graph.getByRole('button', { name: 'Reset view' }).click();
+  await expect.poll(snapshot).toBe(initial);
 
   const graphBounds = (await graph.boundingBox())!;
   const listBounds = (await matches.boundingBox())!;
   expect(graphBounds.x).toBeGreaterThan(listBounds.x + listBounds.width);
   expect((await dialog.boundingBox())!.width).toBeGreaterThan(1000);
   await fileRow.hover();
-  await expect(close).toHaveClass(/highlighted/);
-  await expect(graph.locator('.query-edge.highlight')).toHaveCount(1);
-  await expect(graph.locator('.result-edge.highlight')).toHaveCount(1);
+  await expect(graph.getByText(file.name, { exact: true })).toBeVisible();
+  await expect.poll(snapshot).not.toBe(initial);
 
   await page.mouse.wheel(0, 360);
   await expect.poll(() => matches.evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
-  await expect(close).not.toHaveClass(/highlighted/);
   await expect(imageRow).not.toBeInViewport();
-  await far.hover();
+  const canvasBounds = (await canvas.boundingBox())!;
+  await canvas.hover({ position: { x: canvasBounds.width / 2, y: canvasBounds.height / 2 } });
   await expect(imageRow).toHaveClass(/highlighted/);
   await expect(imageRow).toBeInViewport();
   expect(await graph.boundingBox()).toEqual(graphBounds);
@@ -269,9 +282,11 @@ test('highlights graph nodes and scrollable matches together and opens a file fr
   await expect(graph).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: folder.name, exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Semantic search' }).click();
-  await close.focus();
-  await expect(fileRow).toHaveClass(/highlighted/);
-  await close.press('Enter');
+  await dialog.getByRole('searchbox').fill('report');
+  await expect(canvas).toHaveCSS('opacity', '1');
+  await expect(matches.getByRole('listitem')).toHaveCount(1);
+  const singleBounds = (await canvas.boundingBox())!;
+  await canvas.click({ position: { x: singleBounds.width / 2, y: singleBounds.height / 2 } });
   await expect(page).toHaveURL(fileUrl);
   await expect(page.getByRole('dialog', { name: file.name })).toBeVisible();
 });

@@ -815,6 +815,12 @@ pub struct SearchHitView<'a> {
     ///
     /// Field 4: `semantic_distance`
     pub semantic_distance: ::core::option::Option<f32>,
+    /// Three-dimensional projection of the matched embedding. Unset for keyword-only hits.
+    ///
+    /// Field 5: `position`
+    pub position: ::buffa::MessageFieldView<
+        super::super::__buffa::view::VectorPositionView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for SearchHitView<'a> {
@@ -882,6 +888,27 @@ impl<'a> ::buffa::MessageView<'a> for SearchHitView<'a> {
                 )?;
                 view.semantic_distance = Some(::buffa::types::decode_float(&mut cur)?);
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.position.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.position = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::VectorPositionView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -927,6 +954,15 @@ impl<'a> ::buffa::MessageView<'a> for SearchHitView<'a> {
             path: self.path.to_string(),
             tags: self.tags.iter().map(|s| s.to_string()).collect(),
             semantic_distance: self.semantic_distance,
+            position: match self.position.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::VectorPosition,
+                        ::buffa::Inline<super::super::VectorPosition>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -955,6 +991,14 @@ impl<'a> ::buffa::ViewEncode<'a> for SearchHitView<'a> {
         if self.semantic_distance.is_some() {
             size += 1u64 + ::buffa::types::FIXED32_ENCODED_LEN as u64;
         }
+        if self.position.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.position.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -982,6 +1026,14 @@ impl<'a> ::buffa::ViewEncode<'a> for SearchHitView<'a> {
         }
         if let Some(v) = self.semantic_distance {
             ::buffa::types::put_float_field(4u32, v, buf);
+        }
+        if self.position.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.position.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1021,6 +1073,11 @@ impl<'__a> ::serde::Serialize for SearchHitView<'__a> {
                     "semanticDistance",
                     &::buffa::json_helpers::ProtoJson(&__v),
                 )?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.position.as_option() {
+                __map.serialize_entry("position", __v)?;
+            }
         }
         __map.end()
     }
@@ -1144,6 +1201,17 @@ impl SearchHitOwnedView {
     #[must_use]
     pub fn semantic_distance(&self) -> ::core::option::Option<f32> {
         self.0.reborrow().semantic_distance
+    }
+    /// Three-dimensional projection of the matched embedding. Unset for keyword-only hits.
+    ///
+    /// Field 5: `position`
+    #[must_use]
+    pub fn position(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::VectorPositionView<'_>,
+    > {
+        &self.0.reborrow().position
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<SearchHitView<'static>>>

@@ -20,7 +20,7 @@ use super::{
     Error, FileApi, Result,
     catalog::Change,
     index,
-    semantic::{Candidate, SemanticIndex, image_extension},
+    semantic::{Candidate, EmbeddingKind, SemanticIndex, image_extension, project},
     store::{Resource, SearchHit},
 };
 
@@ -160,7 +160,17 @@ impl search_service::SearchService for FileApi {
                     entry: to_entry(hit.entry).into(),
                     path: hit.path,
                     tags: hit.tags,
-                    semantic_distance: hit.embedding.map(|embedding| embedding.distance),
+                    semantic_distance: hit.embedding.as_ref().map(|embedding| embedding.distance),
+                    position: hit
+                        .embedding
+                        .map(|embedding| {
+                            vector_position(
+                                embedding.kind,
+                                embedding.model_id,
+                                project(&embedding.vector),
+                            )
+                        })
+                        .into(),
                     ..Default::default()
                 })
                 .collect(),
@@ -226,10 +236,10 @@ impl search_service::SearchService for FileApi {
                 .into_iter()
                 .map(|file| {
                     let hit = file.hit;
-                    let (reader, space) = if file.content_hash.is_some() {
-                        (&text, search_pb::VectorSpace::Text)
+                    let (reader, kind) = if file.content_hash.is_some() {
+                        (&text, EmbeddingKind::Text)
                     } else {
-                        (&image, search_pb::VectorSpace::Image)
+                        (&image, EmbeddingKind::Image)
                     };
                     let position = if file.indexed
                         && let Some(reader) = reader
@@ -240,14 +250,7 @@ impl search_service::SearchService for FileApi {
                                 &hit.entry.revision,
                                 file.content_hash.as_deref(),
                             )?
-                            .map(|(model, [x, y, z])| search_pb::VectorPosition {
-                                space: space.into(),
-                                model_id: model.to_owned(),
-                                x,
-                                y,
-                                z,
-                                ..Default::default()
-                            })
+                            .map(|(model, point)| vector_position(kind, model.to_owned(), point))
                     } else {
                         None
                     };
@@ -272,6 +275,25 @@ impl search_service::SearchService for FileApi {
             next_page_token,
             ..Default::default()
         })
+    }
+}
+
+fn vector_position(
+    kind: EmbeddingKind,
+    model_id: String,
+    [x, y, z]: [f32; 3],
+) -> search_pb::VectorPosition {
+    let space = match kind {
+        EmbeddingKind::Text => search_pb::VectorSpace::Text,
+        EmbeddingKind::Image => search_pb::VectorSpace::Image,
+    };
+    search_pb::VectorPosition {
+        space: space.into(),
+        model_id,
+        x,
+        y,
+        z,
+        ..Default::default()
     }
 }
 
@@ -331,7 +353,7 @@ fn search_links(hits: &[SearchHit]) -> Vec<search_pb::SearchLink> {
     let mut strongest = vec![None; semantic.len()];
     for (i, (_, left)) in semantic.iter().enumerate() {
         for (j, (_, right)) in semantic.iter().enumerate().skip(i + 1) {
-            if left.kind != right.kind {
+            if left.kind != right.kind || left.model_id != right.model_id {
                 continue;
             }
             let similarity = left

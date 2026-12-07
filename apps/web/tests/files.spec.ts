@@ -131,6 +131,7 @@ test.describe('file manager against synthetic storage', () => {
     await expect(openedFile.getByLabel('File contents')).toHaveText('original fixture');
     await openedFile.getByRole('button', { name: 'Close preview' }).click();
     await expect(openedFile).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
 
     const cancel = page.waitForEvent('dialog').then((dialog) => dialog.dismiss());
     await upload('declined fixture');

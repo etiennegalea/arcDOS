@@ -49,6 +49,8 @@ message SearchHit {
   repeated string tags = 3;
   // Cosine distance from the query in this hit's embedding space. Unset for keyword-only hits.
   optional float semantic_distance = 4;
+  // Three-dimensional projection of the matched embedding. Unset for keyword-only hits.
+  VectorPosition position = 5;
 }
 
 message SearchLink {

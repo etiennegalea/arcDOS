@@ -103,7 +103,7 @@ Exit when a user can ask questions about their indexed documents, open supportin
 ### M6.5 · Image search and result relationships
 
 - [x] Match descriptions against supported raster images with optional local CLIP encoders and a separately versioned image index.
-- [x] Show an interactive graph of semantic results with query distances and links between related files.
+- [x] Show an interactive 3D graph of semantic results with links between related files.
 - [ ] Enable the pinned CLIP models on the target VM and record retrieval quality, CPU and RAM usage, and keyword fallback during worker outages.
 
 [Image search setup](deployment/local-ai.md#enable-image-search)

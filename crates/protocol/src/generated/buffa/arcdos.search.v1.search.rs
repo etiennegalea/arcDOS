@@ -700,6 +700,14 @@ pub struct SearchHit {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub semantic_distance: ::core::option::Option<f32>,
+    /// Three-dimensional projection of the matched embedding. Unset for keyword-only hits.
+    ///
+    /// Field 5: `position`
+    #[serde(
+        rename = "position",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub position: ::buffa::MessageField<VectorPosition, ::buffa::Inline<VectorPosition>>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -711,6 +719,7 @@ impl ::core::fmt::Debug for SearchHit {
             .field("path", &self.path)
             .field("tags", &self.tags)
             .field("semantic_distance", &self.semantic_distance)
+            .field("position", &self.position)
             .finish()
     }
 }
@@ -767,6 +776,14 @@ impl ::buffa::Message for SearchHit {
         if self.semantic_distance.is_some() {
             size += 1u64 + ::buffa::types::FIXED32_ENCODED_LEN as u64;
         }
+        if self.position.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.position.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -793,6 +810,14 @@ impl ::buffa::Message for SearchHit {
         }
         if let Some(v) = self.semantic_distance {
             ::buffa::types::put_float_field(4u32, v, buf);
+        }
+        if self.position.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.position.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -845,6 +870,17 @@ impl ::buffa::Message for SearchHit {
                     ::buffa::types::decode_float(buf)?,
                 );
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.position.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -857,6 +893,7 @@ impl ::buffa::Message for SearchHit {
         self.path.clear();
         self.tags.clear();
         self.semantic_distance = ::core::option::Option::None;
+        self.position = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }

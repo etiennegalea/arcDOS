@@ -47,7 +47,7 @@ export function createVectorRenderer(
   marker.frustumCulled = links.frustumCulled = false;
   connections.visible = false;
   const markerPosition = new Float32BufferAttribute(3, 3);
-  const linkPositions = new Float32BufferAttribute(30, 3);
+  let linkPositions = new Float32BufferAttribute(30, 3);
   marker.geometry.setAttribute('position', markerPosition);
   links.geometry.setAttribute('position', linkPositions);
   marker.geometry.setDrawRange(0, 0);
@@ -327,6 +327,12 @@ export function createVectorRenderer(
       requestRender();
     },
     highlight(point: Point | undefined, neighbors: Point[]) {
+      if (neighbors.length * 2 > linkPositions.count) {
+        links.geometry.dispose();
+        links.geometry = new BufferGeometry();
+        linkPositions = new Float32BufferAttribute(neighbors.length * 6, 3);
+        links.geometry.setAttribute('position', linkPositions);
+      }
       marker.geometry.setDrawRange(0, point ? 1 : 0);
       links.geometry.setDrawRange(0, point ? neighbors.length * 2 : 0);
       if (point) {

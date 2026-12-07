@@ -117,6 +117,7 @@ pub(super) struct Candidate {
 #[derive(Default)]
 pub(super) struct SearchEmbedding {
     pub kind: EmbeddingKind,
+    pub model_id: String,
     pub distance: f32,
     pub vector: Vec<f32>,
 }
@@ -183,6 +184,7 @@ impl SemanticIndex {
         spawn_blocking(move || {
             let _permit = permit;
             let mut seen = HashSet::new();
+            let model_id = model_id(&published.model);
             Ok(published
                 .index
                 .as_ref()
@@ -205,6 +207,7 @@ impl SemanticIndex {
                         content_hash,
                         embedding: SearchEmbedding {
                             kind,
+                            model_id: model_id.clone(),
                             distance: hit.distance,
                             vector: vector.to_vec(),
                         },
@@ -225,7 +228,7 @@ impl SemanticIndex {
                 published.dimensions,
             )
             .ok()?,
-            model_id: URL_SAFE_NO_PAD.encode(Sha256::digest(published.model.as_bytes())),
+            model_id: model_id(&published.model),
             path: self.state.join(self.kind.database()),
         })
     }
@@ -269,7 +272,11 @@ impl VectorReader<'_> {
     }
 }
 
-fn project(vector: &[f32]) -> [f32; 3] {
+fn model_id(model: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(model.as_bytes()))
+}
+
+pub(super) fn project(vector: &[f32]) -> [f32; 3] {
     let mut point = [0.0; 3];
     for (index, &value) in vector.iter().enumerate() {
         // Fixed pseudo-random signs keep projection axes identical across requests.

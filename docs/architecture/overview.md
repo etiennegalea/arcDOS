@@ -29,7 +29,7 @@ M6.2 adds a separate optional document-extraction worker for PDF, DOCX, and XLSX
 
 Document embeddings still use at most the first eight 1,024-character chunks, with tokenizer truncation. Scanned PDFs need a separate OCR increment.
 
-Optional CLIP encoders match text queries against supported raster images in a separate embedding space. The server sends bounded image bytes from the confined root and checks the file revision before publishing or returning a match. Search fuses keyword, document, and image rankings. The result graph uses distances from the query and same-model cosine links among authorized hits. [Image search setup](../deployment/local-ai.md#enable-image-search) · [Decision](decisions.md#adr-021--index-raster-images-with-local-clip-encoders)
+Optional CLIP encoders match text queries against supported raster images in a separate embedding space. The server sends bounded image bytes from the confined root and checks the file revision before publishing or returning a match. Search fuses keyword, document, and image rankings. The result graph uses three-dimensional projections and same-model cosine links among authorized hits. [Image search setup](../deployment/local-ai.md#enable-image-search) · [Decision](decisions.md#adr-021--index-raster-images-with-local-clip-encoders)
 
 The workspace file map pages through authorized live files and shows a three-dimensional projection of current embeddings. Files without embeddings remain browsable in the map. Text and image models occupy independent spaces. [Search API](../api/search-v1.md) · [Decision](decisions.md#adr-024--project-workspace-embeddings-for-the-file-map)
 

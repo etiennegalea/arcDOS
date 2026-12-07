@@ -185,6 +185,8 @@ Page over observed files through the workspace's authorized SearchService. Check
 
 Normalize and average each file's chunk embeddings, then apply a fixed signed projection to three dimensions. Send only those coordinates and an opaque model identity. The browser keeps incomparable model spaces apart and connects a selected file to its closest points in the same projection. Proximity is approximate. Files without current embeddings have a separate layout with no similarity links. This preserves the private embedding store and the secure workspace's inference boundary. [Search API](../api/search-v1.md)
 
+For semantic search results, project the matched chunk with the same signed projection and return its coordinates alongside the query distance. The search graph uses the File map renderer and the cosine links calculated from the original embeddings. [Search API](../api/search-v1.md)
+
 ## ADR 025 · Remember completed MFA on ArcDOS devices
 
 **Status** Implemented as an opt-in provider for the ArcDOS Keycloak clients.

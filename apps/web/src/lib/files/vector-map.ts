@@ -1,8 +1,9 @@
 import { VectorSpace, type VectorFile } from '../gen/arcdos/search/v1/search_pb';
 
 export type ColorMode = 'extension' | 'tag';
+type VectorEntry = Pick<VectorFile, 'entry' | 'path' | 'tags' | 'position'>;
 export type Point = {
-  file: VectorFile;
+  file: VectorEntry;
   id: string;
   space: string;
   position: [number, number, number];
@@ -12,7 +13,7 @@ export type Connection = [Point, Point];
 export const spaceLabel = (space: VectorSpace | undefined) => space === VectorSpace.TEXT ? 'Text embeddings'
   : space === VectorSpace.IMAGE ? 'Image embeddings' : 'No embedding';
 
-export function colorGroup(file: VectorFile, mode: ColorMode): string {
+export function colorGroup(file: VectorEntry, mode: ColorMode): string {
   if (mode === 'tag') return file.tags[0] ?? '';
   const name = file.entry?.name ?? '';
   const dot = name.lastIndexOf('.');
@@ -33,7 +34,7 @@ export function groupColor(group: string): string {
   return `hsl(${value % 360}, ${68 + ((value >>> 9) % 14)}%, ${58 + ((value >>> 16) % 12)}%)`;
 }
 
-export function layoutFiles(files: VectorFile[]): Point[] {
+export function layoutFiles(files: VectorEntry[]): Point[] {
   const groups = new Map<string, Point[]>();
   for (const file of files) {
     if (!file.entry) continue;

@@ -405,6 +405,19 @@ async fn visual_search_links_current_image_matches_and_respects_filters() {
     let webp = all.hits.iter().find(|hit| hit.path == "def.webp").unwrap();
     assert_eq!(png.semantic_distance, Some(0.0));
     assert!(webp.semantic_distance.unwrap() > 0.1);
+    assert_eq!(png.position.space.to_i32(), 2);
+    assert!(!png.position.model_id.is_empty());
+    assert_eq!(png.position.model_id, webp.position.model_id);
+    assert_ne!(
+        [png.position.x, png.position.y, png.position.z],
+        [webp.position.x, webp.position.y, webp.position.z]
+    );
+    let text = all
+        .hits
+        .iter()
+        .find(|hit| hit.position.space.to_i32() == 1)
+        .unwrap();
+    assert_ne!(text.position.model_id, png.position.model_id);
     assert_eq!(all.links.len(), 1);
     let link = &all.links[0];
     assert_eq!(link.source_id, png.entry.entry_id);
@@ -444,6 +457,7 @@ async fn visual_search_links_current_image_matches_and_respects_filters() {
     let (_, keyword) = search(&app, "broken", true).await;
     assert_eq!(keyword["hits"][0]["path"], "broken.jpg");
     assert!(keyword["hits"][0]["semanticDistance"].is_null());
+    assert!(keyword["hits"][0]["position"].is_null());
 }
 
 fn verify_worker_token(headers: &HeaderMap) {
