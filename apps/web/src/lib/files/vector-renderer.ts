@@ -3,7 +3,10 @@ import {
   PerspectiveCamera, Points, PointsMaterial, Scene, ShaderMaterial, Spherical, Vector3, Vector4, WebGLRenderer
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { ContentLoader } from './preview';
+import { thumbnailMedia } from './thumbnail-frame';
 import { colorGroup, groupColor, type ColorMode, type Connection, type Point } from './vector-map';
+import { createVectorThumbnails, thumbnailSize, thumbnailSlots } from './vector-thumbnails';
 
 type CameraTransition = {
   start: number;
@@ -24,6 +27,7 @@ export function createVectorRenderer(
 ) {
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
   const scene = new Scene();
+  const thumbnails = createVectorThumbnails(scene, requestRender);
   const camera = new PerspectiveCamera(45, 1, 0.01, 500);
   const controls = new OrbitControls(camera, canvas);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -54,6 +58,10 @@ export function createVectorRenderer(
   const viewProjection = new Matrix4();
   const clipPoint = new Vector4();
   let points: Point[] = [];
+  let mediaPoints: Point[] = [];
+  let highlighted: Point | undefined;
+  let thumbnailLoader: ContentLoader | undefined;
+  let thumbnailRefresh: number | undefined;
   let connectedPairs: Connection[] | undefined;
   let pendingPick: PointerEvent | undefined;
   let pressed: { id: number; x: number; y: number } | undefined;
@@ -94,11 +102,48 @@ export function createVectorRenderer(
     lastRotationFrame = rotating ? now : undefined;
     if (tween || rotating) requestRender();
     controls.update();
+    marker.material.size = highlighted && thumbnails.has(highlighted.id) ? 48 : 22;
     renderer.render(scene, camera);
     if (pendingPick) {
       onHover(pick(pendingPick));
       pendingPick = undefined;
     }
+  }
+
+  function scheduleThumbnails() {
+    if (!thumbnailLoader || !mediaPoints.length || thumbnailRefresh !== undefined) return;
+    thumbnailRefresh = window.setTimeout(() => {
+      thumbnailRefresh = undefined;
+      const { clientWidth: width, clientHeight: height } = canvas;
+      camera.updateMatrixWorld();
+      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      const candidates: Point[] = [];
+      const slots: { x: number; y: number }[] = [];
+
+      function place(point: Point) {
+        clipPoint.set(...point.position, 1).applyMatrix4(viewProjection);
+        const { x, y, z, w } = clipPoint;
+        if (w <= 0 || Math.abs(z) > w || Math.abs(x) > w || Math.abs(y) > w) return;
+        const sx = x / w * width / 2;
+        const sy = y / w * height / 2;
+        const spacing = thumbnailSize + 12;
+        if (slots.some((slot) => Math.abs(slot.x - sx) < spacing && Math.abs(slot.y - sy) < spacing)) return;
+        slots.push({ x: sx, y: sy });
+        candidates.push(point);
+      }
+
+      if (highlighted?.file.entry && thumbnailMedia(highlighted.file.entry)) place(highlighted);
+      for (const point of mediaPoints) {
+        if (candidates.length === thumbnailSlots) break;
+        if (point !== highlighted) place(point);
+      }
+      thumbnails.show(candidates);
+    }, 140);
+  }
+
+  function cameraChanged() {
+    scheduleThumbnails();
+    requestRender();
   }
 
   function finishTransition() {
@@ -153,7 +198,7 @@ export function createVectorRenderer(
     camera.aspect = clientWidth / clientHeight;
     camera.updateProjectionMatrix();
     if (!hasFitted) fit();
-    requestRender();
+    cameraChanged();
   }
 
   function pick(event: PointerEvent) {
@@ -163,7 +208,7 @@ export function createVectorRenderer(
     camera.updateMatrixWorld();
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const radius = event.pointerType === 'touch' ? 14 : 7;
-    let bestDistance = radius ** 2;
+    let bestDistance = Infinity;
     let bestDepth = Infinity;
     let hit = '';
     for (const point of points) {
@@ -172,7 +217,10 @@ export function createVectorRenderer(
       if (w <= 0 || Math.abs(z) > w) continue;
       const sx = x / w * bounds.width / 2;
       const sy = y / w * bounds.height / 2;
-      const distance = (sx - cursorX) ** 2 + (sy - cursorY) ** 2;
+      const dx = sx - cursorX;
+      const dy = sy - cursorY;
+      const distance = dx ** 2 + dy ** 2;
+      if (thumbnails.has(point.id) ? Math.max(Math.abs(dx), Math.abs(dy)) > thumbnailSize / 2 : distance > radius ** 2) continue;
       if (distance < bestDistance || (distance === bestDistance && w < bestDepth)) {
         bestDistance = distance;
         bestDepth = w;
@@ -260,7 +308,7 @@ export function createVectorRenderer(
 
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
-  controls.addEventListener('change', requestRender);
+  controls.addEventListener('change', cameraChanged);
   controls.addEventListener('start', beginInteraction);
   controls.addEventListener('end', endInteraction);
   reducedMotion.addEventListener('change', motionPreference);
@@ -289,6 +337,7 @@ export function createVectorRenderer(
     });
     cloud.geometry.setAttribute('color', attribute);
     attribute.needsUpdate = true;
+    thumbnails.setColors(mode);
     requestRender();
   }
 
@@ -298,6 +347,9 @@ export function createVectorRenderer(
       cloud.geometry = new BufferGeometry();
       cloud.geometry.setAttribute('position', new Float32BufferAttribute(next.flatMap(({ position }) => position), 3));
       points = next;
+      mediaPoints = next.filter(({ file }) => file.entry && thumbnailMedia(file.entry));
+      thumbnails.show([]);
+      scheduleThumbnails();
       setColors(mode);
       previous.dispose();
       if (!hasFitted && points.length) {
@@ -306,6 +358,13 @@ export function createVectorRenderer(
       }
     },
     setColors,
+    setThumbnailLoader(load: ContentLoader | undefined) {
+      thumbnailLoader = load;
+      clearTimeout(thumbnailRefresh);
+      thumbnailRefresh = undefined;
+      thumbnails.setLoader(load);
+      scheduleThumbnails();
+    },
     setConnections(pairs: Connection[] | undefined) {
       links.visible = pairs !== undefined;
       connections.visible = Boolean(pairs?.length);
@@ -318,6 +377,8 @@ export function createVectorRenderer(
       requestRender();
     },
     highlight(point: Point | undefined, neighbors: Point[]) {
+      highlighted = point;
+      scheduleThumbnails();
       if (neighbors.length * 2 > links.geometry.getAttribute('position').count) {
         links.geometry.dispose();
         links.geometry = strandGeometry(neighbors.length);
@@ -346,7 +407,7 @@ export function createVectorRenderer(
     },
     dispose() {
       observer.disconnect();
-      controls.removeEventListener('change', requestRender);
+      controls.removeEventListener('change', cameraChanged);
       controls.removeEventListener('start', beginInteraction);
       controls.removeEventListener('end', endInteraction);
       controls.dispose();
@@ -359,6 +420,8 @@ export function createVectorRenderer(
       canvas.removeEventListener('pointercancel', pointerCancel);
       canvas.removeEventListener('keydown', keydown);
       canvas.removeEventListener('webglcontextlost', contextLost);
+      clearTimeout(thumbnailRefresh);
+      thumbnails.dispose();
       cancelAnimationFrame(frame);
       for (const object of objects) {
         object.geometry.dispose();
@@ -375,7 +438,7 @@ export function createVectorRenderer(
 function strandGeometry(count: number) {
   return new BufferGeometry()
     .setAttribute('position', new Float32BufferAttribute(count * 6, 3))
-    .setAttribute('strandEnd', new Float32BufferAttribute(count * 6, 3));
+    .setAttribute('strandEnd', new Float32BufferAttribute(count * 8, 4));
 }
 
 function setStrand(geometry: BufferGeometry, index: number, source: Point, target: Point) {
@@ -383,8 +446,8 @@ function setStrand(geometry: BufferGeometry, index: number, source: Point, targe
   const ends = geometry.getAttribute('strandEnd');
   positions.setXYZ(index * 2, ...source.position);
   positions.setXYZ(index * 2 + 1, ...target.position);
-  ends.setXYZ(index * 2, ...target.position);
-  ends.setXYZ(index * 2 + 1, ...source.position);
+  ends.setXYZW(index * 2, ...target.position, -1);
+  ends.setXYZW(index * 2 + 1, ...source.position, 1);
 }
 
 function strandMaterial(opacity: number, glint: { value: number }) {
@@ -394,30 +457,30 @@ function strandMaterial(opacity: number, glint: { value: number }) {
     uniforms: { glint, ink: { value: new Color('#b5cfff') }, opacity: { value: opacity } },
     vertexShader: /* glsl */`
       uniform float glint;
-      attribute vec3 strandEnd;
-      varying float reflection;
+      attribute vec4 strandEnd;
+      varying vec2 keyReflection;
+      varying vec2 fillReflection;
 
-      float silkHighlight(vec3 tangent, vec3 eye, vec3 light) {
+      vec2 silkReflection(vec3 tangent, vec3 eye, vec3 light) {
         vec3 halfway = eye + light;
         float magnitude = length(halfway);
-        float tilt = abs(dot(tangent, halfway)) / max(magnitude, 0.001);
-        return (1.0 - smoothstep(0.0009, 0.0065, tilt)) * smoothstep(0.02, 0.15, magnitude);
+        float tilt = dot(tangent, halfway) / max(magnitude, 0.001);
+        // The sweep reverses when the light moves to the other side of the viewer.
+        float side = 2.0 * smoothstep(-0.15, 0.15, cross(eye, light).y) - 1.0;
+        return vec2(tilt + strandEnd.w * side * 0.0028, smoothstep(0.02, 0.15, magnitude));
       }
 
       void main() {
-        vec3 tangent = mat3(modelMatrix) * (strandEnd - position);
+        vec3 tangent = mat3(modelMatrix) * (position - strandEnd.xyz) * strandEnd.w;
         float strandLength = length(tangent);
-        reflection = 0.0;
+        keyReflection = fillReflection = vec2(0.0);
         if (glint > 0.0 && strandLength > 0.00001) {
-          // Both ends use the same midpoint and the unsigned tangent angle.
-          vec3 center = (modelMatrix * vec4((position + strandEnd) * 0.5, 1.0)).xyz;
+          vec3 center = (modelMatrix * vec4((position + strandEnd.xyz) * 0.5, 1.0)).xyz;
           vec3 sightline = cameraPosition - center;
           vec3 eye = sightline / max(length(sightline), 0.001);
           vec3 axis = tangent / strandLength;
-          reflection = max(
-            silkHighlight(axis, eye, normalize(vec3(-0.26, -0.27, 0.93))),
-            silkHighlight(axis, eye, normalize(vec3(0.62, -0.54, -0.57)))
-          );
+          keyReflection = silkReflection(axis, eye, normalize(vec3(-0.26, -0.27, 0.93)));
+          fillReflection = silkReflection(axis, eye, normalize(vec3(0.62, -0.54, -0.57)));
         }
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
@@ -425,8 +488,15 @@ function strandMaterial(opacity: number, glint: { value: number }) {
     fragmentShader: /* glsl */`
       uniform vec3 ink;
       uniform float opacity;
-      varying float reflection;
+      varying vec2 keyReflection;
+      varying vec2 fillReflection;
+
+      float silkHighlight(vec2 reflection) {
+        return (1.0 - smoothstep(0.0009, 0.0065, abs(reflection.x))) * reflection.y;
+      }
+
       void main() {
+        float reflection = max(silkHighlight(keyReflection), silkHighlight(fillReflection));
         gl_FragColor = vec4(mix(ink, vec3(1.0), reflection), mix(opacity, 0.97, reflection));
         #include <colorspace_fragment>
       }

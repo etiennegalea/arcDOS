@@ -1,0 +1,112 @@
+import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
+import { openMediaStream } from './media';
+import { loadPreview, previewMedia, type ContentLoader } from './preview';
+
+const videoBudget = 8 * 1024 * 1024;
+const frameResolution = 192;
+
+export function thumbnailMedia(entry: Entry) {
+  if (entry.kind !== EntryKind.FILE || entry.trashed) return;
+  const media = previewMedia(entry.name);
+  if (media?.kind === 'video' || (media?.kind === 'image' && entry.sizeBytes <= BigInt(media.limit))) return media;
+}
+
+export async function loadThumbnailFrame(entry: Entry, load: ContentLoader, requestSignal: AbortSignal) {
+  const media = thumbnailMedia(entry);
+  if (!media) return null;
+  const signal = AbortSignal.any([requestSignal, AbortSignal.timeout(8_000)]);
+  signal.throwIfAborted();
+  if (media.kind === 'video') return videoFrame(entry, media.type, load, signal);
+
+  const preview = await loadPreview(entry, load, signal);
+  if (preview.kind !== 'image') return null;
+  const bitmap = await createImageBitmap(preview.blob);
+  try {
+    signal.throwIfAborted();
+    return resizeFrame(bitmap, bitmap.width, bitmap.height);
+  } finally {
+    bitmap.close();
+  }
+}
+
+export async function loadThumbnail(entry: Entry, load: ContentLoader, signal: AbortSignal) {
+  const frame = await loadThumbnailFrame(entry, load, signal);
+  signal.throwIfAborted();
+  if (!frame) return null;
+  return new Promise<Blob | null>((resolve) => frame.toBlob(resolve));
+}
+
+async function videoFrame(entry: Entry, type: string, load: ContentLoader, signal: AbortSignal) {
+  const video = document.createElement('video');
+  if (!video.canPlayType(type)) return null;
+  video.preload = 'auto';
+  video.muted = true;
+  video.playsInline = true;
+
+  const stream = new AbortController();
+  const boundedLoad = withinVideoBudget(load);
+  let objectUrl: string | undefined;
+  try {
+    // Let the browser request the ranges it needs for larger movies.
+    let url = entry.sizeBytes > BigInt(videoBudget)
+      ? await openMediaStream(entry.entryId, type, boundedLoad, AbortSignal.any([signal, stream.signal]))
+      : null;
+    signal.throwIfAborted();
+    if (!url && entry.sizeBytes <= BigInt(videoBudget)) {
+      const preview = await loadPreview(entry, boundedLoad, signal);
+      if (preview.kind !== 'video') return null;
+      url = objectUrl = URL.createObjectURL(preview.blob);
+    }
+    if (!url) return null;
+
+    const listeners = new AbortController();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const options = { once: true, signal: listeners.signal };
+        signal.throwIfAborted();
+        signal.addEventListener('abort', () => reject(signal.reason), options);
+        video.addEventListener('error', () => reject(new Error('Could not decode a movie thumbnail.')), options);
+        video.addEventListener('loadeddata', () => resolve(), options);
+        video.src = url;
+      });
+      signal.throwIfAborted();
+      return resizeFrame(video, video.videoWidth, video.videoHeight);
+    } finally {
+      listeners.abort();
+    }
+  } finally {
+    stream.abort();
+    video.removeAttribute('src');
+    video.load();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function withinVideoBudget(load: ContentLoader): ContentLoader {
+  let remaining = videoBudget;
+  return async (id, options) => {
+    if (remaining <= 0) throw new Error('Movie thumbnail byte limit reached.');
+    const response = await load(id, options);
+    if (!response.ok || !response.body) return response;
+    const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        remaining -= chunk.byteLength;
+        if (remaining >= 0) controller.enqueue(chunk);
+        else controller.error(new Error('Movie thumbnail byte limit reached.'));
+      }
+    }));
+    return new Response(body, response);
+  };
+}
+
+function resizeFrame(source: CanvasImageSource, width: number, height: number) {
+  if (!width || !height) return null;
+  const scale = Math.min(1, frameResolution / Math.max(width, height));
+  const frame = document.createElement('canvas');
+  frame.width = Math.max(1, Math.round(width * scale));
+  frame.height = Math.max(1, Math.round(height * scale));
+  const context = frame.getContext('2d');
+  if (!context) return null;
+  context.drawImage(source, 0, 0, frame.width, frame.height);
+  return frame;
+}

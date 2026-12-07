@@ -4,7 +4,8 @@ import { create } from '@bufbuild/protobuf';
 import { expect, test } from '@playwright/test';
 import ts from 'typescript';
 import { EntryKind, EntrySchema } from '../src/lib/gen/arcdos/files/v1/files_pb';
-import { loadPreview, loadThumbnail, type ContentLoader } from '../src/lib/files/preview';
+import { loadPreview, type ContentLoader } from '../src/lib/files/preview';
+import { loadThumbnail } from '../src/lib/files/thumbnail-frame';
 
 const TEXT_LIMIT = 128 * 1024;
 const MIB = 1024 * 1024;
@@ -79,9 +80,9 @@ test('does not fetch oversized media and rejects oversized thumbnail responses',
 
   await expect(loadThumbnail(
     entry('image.png', 100n),
-    async () => new Response('small', { headers: { 'Content-Length': String(MIB + 1) } }),
+    async () => new Response('small', { headers: { 'Content-Length': String(16 * MIB + 1) } }),
     signal
-  )).resolves.toBeNull();
+  )).rejects.toThrow('16 MiB');
 });
 
 test('cancels a pending body read when the preview closes', async () => {

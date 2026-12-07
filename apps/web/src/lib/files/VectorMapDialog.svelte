@@ -145,7 +145,7 @@
       style:--map-sidebar-max={`${sidebarMaximum}px`}>
       <div class="map-viewport" aria-busy={loading}>
         <VectorPlot bind:this={plot} bind:status={plotStatus} label="Interactive three-dimensional file embedding graph"
-          points={visible} {colorMode} {autoRotate} connections={showConnections ? connections : undefined}
+          points={visible} loadContent={client.content} {colorMode} {autoRotate} connections={showConnections ? connections : undefined}
           activePoint={hovered ?? selected} activeNeighbors={hovered && hovered.id !== selectedId ? [] : neighbors}
           shown={!loading && !error} onHover={(id) => { hoveredId = id; }} onSelect={selectNode} />
         {#if loading}

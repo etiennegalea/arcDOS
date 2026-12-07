@@ -4,7 +4,6 @@ export type ContentLoader = (id: string, options?: RequestInit) => Promise<Respo
 
 const MIB = 1024 * 1024;
 const TEXT_LIMIT = 128 * 1024;
-const THUMBNAIL_LIMIT = MIB;
 
 type MediaKind = 'image' | 'pdf' | 'audio' | 'video';
 type Media = { kind: MediaKind; type: string; limit: number };
@@ -173,25 +172,4 @@ export async function loadPreview(
     return { kind: 'unavailable', message: 'This file contains binary data.' };
   }
   return { kind: 'text', text, truncated };
-}
-
-/** Small raster images for the visible directory window. */
-export async function loadThumbnail(
-  entry: Entry,
-  load: ContentLoader,
-  signal: AbortSignal
-): Promise<Blob | null> {
-  const type = lookup(images, extension(entry.name));
-  if (!type || entry.kind !== EntryKind.FILE || entry.trashed || entry.sizeBytes > BigInt(THUMBNAIL_LIMIT)) {
-    return null;
-  }
-
-  try {
-    const response = await fetchContent(entry, load, {}, signal);
-    const { blob } = await boundedBody(response, THUMBNAIL_LIMIT, false, type, signal);
-    return blob.size > 0 ? blob : null;
-  } catch (error) {
-    if (error instanceof PreviewLimit) return null;
-    throw error;
-  }
 }

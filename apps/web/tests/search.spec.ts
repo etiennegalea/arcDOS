@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockStorageDiscovery } from './storage-fixture';
 
 test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } });
@@ -95,6 +96,12 @@ test.describe('workspace file map', () => {
     const reset = map.getByRole('button', { name: 'Reset view' });
     await expect(reset).toBeEnabled();
     await expect(canvas).toHaveCSS('opacity', '1');
+    const legend = map.getByRole('list', { name: 'Color legend' });
+    const legendToggle = map.getByRole('button', { name: /^(Hide|Show) legend$/ });
+    await expect(legend).toBeVisible();
+    await legendToggle.click();
+    await expect(legendToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(legend).toBeHidden();
     const snapshot = async () => createHash('sha256').update(await canvas.screenshot()).digest('hex');
     const paint = () => page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
@@ -128,7 +135,7 @@ test.describe('workspace file map', () => {
     await reset.click();
     await expect.poll(snapshot).toBe(before);
 
-    const brightSpan = async () => page.evaluate(async (png) => {
+    const reflectedRange = async () => page.evaluate(async (png) => {
       const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
       const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
       const crop = new OffscreenCanvas(bitmap.width, Math.floor(bitmap.height * 0.8));
@@ -147,16 +154,25 @@ test.describe('workspace file map', () => {
           right = Math.max(right, x);
         }
       }
-      return Math.max(0, right - left);
+      return right < left ? null : { left, right };
     }, (await canvas.screenshot()).toString('base64'));
 
-    expect(await brightSpan()).toBe(0);
+    expect(await reflectedRange()).toBeNull();
     await expect(rotate).toHaveAttribute('aria-pressed', 'false');
     await rotate.click();
     await expect(rotate).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(snapshot).not.toBe(before);
-    await expect.poll(brightSpan, { intervals: [60] }).toBeGreaterThan(45);
-    await expect.poll(brightSpan, { intervals: [60], timeout: 1000 }).toBe(0);
+    const sweep: { center: number; width: number; time: number }[] = [];
+    await expect.poll(async () => {
+      const reflection = await reflectedRange();
+      if (reflection) {
+        const { left, right } = reflection;
+        sweep.push({ center: (left + right) / 2, width: right - left, time: performance.now() });
+        return false;
+      }
+      return sweep.some((frame) => frame.width > 45);
+    }, { intervals: [20] }).toBe(true);
+    expect(Math.abs(sweep.at(-1)!.center - sweep[0].center)).toBeGreaterThan(20);
+    expect(sweep.at(-1)!.time - sweep[0].time).toBeLessThan(1000);
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 24);
     await paint();
     const paused = await snapshot();
@@ -180,8 +196,12 @@ test.describe('workspace file map', () => {
     await expect(splitter).toHaveAttribute('aria-valuenow', String(initialSidebar + 32));
     await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(initialSidebar + 32);
 
-    const legend = map.getByRole('list', { name: 'Color legend' });
+    await legendToggle.press('Enter');
+    await expect(legendToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(legend.getByText('.txt', { exact: true })).toBeVisible();
+    const legendRows = await legend.getByRole('listitem').evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().top));
+    expect(legendRows).toHaveLength(4);
+    expect(new Set(legendRows).size).toBe(4);
     await expect(map.getByText('Drag to orbit', { exact: false })).toHaveCount(0);
     await map.getByLabel('Color by').selectOption({ label: 'File type' });
     await expect(legend.getByText('Documents', { exact: true })).toBeVisible();
@@ -228,6 +248,69 @@ test.describe('workspace file map', () => {
     await expect(list.getByRole('button')).toHaveCount(1);
     await expect(list.getByRole('button', { name: /budget.csv/ })).toBeVisible();
   });
+});
+
+test('shows picture and movie thumbnails in the file grid and both vector graphs', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockWorkspace(page, baseURL);
+  // Solid-color synthetic samples make thumbnail pixels easy to distinguish from colored dots.
+  const [photo, clip] = await Promise.all(['graph-photo.png', 'graph-movie.webm'].map((name) =>
+    readFile(new URL(`./fixtures/${name}`, import.meta.url))));
+  // The size hint exercises the grid path for photos larger than its previous 1 MiB limit.
+  const picture = { entry: { ...file, parentId: root.entryId, entryId: 'graph-photo', name: 'graph-photo.png', sizeBytes: 2n * 1024n * 1024n },
+    path: 'graph-photo.png', position: { space: VectorSpace.IMAGE, modelId: 'media', x: -1 } };
+  const movie = { entry: { ...file, parentId: root.entryId, entryId: 'graph-movie', name: 'graph-movie.webm', sizeBytes: BigInt(clip.length) },
+    path: 'graph-movie.webm', position: { space: VectorSpace.IMAGE, modelId: 'media', x: 1 } };
+  // Use the short clip to exercise both the bounded preview and the range-stream path.
+  const streamedMovie = { ...movie, entry: { ...movie.entry, sizeBytes: 32n * 1024n * 1024n } };
+  await page.route('**/api/files/v1/graph-photo/content', (route) => route.fulfill({ contentType: 'image/png', body: photo }));
+  await page.route('**/api/files/v1/graph-movie/content', (route) => {
+    const range = route.request().headers().range;
+    return route.fulfill({ contentType: 'video/webm', body: clip, status: range ? 206 : 200,
+      headers: { 'Accept-Ranges': 'bytes', ...(range ? { 'Content-Range': `bytes 0-${clip.length - 1}/${clip.length}` } : {}) } });
+  });
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files: [picture, streamedMovie] })));
+  await page.route(searchRpc, (route) => route.fulfill(wire(SearchFilesResponseSchema, { hits: [picture, movie] })));
+  await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
+    route.fulfill(wire(ListEntriesResponseSchema, { entries: [picture.entry, streamedMovie.entry] })));
+
+  const mediaPixels = async (canvas: Locator) => page.evaluate(async (png) => {
+    const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const crop = new OffscreenCanvas(bitmap.width, Math.floor(bitmap.height * 0.8));
+    const context = crop.getContext('2d')!;
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const pixels = context.getImageData(0, 0, crop.width, crop.height).data;
+    let green = 0;
+    let red = 0;
+    for (let index = 0; index < pixels.length; index += 4) {
+      const [r, g, b] = [pixels[index], pixels[index + 1], pixels[index + 2]];
+      if (g > 175 && r < 100 && b < 100) green++;
+      if (r > 175 && g < 100 && b < 100) red++;
+    }
+    return Math.min(green, red);
+  }, (await canvas.screenshot()).toString('base64'));
+
+  await page.goto('/files/');
+  await page.getByRole('button', { name: 'Grid view', exact: true }).click();
+  for (const { entry } of [picture, movie]) {
+    const tile = page.getByRole('button', { name: entry.name, exact: true });
+    await expect(tile.locator('img')).toHaveJSProperty('naturalWidth', 32, { timeout: 10_000 });
+  }
+  const search = await openSearch(page);
+  await search.getByRole('button', { name: 'File map' }).click();
+  const map = page.getByRole('dialog', { name: 'File map' });
+  const mapCanvas = map.getByLabel('Interactive three-dimensional file embedding graph');
+  await expect.poll(() => mediaPixels(mapCanvas), { timeout: 10_000 }).toBeGreaterThan(400);
+  await map.getByRole('button', { name: 'Close file map' }).click();
+
+  await openSearch(page);
+  await search.getByRole('searchbox').fill('graph');
+  const searchCanvas = search.getByLabel('Interactive three-dimensional search result graph');
+  await expect.poll(() => mediaPixels(searchCanvas)).toBeGreaterThan(400);
 });
 
 test('shows an interactive 3D search graph and syncs it with scrollable results', async ({ page, baseURL }) => {
@@ -282,11 +365,15 @@ test('shows an interactive 3D search graph and syncs it with scrollable results'
   await expect(rotation).toHaveAttribute('aria-pressed', 'true');
   await rotation.click();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await graph.getByRole('button', { name: 'Hide legend' }).click();
+  await expect(legend).toBeHidden();
   await graph.getByLabel('Color by').selectOption({ label: 'File type' });
+  await graph.getByRole('button', { name: 'Show legend' }).click();
   await expect(legend.getByText('Documents', { exact: true })).toBeVisible();
   await expect(legend.getByText('Images', { exact: true })).toBeVisible();
   await graph.getByLabel('Color by').selectOption({ label: 'File extension' });
   await expect(legend.getByText('.webp', { exact: true })).toBeVisible();
+  await graph.getByLabel('Color by').hover();
   const snapshot = async () => createHash('sha256').update(await canvas.screenshot()).digest('hex');
   const initial = await snapshot();
   const connections = graph.getByRole('button', { name: 'Connections' });

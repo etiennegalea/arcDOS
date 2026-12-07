@@ -4,6 +4,7 @@
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { CanvasMenuTarget, EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
+  import { thumbnailMedia } from './thumbnail-frame';
 
   type ThumbnailLoader = (entry: Entry, signal: AbortSignal) => Promise<Blob | null>;
   type Props = {
@@ -394,7 +395,7 @@
       if (activeLoader !== loader) clearThumbnails();
       activeLoader = loader;
       desiredThumbnails = new SvelteMap(visible
-        .filter((entry) => !entry.trashed && entry.kind === EntryKind.FILE && rasterImage.test(entry.name))
+        .filter(thumbnailMedia)
         .slice(0, MAX_THUMBNAILS)
         .map((entry) => [thumbnailKey(entry), entry]));
       for (const [key, controller] of thumbnailRequests) {

@@ -14,8 +14,8 @@
   import IndexingStatus from './IndexingStatus.svelte';
   import PaneResize from './PaneResize.svelte';
   import Preview from './Preview.svelte';
-  import { loadThumbnail } from './preview';
   import SearchDialog from './SearchDialog.svelte';
+  import { loadThumbnail } from './thumbnail-frame';
   import TransferPanel from './TransferPanel.svelte';
   import VectorMapDialog from './VectorMapDialog.svelte';
   import WorkspaceStatus from './WorkspaceStatus.svelte';
@@ -468,10 +468,10 @@
     }
   }
 
-  function thumbnails(entry: Entry, signal: AbortSignal) {
-    const client = drive.client;
-    return client && !entry.trashed ? loadThumbnail(entry, client.content, signal) : Promise.resolve(null);
-  }
+  const thumbnails = $derived.by(() => {
+    const content = drive.client?.content;
+    return content ? (entry: Entry, signal: AbortSignal) => loadThumbnail(entry, content, signal) : undefined;
+  });
 
   function shortcuts(event: KeyboardEvent) {
     if (!drive.client || drive.openedFile || vectorMapOpen || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;

@@ -383,7 +383,7 @@
             {/each}
           </ol>
           {#if hasGraph}
-            <SearchGraph {hits} {links} {activeId} onOpen={openHit}
+            <SearchGraph {hits} {links} {activeId} loadContent={client.content} onOpen={openHit}
               onHover={(id) => { hoveredId = id; revealMatch(id); }} />
           {/if}
         </div>
