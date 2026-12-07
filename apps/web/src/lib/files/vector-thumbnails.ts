@@ -24,13 +24,21 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
   let visibleIds = new Set<string>();
   let load: ContentLoader | undefined;
   let colorMode: ColorMode = 'extension';
+  let highlightedId: string | undefined;
 
   function display(tile: Tile, point: Point) {
-    const color = groupColor(colorGroup(point.file, colorMode));
+    const color = point.id === highlightedId ? '#e5f0ff' : groupColor(colorGroup(point.file, colorMode));
     if (tile.color !== color) paintTile(tile, color);
     tile.object.position.set(...point.position);
     tile.object.visible = true;
     visibleIds.add(point.id);
+  }
+
+  function displayVisible() {
+    for (const [key, point] of visible) {
+      const tile = cache.get(key);
+      if (tile) display(tile, point);
+    }
   }
 
   function forget(key: string) {
@@ -83,10 +91,7 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
     const changed = visible.size !== next.size || [...next].some(([key, point]) => visible.get(key) !== point);
     visible = next;
     visibleIds = new Set();
-    for (const [key, point] of visible) {
-      const tile = cache.get(key);
-      if (tile) display(tile, point);
-    }
+    displayVisible();
     if (changed) redraw();
     schedule();
   }
@@ -106,10 +111,12 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
     has: (id: string) => visibleIds.has(id),
     setColors(mode: ColorMode) {
       colorMode = mode;
-      for (const [key, point] of visible) {
-        const tile = cache.get(key);
-        if (tile) display(tile, point);
-      }
+      displayVisible();
+    },
+    setHighlighted(id: string | undefined) {
+      if (highlightedId === id) return;
+      highlightedId = id;
+      displayVisible();
     },
     dispose() {
       setLoader(undefined);

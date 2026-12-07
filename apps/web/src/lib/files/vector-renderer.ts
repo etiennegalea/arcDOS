@@ -1,6 +1,6 @@
 import {
   BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LineSegments, Matrix4,
-  PerspectiveCamera, Points, PointsMaterial, Scene, ShaderMaterial, Spherical, Vector3, Vector4, WebGLRenderer
+  PerspectiveCamera, Points, PointsMaterial, Scene, ShaderMaterial, Spherical, Uint32BufferAttribute, Vector3, Vector4, WebGLRenderer
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { ContentLoader } from './preview';
@@ -27,7 +27,10 @@ export function createVectorRenderer(
 ) {
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
   const scene = new Scene();
-  const thumbnails = createVectorThumbnails(scene, requestRender);
+  const thumbnails = createVectorThumbnails(scene, () => {
+    dotsDirty = true;
+    requestRender();
+  });
   const camera = new PerspectiveCamera(45, 1, 0.01, 500);
   const controls = new OrbitControls(camera, canvas);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -61,7 +64,9 @@ export function createVectorRenderer(
   let mediaPoints: Point[] = [];
   let highlighted: Point | undefined;
   let thumbnailLoader: ContentLoader | undefined;
+  let thumbnailsEnabled = true;
   let thumbnailRefresh: number | undefined;
+  let dotsDirty = false;
   let connectedPairs: Connection[] | undefined;
   let pendingPick: PointerEvent | undefined;
   let pressed: { id: number; x: number; y: number } | undefined;
@@ -102,7 +107,8 @@ export function createVectorRenderer(
     lastRotationFrame = rotating ? now : undefined;
     if (tween || rotating) requestRender();
     controls.update();
-    marker.material.size = highlighted && thumbnails.has(highlighted.id) ? 48 : 22;
+    if (dotsDirty) updateDots();
+    marker.visible = !highlighted || !thumbnails.has(highlighted.id);
     renderer.render(scene, camera);
     if (pendingPick) {
       onHover(pick(pendingPick));
@@ -110,8 +116,20 @@ export function createVectorRenderer(
     }
   }
 
+  function updateDots() {
+    dotsDirty = false;
+    const index = cloud.geometry.getIndex();
+    if (!index) return;
+    let count = 0;
+    points.forEach(({ id }, position) => {
+      if (!thumbnails.has(id)) index.setX(count++, position);
+    });
+    cloud.geometry.setDrawRange(0, count);
+    index.needsUpdate = true;
+  }
+
   function scheduleThumbnails() {
-    if (!thumbnailLoader || !mediaPoints.length || thumbnailRefresh !== undefined) return;
+    if (!thumbnailsEnabled || !thumbnailLoader || !mediaPoints.length || thumbnailRefresh !== undefined) return;
     thumbnailRefresh = window.setTimeout(() => {
       thumbnailRefresh = undefined;
       const { clientWidth: width, clientHeight: height } = canvas;
@@ -346,6 +364,8 @@ export function createVectorRenderer(
       const previous = cloud.geometry;
       cloud.geometry = new BufferGeometry();
       cloud.geometry.setAttribute('position', new Float32BufferAttribute(next.flatMap(({ position }) => position), 3));
+      cloud.geometry.setIndex(new Uint32BufferAttribute(next.length, 1));
+      dotsDirty = true;
       points = next;
       mediaPoints = next.filter(({ file }) => file.entry && thumbnailMedia(file.entry));
       thumbnails.show([]);
@@ -365,6 +385,17 @@ export function createVectorRenderer(
       thumbnails.setLoader(load);
       scheduleThumbnails();
     },
+    setThumbnailsEnabled(enabled: boolean) {
+      if (thumbnailsEnabled === enabled) return;
+      thumbnailsEnabled = enabled;
+      if (enabled) {
+        scheduleThumbnails();
+      } else {
+        clearTimeout(thumbnailRefresh);
+        thumbnailRefresh = undefined;
+        thumbnails.show([]);
+      }
+    },
     setConnections(pairs: Connection[] | undefined) {
       links.visible = pairs !== undefined;
       connections.visible = Boolean(pairs?.length);
@@ -378,6 +409,7 @@ export function createVectorRenderer(
     },
     highlight(point: Point | undefined, neighbors: Point[]) {
       highlighted = point;
+      thumbnails.setHighlighted(point?.id);
       scheduleThumbnails();
       if (neighbors.length * 2 > links.geometry.getAttribute('position').count) {
         links.geometry.dispose();

@@ -254,6 +254,13 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await mockWorkspace(page, baseURL);
+  await page.addInitScript(() => {
+    const drawElements = WebGL2RenderingContext.prototype.drawElements;
+    WebGL2RenderingContext.prototype.drawElements = function (mode, count, type, offset) {
+      if (mode === this.POINTS && this.canvas instanceof HTMLCanvasElement) this.canvas.dataset.drawnDots = String(count);
+      drawElements.call(this, mode, count, type, offset);
+    };
+  });
   // Solid-color synthetic samples make thumbnail pixels easy to distinguish from colored dots.
   const [photo, clip] = await Promise.all(['graph-photo.png', 'graph-movie.webm'].map((name) =>
     readFile(new URL(`./fixtures/${name}`, import.meta.url))));
@@ -264,6 +271,7 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
     path: 'graph-movie.webm', position: { space: VectorSpace.IMAGE, modelId: 'media', x: 1 } };
   // Use the short clip to exercise both the bounded preview and the range-stream path.
   const streamedMovie = { ...movie, entry: { ...movie.entry, sizeBytes: 32n * 1024n * 1024n } };
+  const document = { entry: file, path: file.name, position: { space: VectorSpace.IMAGE, modelId: 'media', x: 0 } };
   await page.route('**/api/files/v1/graph-photo/content', (route) => route.fulfill({ contentType: 'image/png', body: photo }));
   await page.route('**/api/files/v1/graph-movie/content', (route) => {
     const range = route.request().headers().range;
@@ -271,7 +279,7 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
       headers: { 'Accept-Ranges': 'bytes', ...(range ? { 'Content-Range': `bytes 0-${clip.length - 1}/${clip.length}` } : {}) } });
   });
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
-    route.fulfill(wire(ListVectorFilesResponseSchema, { files: [picture, streamedMovie] })));
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files: [picture, streamedMovie, document] })));
   await page.route(searchRpc, (route) => route.fulfill(wire(SearchFilesResponseSchema, { hits: [picture, movie] })));
   await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
     route.fulfill(wire(ListEntriesResponseSchema, { entries: [picture.entry, streamedMovie.entry] })));
@@ -304,7 +312,17 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
   await search.getByRole('button', { name: 'File map' }).click();
   const map = page.getByRole('dialog', { name: 'File map' });
   const mapCanvas = map.getByLabel('Interactive three-dimensional file embedding graph');
+  const thumbnails = map.getByRole('button', { name: 'Thumbnails', exact: true });
+  await expect(thumbnails).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => mediaPixels(mapCanvas), { timeout: 10_000 }).toBeGreaterThan(400);
+  await expect(mapCanvas).toHaveAttribute('data-drawn-dots', '1');
+  await thumbnails.click();
+  await expect(thumbnails).toHaveAttribute('aria-pressed', 'false');
+  await expect(mapCanvas).toHaveAttribute('data-drawn-dots', '3');
+  await expect.poll(() => mediaPixels(mapCanvas)).toBeLessThan(400);
+  await thumbnails.click();
+  await expect(mapCanvas).toHaveAttribute('data-drawn-dots', '1');
+  await expect.poll(() => mediaPixels(mapCanvas)).toBeGreaterThan(400);
   await map.getByRole('button', { name: 'Close file map' }).click();
 
   await openSearch(page);

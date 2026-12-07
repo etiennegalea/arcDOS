@@ -69,7 +69,7 @@ export class Drive {
   connecting = $state(false);
   error = $state('');
   moreError = $state('');
-  changesAvailable = $state(false);
+  changeNotice = $state(0);
   layout = $state<Layout>('list');
   favorites = $state.raw<string[]>([]);
   recent = $state.raw<string[]>([]);
@@ -262,7 +262,7 @@ export class Drive {
     this.signingOut = false;
     this.loading = false;
     this.loadingMore = false;
-    this.changesAvailable = false;
+    this.changeNotice = 0;
   }
 
   async open(location: Location, refresh = false) {
@@ -276,7 +276,7 @@ export class Drive {
     this.loadingMore = false;
     this.error = '';
     this.moreError = '';
-    this.changesAvailable = false;
+    this.changeNotice = 0;
     if (!refresh) {
       this.entries = [];
       this.folder = null;
@@ -396,7 +396,7 @@ export class Drive {
             const folder = this.folder;
             const location = this.location;
             if (!folder || location.section !== 'files') {
-              if (liveChanges) this.changesAvailable = true;
+              if (liveChanges) this.changeNotice += 1;
             } else {
               let changed = false;
               try {
@@ -408,7 +408,7 @@ export class Drive {
                 changed = true;
               }
               if (changed && !signal.aborted && this.folder === folder && this.location === location) {
-                this.changesAvailable = true;
+                this.changeNotice += 1;
               }
             }
           }

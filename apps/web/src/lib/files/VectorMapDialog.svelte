@@ -22,6 +22,7 @@
   let files = $state.raw<VectorFile[]>([]);
   let colorMode = $state<ColorMode>('extension');
   let showConnections = $state(true);
+  let showThumbnails = $state(true);
   let autoRotate = $state(true);
   let bodyWidth = $state(0);
   let sidebarWidth = $state<number>();
@@ -134,6 +135,10 @@
         onclick={() => { showConnections = !showConnections; }}>
         <Icon name="network" size={15} /> Connections
       </button>
+      <button type="button" aria-pressed={showThumbnails} disabled={!plotReady || !visible.length}
+        onclick={() => { showThumbnails = !showThumbnails; }}>
+        <Icon name="image" size={15} /> Thumbnails
+      </button>
       <button type="button" disabled={!plotReady || !visible.length} onclick={() => plot?.reset()}>
         <Icon name="refresh" size={15} /> Reset view
       </button>
@@ -145,7 +150,7 @@
       style:--map-sidebar-max={`${sidebarMaximum}px`}>
       <div class="map-viewport" aria-busy={loading}>
         <VectorPlot bind:this={plot} bind:status={plotStatus} label="Interactive three-dimensional file embedding graph"
-          points={visible} loadContent={client.content} {colorMode} {autoRotate} connections={showConnections ? connections : undefined}
+          points={visible} loadContent={client.content} {showThumbnails} {colorMode} {autoRotate} connections={showConnections ? connections : undefined}
           activePoint={hovered ?? selected} activeNeighbors={hovered && hovered.id !== selectedId ? [] : neighbors}
           shown={!loading && !error} onHover={(id) => { hoveredId = id; }} onSelect={selectNode} />
         {#if loading}

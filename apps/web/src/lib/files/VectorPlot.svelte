@@ -9,7 +9,7 @@
   import type { createVectorRenderer } from './vector-renderer';
 
   let { label, points, loadContent, colorMode = 'extension', connections, activePoint, activeNeighbors = [], autoRotate = true,
-    shown = true, status = $bindable<PlotStatus>('loading'), onHover, onSelect }: {
+    shown = true, showThumbnails = true, status = $bindable<PlotStatus>('loading'), onHover, onSelect }: {
     label: string;
     points: Point[];
     loadContent: ContentLoader;
@@ -19,6 +19,7 @@
     activeNeighbors?: Point[];
     autoRotate?: boolean;
     shown?: boolean;
+    showThumbnails?: boolean;
     status?: PlotStatus;
     onHover: (id: string) => void;
     onSelect: (id: string) => void;
@@ -47,6 +48,7 @@
 
   $effect(() => { renderer?.setPoints(points, untrack(() => colorMode)); });
   $effect(() => { renderer?.setThumbnailLoader(shown ? loadContent : undefined); });
+  $effect(() => { renderer?.setThumbnailsEnabled(showThumbnails); });
   $effect(() => { renderer?.setColors(colorMode); });
   $effect(() => { renderer?.setAutoRotate(autoRotate); });
   $effect(() => { renderer?.setConnections(connections); });

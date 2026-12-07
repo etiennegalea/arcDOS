@@ -20,6 +20,7 @@
   import VectorMapDialog from './VectorMapDialog.svelte';
   import WorkspaceStatus from './WorkspaceStatus.svelte';
   import WorkspaceStorage from './WorkspaceStorage.svelte';
+  import WorkspaceToast from './WorkspaceToast.svelte';
   import { createTransferQueue, type TransferCounts, type TransferJob } from './transfers';
 
   const drive = new Drive();
@@ -62,8 +63,7 @@
   let dialogName = $state('');
   let dialogError = $state('');
   let operationBusy = $state(false);
-  let notice = $state('');
-  let warning = $state('');
+  let notice = $state.raw<{ message: string; warning: boolean }>();
   let fileInput = $state<HTMLInputElement>();
   let jobs = $state.raw<readonly TransferJob[]>([]);
   let transferCounts = $state.raw<TransferCounts>({ completed: 0, total: 0 });
@@ -143,8 +143,7 @@
       vectorMapOpen = false;
       entryMenu = undefined;
       preview = null;
-      notice = '';
-      warning = '';
+      notice = undefined;
       void drive.open(locationFrom(url));
     });
   });
@@ -174,8 +173,11 @@
     preview = null;
     dialog = null;
     operationBusy = false;
-    notice = '';
-    warning = '';
+    notice = undefined;
+  }
+
+  function notify(message: string, warning = false) {
+    notice = { message, warning };
   }
 
   async function chooseWorkspace(workspace?: Workspace, sessionToken?: string, updateUrl = true) {
@@ -213,13 +215,13 @@
       // eslint-disable-next-line svelte/no-navigation-without-resolve
       if (url.pathname !== page.url.pathname || url.search !== page.url.search) await goto(url, { replaceState });
     } catch (error) {
-      if (!request.signal.aborted) warning = fileError(error);
+      if (!request.signal.aborted) notify(fileError(error), true);
     }
   }
 
   function openEntry(entry: Entry) {
     if (entry.trashed) {
-      warning = 'Restore the item to open it.';
+      notify('Restore the item to open it.', true);
     } else {
       void navigate('files', entry);
     }
@@ -301,20 +303,19 @@
     const operation = new AbortController();
     activeOperation = operation;
     operationBusy = true;
-    notice = '';
-    warning = '';
+    notice = undefined;
     dialogError = '';
     try {
       await work(client, operation.signal);
       if (operation.signal.aborted) return false;
-      notice = success;
+      notify(success);
       clearSelection();
       await drive.refresh();
       return true;
     } catch (error) {
       if (!operation.signal.aborted) {
         if (dialog) dialogError = fileError(error);
-        else warning = fileError(error);
+        else notify(fileError(error), true);
         await drive.refresh();
       }
       return false;
@@ -370,7 +371,7 @@
       }
     }, active.kind === 'create-folder' ? 'Folder created.' : active.kind === 'rename' ? 'Item renamed.' : 'Moved to trash.');
     if (done || changed > 0) {
-      if (!done) warning = dialogError;
+      if (!done && dialogError) notify(dialogError, true);
       dialog = null;
     }
   }
@@ -383,8 +384,7 @@
     const items = selection.filter((entry) => !entry.trashed && (mode !== 'copy' || entry.kind === EntryKind.FILE));
     if (!items.length) return;
     clipboard = { mode, entries: items };
-    warning = '';
-    notice = `${items.length} ${items.length === 1 ? 'item' : 'items'} ready to ${mode}. Open a destination folder and choose Paste.`;
+    notify(`${items.length} ${items.length === 1 ? 'item' : 'items'} ready to ${mode}. Open a destination folder and choose Paste.`);
   }
 
   async function place(items: Entry[], destination: Entry, mode: Clipboard['mode']) {
@@ -704,18 +704,6 @@
           </div>
         </div>
 
-        {#if warning || drive.error || drive.moreError}
-          <div class="drive-notice drive-warning" role="alert">
-            <span>{warning || drive.error || drive.moreError}</span>
-            {#if drive.error || drive.moreError}<button type="button" onclick={() => drive.refresh()}>Reload</button>
-            {:else}<button type="button" onclick={() => { warning = ''; }}>Dismiss</button>{/if}
-          </div>
-        {:else if drive.changesAvailable}
-          <div class="drive-notice" role="status"><span>Files changed on the server.</span><button type="button" onclick={() => drive.refresh()}>Refresh files</button></div>
-        {:else if notice}
-          <div class="drive-notice" role="status"><span>{notice}</span><button type="button" onclick={() => { notice = ''; }}>Dismiss</button></div>
-        {/if}
-
         <div class="drive-entries">
           {#if drive.loading && !drive.entries.length}
             <div class="drive-placeholder" role="status">Loading files…</div>
@@ -768,6 +756,21 @@
     {#if vectorMapOpen}
       <VectorMapDialog client={drive.client} onClose={() => { vectorMapOpen = false; }} onOpen={openEntry} />
     {/if}
+    <div class="drive-toasts">
+      {#if notice}
+        {#key notice}<WorkspaceToast message={notice.message} warning={notice.warning} />{/key}
+      {/if}
+      {#if drive.changeNotice}
+        {#key drive.changeNotice}
+          <WorkspaceToast message="Files changed on the server." action={{ label: 'Refresh files', run: () => drive.refresh() }} />
+        {/key}
+      {/if}
+      {#if drive.error || drive.moreError}
+        {#key drive.error || drive.moreError}
+          <WorkspaceToast message={drive.error || drive.moreError} warning action={{ label: 'Reload', run: () => drive.refresh() }} />
+        {/key}
+      {/if}
+    </div>
   {/if}
 
   {#if dialog}

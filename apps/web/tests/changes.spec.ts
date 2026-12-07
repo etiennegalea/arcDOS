@@ -21,6 +21,7 @@ async function historicalJournal(page: Page) {
   let changed = false;
   let folderReads = 0;
   let tailSent = false;
+  let liveSequence = 1000n;
   await page.route('**/arcdos.search.v1.SearchService/GetIndexingStatus',
     (route) => route.fulfill(wire(GetIndexingStatusResponseSchema)));
 
@@ -51,24 +52,42 @@ async function historicalJournal(page: Page) {
         })),
         nextSequence: start + 500n
       }));
+    } else if (request.afterSequence < liveSequence) {
+      await route.fulfill(wire(ListChangesResponseSchema, {
+        changes: [{ sequence: liveSequence, entryId: 'live-file', kind: ChangeKind.CREATED }], nextSequence: liveSequence
+      }));
     } else {
-      await route.fulfill(wire(ListChangesResponseSchema, { nextSequence: 1000n }));
+      await route.fulfill(wire(ListChangesResponseSchema, { nextSequence: liveSequence }));
       tailSent = true;
     }
   });
-  return { cursors, release, folderReads: () => folderReads, tailSent: () => tailSent };
+  return { cursors, release, folderReads: () => folderReads, tailSent: () => tailSent, publish: () => { liveSequence += 1n; } };
 }
 
 test('catches up full journal pages and checks the folder at an empty initial tail', async ({ page }) => {
+  await page.clock.install();
   const journal = await historicalJournal(page);
   await page.goto('/files/');
   await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
+  const entries = page.getByRole('region', { name: 'File entries' });
+  const bounds = await entries.boundingBox();
   expect(journal.folderReads()).toBe(1);
   journal.release();
 
-  await expect(page.getByRole('button', { name: 'Refresh files' })).toBeVisible();
+  const refresh = page.getByRole('button', { name: 'Refresh files', exact: true });
+  await expect(refresh).toBeVisible();
   expect(journal.cursors.slice(0, 3)).toEqual([0n, 500n, 1000n]);
   expect(journal.folderReads()).toBe(2);
+  expect(await entries.boundingBox()).toEqual(bounds);
+  await page.clock.fastForward(9_000);
+  await expect(refresh).toBeHidden();
+
+  journal.publish();
+  await page.clock.fastForward(4_000);
+  await expect(refresh).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(refresh).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
 });
 
 for (const collection of ['favorites', 'trash']) {

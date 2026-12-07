@@ -289,7 +289,7 @@
 }
 .drive-create { flex: none; }
 .drive-create button, .drive-file-actions button, .drive-display > button,
-.drive-notice button, .drive-dialog-actions button, .drive-mobile-disconnect,
+.drive-dialog-actions button, .drive-mobile-disconnect,
 .arc-workspace .drive-primary {
   display: inline-flex;
   align-items: center;
@@ -305,7 +305,7 @@
   white-space: nowrap;
 }
 .drive-create button:hover:enabled, .drive-file-actions button:hover:enabled,
-.drive-display > button:hover:enabled, .drive-notice button:hover,
+.drive-display > button:hover:enabled,
 .drive-dialog-actions button:hover:enabled { background: var(--drive-hover); }
 .arc-workspace .drive-primary {
   background: var(--drive-primary-bg);
@@ -359,20 +359,16 @@
 }
 .drive-view-toggle button[aria-pressed="true"] { background: var(--drive-selected); color: var(--drive-accent-text); }
 .drive-icon-button { min-width: 2.15rem; }
-.drive-notice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-  margin-top: 0.55rem;
-  padding: 0.3rem 0.55rem;
-  border: 1px solid var(--drive-success-border);
-  border-radius: 0.46rem;
-  background: var(--drive-success-bg);
-  color: var(--drive-success-text);
+.drive-toasts {
+  position: fixed;
+  z-index: 8;
+  inset-inline-end: 0.9rem;
+  inset-block-end: 0.9rem;
+  display: grid;
+  gap: 0.45rem;
+  width: min(28rem, calc(100vw - 1.8rem));
+  pointer-events: none;
 }
-.drive-notice.drive-warning { background: var(--drive-warning-bg); border-color: var(--drive-warning-border); color: var(--drive-warning-text); }
-.drive-notice button { min-height: 1.8rem; padding: 0.18rem 0.48rem; font-size: 0.79rem; }
 .drive-placeholder { margin: auto; color: var(--drive-muted); }
 .drive-footer {
   display: flex;
