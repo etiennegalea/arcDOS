@@ -13,6 +13,7 @@
   import Icon from './Icon.svelte';
   import IndexingStatus from './IndexingStatus.svelte';
   import PaneResize from './PaneResize.svelte';
+  import PhotosGallery from './PhotosGallery.svelte';
   import Preview from './Preview.svelte';
   import SearchDialog from './SearchDialog.svelte';
   import { loadThumbnail } from './thumbnail-frame';
@@ -33,6 +34,7 @@
   const minFileListWidth = 240;
   const sections = [
     { id: 'files', label: 'My files', icon: 'folder' },
+    { id: 'photos', label: 'Photos', icon: 'image' },
     { id: 'recent', label: 'Recent', icon: 'clock' },
     { id: 'favorites', label: 'Favorites', icon: 'star' },
     { id: 'trash', label: 'Rubbish bin', icon: 'trash' }
@@ -69,6 +71,7 @@
   let transferCounts = $state.raw<TransferCounts>({ completed: 0, total: 0 });
   let activeWorkspace = $state.raw<Workspace | undefined>();
   let storagePanel = $state<{ lock(): void }>();
+  let photosGallery = $state<ReturnType<typeof PhotosGallery>>();
   let activeOperation: AbortController | undefined;
   let navigation: AbortController | undefined;
   let inspectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -231,6 +234,14 @@
     entryMenu = undefined;
     searchOpen = false;
     vectorMapOpen = true;
+  }
+
+  function launchSearch() {
+    if (section === 'photos') photosGallery?.focusSearch();
+    else {
+      entryMenu = undefined;
+      searchOpen = true;
+    }
   }
 
   function inspectEntry(entry: Entry) {
@@ -478,9 +489,10 @@
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      searchOpen = true;
+      launchSearch();
       return;
     }
+    if (section === 'photos') return;
     if (searchOpen || (preview && event.key === 'Escape')) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('.preview')) return;
@@ -620,7 +632,7 @@
           {/if}
         </nav>
         <button class="drive-search-launch" type="button" aria-label="Search files" title="Search files (Ctrl or Cmd + K)"
-          aria-haspopup="dialog" onclick={() => { entryMenu = undefined; searchOpen = true; }}>
+          aria-haspopup={section === 'photos' ? undefined : 'dialog'} onclick={launchSearch}>
           <Icon name="search" size={18} />
         </button>
         <button class="drive-search-launch" type="button" aria-label="File map" title="File map" aria-haspopup="dialog" onclick={openVectorMap}>
@@ -655,6 +667,11 @@
           </div>
         </div>
 
+        {#if section === 'photos'}
+          <PhotosGallery client={drive.client} loadThumbnail={thumbnails} onDownload={download}
+            bind:this={photosGallery} />
+          <footer class="drive-footer"><IndexingStatus client={drive.client} /></footer>
+        {:else}
         {#if section === 'trash'}
           <p class="drive-bin-notice">Items are permanently deleted after 30 days.</p>
         {/if}
@@ -725,6 +742,7 @@
           <IndexingStatus client={drive.client} />
           <span class="drive-footer-details">{drive.total.toLocaleString()} {drive.total === 1n ? 'item' : 'items'}{selected.size ? ` (${selected.size} selected)` : ''}{!drive.totalKnown && drive.next ? ' loaded' : ''}</span>
         </footer>
+        {/if}
       </div>
       {#if preview}
         <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
@@ -754,7 +772,8 @@
         onClose={() => { searchOpen = false; }} onOpen={openEntry} onOpenMap={openVectorMap} />
     {/if}
     {#if vectorMapOpen}
-      <VectorMapDialog client={drive.client} onClose={() => { vectorMapOpen = false; }} onOpen={openEntry} />
+      <VectorMapDialog client={drive.client} onClose={() => { vectorMapOpen = false; }} onOpen={openEntry}
+        onTopicsChanged={() => photosGallery?.refresh()} />
     {/if}
     <div class="drive-toasts">
       {#if notice}
@@ -762,7 +781,10 @@
       {/if}
       {#if drive.changeNotice}
         {#key drive.changeNotice}
-          <WorkspaceToast message="Files changed on the server." action={{ label: 'Refresh files', run: () => drive.refresh() }} />
+          <WorkspaceToast message="Files changed on the server." action={{ label: 'Refresh files', run: () => {
+            if (section === 'photos') photosGallery?.refresh();
+            return drive.refresh();
+          } }} />
         {/key}
       {/if}
       {#if drive.error || drive.moreError}

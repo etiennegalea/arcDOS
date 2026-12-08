@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file arcdos/search/v1/search.proto.
  */
 export const file_arcdos_search_v1_search: GenFile = /*@__PURE__*/
-  fileDesc("Ch1hcmNkb3Mvc2VhcmNoL3YxL3NlYXJjaC5wcm90bxIQYXJjZG9zLnNlYXJjaC52MSKYAQoSU2VhcmNoRmlsZXNSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEg0KBWxpbWl0GAIgASgNEh0KEHNlbWFudGljX2VuYWJsZWQYAyABKAhIAIgBARIwCgdmaWx0ZXJzGAQgASgLMh8uYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWx0ZXJzQhMKEV9zZW1hbnRpY19lbmFibGVkIu4BCg1TZWFyY2hGaWx0ZXJzEhEKCWZvbGRlcl9pZBgBIAEoCRIoCgRraW5kGAIgASgOMhouYXJjZG9zLmZpbGVzLnYxLkVudHJ5S2luZBISCgpleHRlbnNpb25zGAMgAygJEgwKBHRhZ3MYBCADKAkSIgoVbW9kaWZpZWRfZnJvbV9zZWNvbmRzGAUgASgDSACIAQESJAoXbW9kaWZpZWRfYmVmb3JlX3NlY29uZHMYBiABKANIAYgBAUIYChZfbW9kaWZpZWRfZnJvbV9zZWNvbmRzQhoKGF9tb2RpZmllZF9iZWZvcmVfc2Vjb25kcyK4AQoJU2VhcmNoSGl0EiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5EgwKBHBhdGgYAiABKAkSDAoEdGFncxgDIAMoCRIeChFzZW1hbnRpY19kaXN0YW5jZRgEIAEoAkgAiAEBEjIKCHBvc2l0aW9uGAUgASgLMiAuYXJjZG9zLnNlYXJjaC52MS5WZWN0b3JQb3NpdGlvbkIUChJfc2VtYW50aWNfZGlzdGFuY2UiRgoKU2VhcmNoTGluaxIRCglzb3VyY2VfaWQYASABKAkSEQoJdGFyZ2V0X2lkGAIgASgJEhIKCnNpbWlsYXJpdHkYAyABKAIifwoTU2VhcmNoRmlsZXNSZXNwb25zZRIpCgRoaXRzGAEgAygLMhsuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hIaXQSEAoIaGFzX21vcmUYAiABKAgSKwoFbGlua3MYAyADKAsyHC5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaExpbmsiGgoYR2V0SW5kZXhpbmdTdGF0dXNSZXF1ZXN0Ip0BChlHZXRJbmRleGluZ1N0YXR1c1Jlc3BvbnNlEhAKCHNjYW5uaW5nGAEgASgIEhUKDXBlbmRpbmdfaXRlbXMYAiABKAQSFwoPY29tcGxldGVkX2l0ZW1zGAMgASgEEhMKC3RvdGFsX2l0ZW1zGAQgASgEEhcKD3NlbWFudGljX2FjdGl2ZRgFIAEoCBIQCghyZXRyeWluZxgGIAEoCCJLCg5TZXRUYWdzUmVxdWVzdBIQCghlbnRyeV9pZBgBIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgCIAEoCRIMCgR0YWdzGAMgAygJIh8KD1NldFRhZ3NSZXNwb25zZRIMCgR0YWdzGAEgAygJIiwKFkxpc3RWZWN0b3JGaWxlc1JlcXVlc3QSEgoKcGFnZV90b2tlbhgBIAEoCSJxCg5WZWN0b3JQb3NpdGlvbhIsCgVzcGFjZRgBIAEoDjIdLmFyY2Rvcy5zZWFyY2gudjEuVmVjdG9yU3BhY2USEAoIbW9kZWxfaWQYAiABKAkSCQoBeBgDIAEoAhIJCgF5GAQgASgCEgkKAXoYBSABKAIigwEKClZlY3RvckZpbGUSJQoFZW50cnkYASABKAsyFi5hcmNkb3MuZmlsZXMudjEuRW50cnkSDAoEcGF0aBgCIAEoCRIMCgR0YWdzGAMgAygJEjIKCHBvc2l0aW9uGAQgASgLMiAuYXJjZG9zLnNlYXJjaC52MS5WZWN0b3JQb3NpdGlvbiJfChdMaXN0VmVjdG9yRmlsZXNSZXNwb25zZRIrCgVmaWxlcxgBIAMoCzIcLmFyY2Rvcy5zZWFyY2gudjEuVmVjdG9yRmlsZRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkqWgoLVmVjdG9yU3BhY2USHAoYVkVDVE9SX1NQQUNFX1VOU1BFQ0lGSUVEEAASFQoRVkVDVE9SX1NQQUNFX1RFWFQQARIWChJWRUNUT1JfU1BBQ0VfSU1BR0UQAjKZAwoNU2VhcmNoU2VydmljZRJcCgtTZWFyY2hGaWxlcxIkLmFyY2Rvcy5zZWFyY2gudjEuU2VhcmNoRmlsZXNSZXF1ZXN0GiUuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWxlc1Jlc3BvbnNlIgASbgoRR2V0SW5kZXhpbmdTdGF0dXMSKi5hcmNkb3Muc2VhcmNoLnYxLkdldEluZGV4aW5nU3RhdHVzUmVxdWVzdBorLmFyY2Rvcy5zZWFyY2gudjEuR2V0SW5kZXhpbmdTdGF0dXNSZXNwb25zZSIAElAKB1NldFRhZ3MSIC5hcmNkb3Muc2VhcmNoLnYxLlNldFRhZ3NSZXF1ZXN0GiEuYXJjZG9zLnNlYXJjaC52MS5TZXRUYWdzUmVzcG9uc2UiABJoCg9MaXN0VmVjdG9yRmlsZXMSKC5hcmNkb3Muc2VhcmNoLnYxLkxpc3RWZWN0b3JGaWxlc1JlcXVlc3QaKS5hcmNkb3Muc2VhcmNoLnYxLkxpc3RWZWN0b3JGaWxlc1Jlc3BvbnNlIgBCFwoTaW8uYXJjZG9zLnNlYXJjaC52MVABYgZwcm90bzM", [file_arcdos_files_v1_files]);
+  fileDesc("Ch1hcmNkb3Mvc2VhcmNoL3YxL3NlYXJjaC5wcm90bxIQYXJjZG9zLnNlYXJjaC52MSKYAQoSU2VhcmNoRmlsZXNSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEg0KBWxpbWl0GAIgASgNEh0KEHNlbWFudGljX2VuYWJsZWQYAyABKAhIAIgBARIwCgdmaWx0ZXJzGAQgASgLMh8uYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWx0ZXJzQhMKEV9zZW1hbnRpY19lbmFibGVkIu4BCg1TZWFyY2hGaWx0ZXJzEhEKCWZvbGRlcl9pZBgBIAEoCRIoCgRraW5kGAIgASgOMhouYXJjZG9zLmZpbGVzLnYxLkVudHJ5S2luZBISCgpleHRlbnNpb25zGAMgAygJEgwKBHRhZ3MYBCADKAkSIgoVbW9kaWZpZWRfZnJvbV9zZWNvbmRzGAUgASgDSACIAQESJAoXbW9kaWZpZWRfYmVmb3JlX3NlY29uZHMYBiABKANIAYgBAUIYChZfbW9kaWZpZWRfZnJvbV9zZWNvbmRzQhoKGF9tb2RpZmllZF9iZWZvcmVfc2Vjb25kcyK4AQoJU2VhcmNoSGl0EiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5EgwKBHBhdGgYAiABKAkSDAoEdGFncxgDIAMoCRIeChFzZW1hbnRpY19kaXN0YW5jZRgEIAEoAkgAiAEBEjIKCHBvc2l0aW9uGAUgASgLMiAuYXJjZG9zLnNlYXJjaC52MS5WZWN0b3JQb3NpdGlvbkIUChJfc2VtYW50aWNfZGlzdGFuY2UiRgoKU2VhcmNoTGluaxIRCglzb3VyY2VfaWQYASABKAkSEQoJdGFyZ2V0X2lkGAIgASgJEhIKCnNpbWlsYXJpdHkYAyABKAIifwoTU2VhcmNoRmlsZXNSZXNwb25zZRIpCgRoaXRzGAEgAygLMhsuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hIaXQSEAoIaGFzX21vcmUYAiABKAgSKwoFbGlua3MYAyADKAsyHC5hcmNkb3Muc2VhcmNoLnYxLlNlYXJjaExpbmsiGgoYR2V0SW5kZXhpbmdTdGF0dXNSZXF1ZXN0Ip0BChlHZXRJbmRleGluZ1N0YXR1c1Jlc3BvbnNlEhAKCHNjYW5uaW5nGAEgASgIEhUKDXBlbmRpbmdfaXRlbXMYAiABKAQSFwoPY29tcGxldGVkX2l0ZW1zGAMgASgEEhMKC3RvdGFsX2l0ZW1zGAQgASgEEhcKD3NlbWFudGljX2FjdGl2ZRgFIAEoCBIQCghyZXRyeWluZxgGIAEoCCJLCg5TZXRUYWdzUmVxdWVzdBIQCghlbnRyeV9pZBgBIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgCIAEoCRIMCgR0YWdzGAMgAygJIh8KD1NldFRhZ3NSZXNwb25zZRIMCgR0YWdzGAEgAygJIkEKFkxpc3RWZWN0b3JGaWxlc1JlcXVlc3QSEgoKcGFnZV90b2tlbhgBIAEoCRITCgtwaG90b3Nfb25seRgCIAEoCCJxCg5WZWN0b3JQb3NpdGlvbhIsCgVzcGFjZRgBIAEoDjIdLmFyY2Rvcy5zZWFyY2gudjEuVmVjdG9yU3BhY2USEAoIbW9kZWxfaWQYAiABKAkSCQoBeBgDIAEoAhIJCgF5GAQgASgCEgkKAXoYBSABKAIiswIKClZlY3RvckZpbGUSJQoFZW50cnkYASABKAsyFi5hcmNkb3MuZmlsZXMudjEuRW50cnkSDAoEcGF0aBgCIAEoCRIMCgR0YWdzGAMgAygJEjIKCHBvc2l0aW9uGAQgASgLMiAuYXJjZG9zLnNlYXJjaC52MS5WZWN0b3JQb3NpdGlvbhITCgtpbWFnZV90b3BpYxgFIAEoCRIaChJpbWFnZV90b3BpY19tYW51YWwYBiABKAgSHQoVc3VnZ2VzdGVkX2ltYWdlX3RvcGljGAcgASgJEhwKFHN1cHBvcnRzX2ltYWdlX3RvcGljGAggASgIEhQKDHBob3RvX3Blb3BsZRgJIAMoCRIqCgVmYWNlcxgKIAMoCzIbLmFyY2Rvcy5zZWFyY2gudjEuUGhvdG9GYWNlIl8KF0xpc3RWZWN0b3JGaWxlc1Jlc3BvbnNlEisKBWZpbGVzGAEgAygLMhwuYXJjZG9zLnNlYXJjaC52MS5WZWN0b3JGaWxlEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSI+ChhHZXRJbWFnZU5laWdoYm9yc1JlcXVlc3QSEAoIZW50cnlfaWQYASABKAkSEAoIcmV2aXNpb24YAiABKAkiRwoNSW1hZ2VOZWlnaGJvchIQCghlbnRyeV9pZBgBIAEoCRIQCghyZXZpc2lvbhgCIAEoCRISCgpzaW1pbGFyaXR5GAMgASgCIk8KGUdldEltYWdlTmVpZ2hib3JzUmVzcG9uc2USMgoJbmVpZ2hib3JzGAEgAygLMh8uYXJjZG9zLnNlYXJjaC52MS5JbWFnZU5laWdoYm9yIj8KEEltYWdlVG9waWNUYXJnZXQSEAoIZW50cnlfaWQYASABKAkSGQoRZXhwZWN0ZWRfcmV2aXNpb24YAiABKAkiagoVU2V0SW1hZ2VUb3BpY3NSZXF1ZXN0EjMKB3RhcmdldHMYASADKAsyIi5hcmNkb3Muc2VhcmNoLnYxLkltYWdlVG9waWNUYXJnZXQSEgoFdG9waWMYAiABKAlIAIgBAUIICgZfdG9waWMiNgoWU2V0SW1hZ2VUb3BpY3NSZXNwb25zZRISCgV0b3BpYxgBIAEoCUgAiAEBQggKBl90b3BpYyJUChVTZXRQaG90b1Blb3BsZVJlcXVlc3QSEAoIZW50cnlfaWQYASABKAkSGQoRZXhwZWN0ZWRfcmV2aXNpb24YAiABKAkSDgoGcGVvcGxlGAMgAygJIigKFlNldFBob3RvUGVvcGxlUmVzcG9uc2USDgoGcGVvcGxlGAEgAygJIpwBCglQaG90b0ZhY2USDwoHZmFjZV9pZBgBIAEoCRIQCghncm91cF9pZBgCIAEoCRISCgpncm91cF9uYW1lGAMgASgJEgwKBGxlZnQYBCABKAISCwoDdG9wGAUgASgCEg0KBXJpZ2h0GAYgASgCEg4KBmJvdHRvbRgHIAEoAhIOCgZoaWRkZW4YCCABKAgSDgoGbWFudWFsGAkgASgIIrUBChZVcGRhdGVQaG90b0ZhY2VSZXF1ZXN0EhAKCGVudHJ5X2lkGAEgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgJEg8KB2ZhY2VfaWQYAyABKAkSFAoKZ3JvdXBfbmFtZRgEIAEoCUgAEhcKDW1vdmVfdG9fZ3JvdXAYBSABKAlIABISCghzZXBhcmF0ZRgGIAEoCEgAEhAKBmhpZGRlbhgHIAEoCEgAQggKBmNoYW5nZSJEChdVcGRhdGVQaG90b0ZhY2VSZXNwb25zZRIpCgRmYWNlGAEgASgLMhsuYXJjZG9zLnNlYXJjaC52MS5QaG90b0ZhY2UqWgoLVmVjdG9yU3BhY2USHAoYVkVDVE9SX1NQQUNFX1VOU1BFQ0lGSUVEEAASFQoRVkVDVE9SX1NQQUNFX1RFWFQQARIWChJWRUNUT1JfU1BBQ0VfSU1BR0UQAjLBBgoNU2VhcmNoU2VydmljZRJcCgtTZWFyY2hGaWxlcxIkLmFyY2Rvcy5zZWFyY2gudjEuU2VhcmNoRmlsZXNSZXF1ZXN0GiUuYXJjZG9zLnNlYXJjaC52MS5TZWFyY2hGaWxlc1Jlc3BvbnNlIgASbgoRR2V0SW5kZXhpbmdTdGF0dXMSKi5hcmNkb3Muc2VhcmNoLnYxLkdldEluZGV4aW5nU3RhdHVzUmVxdWVzdBorLmFyY2Rvcy5zZWFyY2gudjEuR2V0SW5kZXhpbmdTdGF0dXNSZXNwb25zZSIAElAKB1NldFRhZ3MSIC5hcmNkb3Muc2VhcmNoLnYxLlNldFRhZ3NSZXF1ZXN0GiEuYXJjZG9zLnNlYXJjaC52MS5TZXRUYWdzUmVzcG9uc2UiABJoCg9MaXN0VmVjdG9yRmlsZXMSKC5hcmNkb3Muc2VhcmNoLnYxLkxpc3RWZWN0b3JGaWxlc1JlcXVlc3QaKS5hcmNkb3Muc2VhcmNoLnYxLkxpc3RWZWN0b3JGaWxlc1Jlc3BvbnNlIgASbgoRR2V0SW1hZ2VOZWlnaGJvcnMSKi5hcmNkb3Muc2VhcmNoLnYxLkdldEltYWdlTmVpZ2hib3JzUmVxdWVzdBorLmFyY2Rvcy5zZWFyY2gudjEuR2V0SW1hZ2VOZWlnaGJvcnNSZXNwb25zZSIAEmUKDlNldEltYWdlVG9waWNzEicuYXJjZG9zLnNlYXJjaC52MS5TZXRJbWFnZVRvcGljc1JlcXVlc3QaKC5hcmNkb3Muc2VhcmNoLnYxLlNldEltYWdlVG9waWNzUmVzcG9uc2UiABJlCg5TZXRQaG90b1Blb3BsZRInLmFyY2Rvcy5zZWFyY2gudjEuU2V0UGhvdG9QZW9wbGVSZXF1ZXN0GiguYXJjZG9zLnNlYXJjaC52MS5TZXRQaG90b1Blb3BsZVJlc3BvbnNlIgASaAoPVXBkYXRlUGhvdG9GYWNlEiguYXJjZG9zLnNlYXJjaC52MS5VcGRhdGVQaG90b0ZhY2VSZXF1ZXN0GikuYXJjZG9zLnNlYXJjaC52MS5VcGRhdGVQaG90b0ZhY2VSZXNwb25zZSIAQhcKE2lvLmFyY2Rvcy5zZWFyY2gudjFQAWIGcHJvdG8z", [file_arcdos_files_v1_files]);
 
 /**
  * @generated from message arcdos.search.v1.SearchFilesRequest
@@ -348,6 +348,13 @@ export type ListVectorFilesRequest = Message<"arcdos.search.v1.ListVectorFilesRe
    * @generated from field: string page_token = 1;
    */
   pageToken: string;
+
+  /**
+   * Return only supported image formats and include their named people and pets.
+   *
+   * @generated from field: bool photos_only = 2;
+   */
+  photosOnly: boolean;
 };
 
 /**
@@ -421,6 +428,48 @@ export type VectorFile = Message<"arcdos.search.v1.VectorFile"> & {
    * @generated from field: arcdos.search.v1.VectorPosition position = 4;
    */
   position?: VectorPosition | undefined;
+
+  /**
+   * Effective image subject, independent of user tags. Empty when unclassified.
+   *
+   * @generated from field: string image_topic = 5;
+   */
+  imageTopic: string;
+
+  /**
+   * True for a manual label or an explicit decision to leave the image unclassified.
+   *
+   * @generated from field: bool image_topic_manual = 6;
+   */
+  imageTopicManual: boolean;
+
+  /**
+   * Current model suggestion, if available.
+   *
+   * @generated from field: string suggested_image_topic = 7;
+   */
+  suggestedImageTopic: string;
+
+  /**
+   * This live file supports assigning a topic even without an embedding.
+   *
+   * @generated from field: bool supports_image_topic = 8;
+   */
+  supportsImageTopic: boolean;
+
+  /**
+   * Names assigned by workspace members to the people or pets pictured.
+   *
+   * @generated from field: repeated string photo_people = 9;
+   */
+  photoPeople: string[];
+
+  /**
+   * Detected faces for this revision, returned only in the Photos listing.
+   *
+   * @generated from field: repeated arcdos.search.v1.PhotoFace faces = 10;
+   */
+  faces: PhotoFace[];
 };
 
 /**
@@ -453,6 +502,323 @@ export type ListVectorFilesResponse = Message<"arcdos.search.v1.ListVectorFilesR
  */
 export const ListVectorFilesResponseSchema: GenMessage<ListVectorFilesResponse> = /*@__PURE__*/
   messageDesc(file_arcdos_search_v1_search, 12);
+
+/**
+ * @generated from message arcdos.search.v1.GetImageNeighborsRequest
+ */
+export type GetImageNeighborsRequest = Message<"arcdos.search.v1.GetImageNeighborsRequest"> & {
+  /**
+   * Opaque ID and current revision of the selected image.
+   *
+   * @generated from field: string entry_id = 1;
+   */
+  entryId: string;
+
+  /**
+   * @generated from field: string revision = 2;
+   */
+  revision: string;
+};
+
+/**
+ * Describes the message arcdos.search.v1.GetImageNeighborsRequest.
+ * Use `create(GetImageNeighborsRequestSchema)` to create a new message.
+ */
+export const GetImageNeighborsRequestSchema: GenMessage<GetImageNeighborsRequest> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 13);
+
+/**
+ * @generated from message arcdos.search.v1.ImageNeighbor
+ */
+export type ImageNeighbor = Message<"arcdos.search.v1.ImageNeighbor"> & {
+  /**
+   * @generated from field: string entry_id = 1;
+   */
+  entryId: string;
+
+  /**
+   * @generated from field: string revision = 2;
+   */
+  revision: string;
+
+  /**
+   * Cosine similarity in the original image embedding space.
+   *
+   * @generated from field: float similarity = 3;
+   */
+  similarity: number;
+};
+
+/**
+ * Describes the message arcdos.search.v1.ImageNeighbor.
+ * Use `create(ImageNeighborSchema)` to create a new message.
+ */
+export const ImageNeighborSchema: GenMessage<ImageNeighbor> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 14);
+
+/**
+ * @generated from message arcdos.search.v1.GetImageNeighborsResponse
+ */
+export type GetImageNeighborsResponse = Message<"arcdos.search.v1.GetImageNeighborsResponse"> & {
+  /**
+   * Up to five current same-model image neighbors, strongest first.
+   *
+   * @generated from field: repeated arcdos.search.v1.ImageNeighbor neighbors = 1;
+   */
+  neighbors: ImageNeighbor[];
+};
+
+/**
+ * Describes the message arcdos.search.v1.GetImageNeighborsResponse.
+ * Use `create(GetImageNeighborsResponseSchema)` to create a new message.
+ */
+export const GetImageNeighborsResponseSchema: GenMessage<GetImageNeighborsResponse> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 15);
+
+/**
+ * @generated from message arcdos.search.v1.ImageTopicTarget
+ */
+export type ImageTopicTarget = Message<"arcdos.search.v1.ImageTopicTarget"> & {
+  /**
+   * @generated from field: string entry_id = 1;
+   */
+  entryId: string;
+
+  /**
+   * @generated from field: string expected_revision = 2;
+   */
+  expectedRevision: string;
+};
+
+/**
+ * Describes the message arcdos.search.v1.ImageTopicTarget.
+ * Use `create(ImageTopicTargetSchema)` to create a new message.
+ */
+export const ImageTopicTargetSchema: GenMessage<ImageTopicTarget> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 16);
+
+/**
+ * @generated from message arcdos.search.v1.SetImageTopicsRequest
+ */
+export type SetImageTopicsRequest = Message<"arcdos.search.v1.SetImageTopicsRequest"> & {
+  /**
+   * Atomically update one to 32 live images.
+   *
+   * @generated from field: repeated arcdos.search.v1.ImageTopicTarget targets = 1;
+   */
+  targets: ImageTopicTarget[];
+
+  /**
+   * Omit to use the model suggestion. An empty string leaves images unclassified.
+   *
+   * @generated from field: optional string topic = 2;
+   */
+  topic?: string | undefined;
+};
+
+/**
+ * Describes the message arcdos.search.v1.SetImageTopicsRequest.
+ * Use `create(SetImageTopicsRequestSchema)` to create a new message.
+ */
+export const SetImageTopicsRequestSchema: GenMessage<SetImageTopicsRequest> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 17);
+
+/**
+ * @generated from message arcdos.search.v1.SetImageTopicsResponse
+ */
+export type SetImageTopicsResponse = Message<"arcdos.search.v1.SetImageTopicsResponse"> & {
+  /**
+   * Normalized override. Unset when automatic classification was restored.
+   *
+   * @generated from field: optional string topic = 1;
+   */
+  topic?: string | undefined;
+};
+
+/**
+ * Describes the message arcdos.search.v1.SetImageTopicsResponse.
+ * Use `create(SetImageTopicsResponseSchema)` to create a new message.
+ */
+export const SetImageTopicsResponseSchema: GenMessage<SetImageTopicsResponse> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 18);
+
+/**
+ * @generated from message arcdos.search.v1.SetPhotoPeopleRequest
+ */
+export type SetPhotoPeopleRequest = Message<"arcdos.search.v1.SetPhotoPeopleRequest"> & {
+  /**
+   * @generated from field: string entry_id = 1;
+   */
+  entryId: string;
+
+  /**
+   * @generated from field: string expected_revision = 2;
+   */
+  expectedRevision: string;
+
+  /**
+   * Replace the confirmed names. An empty list clears them.
+   *
+   * @generated from field: repeated string people = 3;
+   */
+  people: string[];
+};
+
+/**
+ * Describes the message arcdos.search.v1.SetPhotoPeopleRequest.
+ * Use `create(SetPhotoPeopleRequestSchema)` to create a new message.
+ */
+export const SetPhotoPeopleRequestSchema: GenMessage<SetPhotoPeopleRequest> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 19);
+
+/**
+ * @generated from message arcdos.search.v1.SetPhotoPeopleResponse
+ */
+export type SetPhotoPeopleResponse = Message<"arcdos.search.v1.SetPhotoPeopleResponse"> & {
+  /**
+   * @generated from field: repeated string people = 1;
+   */
+  people: string[];
+};
+
+/**
+ * Describes the message arcdos.search.v1.SetPhotoPeopleResponse.
+ * Use `create(SetPhotoPeopleResponseSchema)` to create a new message.
+ */
+export const SetPhotoPeopleResponseSchema: GenMessage<SetPhotoPeopleResponse> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 20);
+
+/**
+ * @generated from message arcdos.search.v1.PhotoFace
+ */
+export type PhotoFace = Message<"arcdos.search.v1.PhotoFace"> & {
+  /**
+   * @generated from field: string face_id = 1;
+   */
+  faceId: string;
+
+  /**
+   * @generated from field: string group_id = 2;
+   */
+  groupId: string;
+
+  /**
+   * @generated from field: string group_name = 3;
+   */
+  groupName: string;
+
+  /**
+   * Bounding rectangle relative to the oriented image, in the range [0, 1].
+   *
+   * @generated from field: float left = 4;
+   */
+  left: number;
+
+  /**
+   * @generated from field: float top = 5;
+   */
+  top: number;
+
+  /**
+   * @generated from field: float right = 6;
+   */
+  right: number;
+
+  /**
+   * @generated from field: float bottom = 7;
+   */
+  bottom: number;
+
+  /**
+   * @generated from field: bool hidden = 8;
+   */
+  hidden: boolean;
+
+  /**
+   * @generated from field: bool manual = 9;
+   */
+  manual: boolean;
+};
+
+/**
+ * Describes the message arcdos.search.v1.PhotoFace.
+ * Use `create(PhotoFaceSchema)` to create a new message.
+ */
+export const PhotoFaceSchema: GenMessage<PhotoFace> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 21);
+
+/**
+ * @generated from message arcdos.search.v1.UpdatePhotoFaceRequest
+ */
+export type UpdatePhotoFaceRequest = Message<"arcdos.search.v1.UpdatePhotoFaceRequest"> & {
+  /**
+   * @generated from field: string entry_id = 1;
+   */
+  entryId: string;
+
+  /**
+   * @generated from field: string expected_revision = 2;
+   */
+  expectedRevision: string;
+
+  /**
+   * @generated from field: string face_id = 3;
+   */
+  faceId: string;
+
+  /**
+   * @generated from oneof arcdos.search.v1.UpdatePhotoFaceRequest.change
+   */
+  change: {
+    /**
+     * @generated from field: string group_name = 4;
+     */
+    value: string;
+    case: "groupName";
+  } | {
+    /**
+     * @generated from field: string move_to_group = 5;
+     */
+    value: string;
+    case: "moveToGroup";
+  } | {
+    /**
+     * @generated from field: bool separate = 6;
+     */
+    value: boolean;
+    case: "separate";
+  } | {
+    /**
+     * @generated from field: bool hidden = 7;
+     */
+    value: boolean;
+    case: "hidden";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message arcdos.search.v1.UpdatePhotoFaceRequest.
+ * Use `create(UpdatePhotoFaceRequestSchema)` to create a new message.
+ */
+export const UpdatePhotoFaceRequestSchema: GenMessage<UpdatePhotoFaceRequest> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 22);
+
+/**
+ * @generated from message arcdos.search.v1.UpdatePhotoFaceResponse
+ */
+export type UpdatePhotoFaceResponse = Message<"arcdos.search.v1.UpdatePhotoFaceResponse"> & {
+  /**
+   * @generated from field: arcdos.search.v1.PhotoFace face = 1;
+   */
+  face?: PhotoFace | undefined;
+};
+
+/**
+ * Describes the message arcdos.search.v1.UpdatePhotoFaceResponse.
+ * Use `create(UpdatePhotoFaceResponseSchema)` to create a new message.
+ */
+export const UpdatePhotoFaceResponseSchema: GenMessage<UpdatePhotoFaceResponse> = /*@__PURE__*/
+  messageDesc(file_arcdos_search_v1_search, 23);
 
 /**
  * @generated from enum arcdos.search.v1.VectorSpace
@@ -517,6 +883,38 @@ export const SearchService: GenService<{
     methodKind: "unary";
     input: typeof ListVectorFilesRequestSchema;
     output: typeof ListVectorFilesResponseSchema;
+  },
+  /**
+   * @generated from rpc arcdos.search.v1.SearchService.GetImageNeighbors
+   */
+  getImageNeighbors: {
+    methodKind: "unary";
+    input: typeof GetImageNeighborsRequestSchema;
+    output: typeof GetImageNeighborsResponseSchema;
+  },
+  /**
+   * @generated from rpc arcdos.search.v1.SearchService.SetImageTopics
+   */
+  setImageTopics: {
+    methodKind: "unary";
+    input: typeof SetImageTopicsRequestSchema;
+    output: typeof SetImageTopicsResponseSchema;
+  },
+  /**
+   * @generated from rpc arcdos.search.v1.SearchService.SetPhotoPeople
+   */
+  setPhotoPeople: {
+    methodKind: "unary";
+    input: typeof SetPhotoPeopleRequestSchema;
+    output: typeof SetPhotoPeopleResponseSchema;
+  },
+  /**
+   * @generated from rpc arcdos.search.v1.SearchService.UpdatePhotoFace
+   */
+  updatePhotoFace: {
+    methodKind: "unary";
+    input: typeof UpdatePhotoFaceRequestSchema;
+    output: typeof UpdatePhotoFaceResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_arcdos_search_v1_search, 0);

@@ -3,7 +3,7 @@ import { EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/fi
 import { createFileClient, fileError, requireEntry, rpcOptions, type FileAuth, type FileClient, type WorkspaceScope } from './client';
 import { endSession, getSession, type Session } from './session';
 
-export type Section = 'files' | 'recent' | 'favorites' | 'trash';
+export type Section = 'files' | 'photos' | 'recent' | 'favorites' | 'trash';
 export type Layout = 'list' | 'grid';
 export type Sort = 'default' | 'name' | 'newest' | 'largest';
 export interface Location { section: Section; folderId: string; path?: string[] }
@@ -16,7 +16,7 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
 
 export function locationFrom(url: { pathname?: string; searchParams: Pick<URLSearchParams, 'get'> }): Location {
   const view = url.searchParams.get('view');
-  if (view === 'recent' || view === 'favorites' || view === 'trash') {
+  if (view === 'photos' || view === 'recent' || view === 'favorites' || view === 'trash') {
     return { section: view, folderId: '' };
   }
   const suffix = /^\/files\/(.+?)\/?$/.exec(url.pathname ?? '')?.[1];
@@ -313,7 +313,7 @@ export class Drive {
         this.next = page.nextPageToken;
         this.total = page.totalEntries ?? BigInt(page.entries.length);
         this.totalKnown = page.totalEntries !== undefined || !page.nextPageToken;
-      } else {
+      } else if (location.section !== 'photos') {
         const ids = location.section === 'favorites' ? this.favorites : this.recent;
         const entries = await getKnownEntries(client, ids, request.signal);
         if (request.signal.aborted) return;

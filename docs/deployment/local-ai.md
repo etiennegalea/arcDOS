@@ -73,7 +73,25 @@ sudo env ARCDOS_AI_IMAGE_SEARCH=true bash scripts/prepare-semantic-search.sh
 
 ArcDOS indexes existing and new JPEG, PNG, WebP, GIF, BMP, TIFF, and AVIF files in the background. The worker uses the first frame and accepts up to 16 MiB and 16 million pixels per image. Date, folder, extension, and tag filters also apply to image matches. Search for a description of a synthetic image whose filename omits those words. Choose **Images** to limit results to image files, and open a point in the relationship graph to preview its file.
 
+In **File map**, choose **View → Topics** to group images by their predicted subject. The server uses the configured CLIP text encoder and existing image vectors. Existing image embeddings are reused after an upgrade. To check the feature, import the synthetic yellow bicycle, blue bicycle, and yellow kayak fixtures. The two bicycles should share a topic and the kayak should appear under its own topic. In **Embeddings** view, selecting a bicycle should show the other bicycle under **Visual matches** without linking the kayak.
+
+Select an image and choose **Edit topic** to assign a label, leave the image unclassified, or restore its automatic topic. In Topics view, use **Select images** to apply one decision to a batch. Manually assigned topics are searchable as keywords and can be set while the embedding worker is offline.
+
 The private image vectors live in `/data/state/image-semantic.db` and its WAL. Set `ARCDOS_AI_IMAGE_SEARCH=false` and recreate the worker to turn off visual matching. Keyword results and document semantic search remain available.
+
+### Enable local face matching
+
+Set `ARCDOS_AI_FACE_MATCHING=true` in the Compose environment. Prepare the pinned YuNet detector and SFace encoder on the host, then rebuild the server and AI worker using the existing Compose deployment instructions.
+
+```sh
+sudo env ARCDOS_AI_FACE_MATCHING=true bash scripts/prepare-semantic-search.sh
+```
+
+The optional worker processes supported raster photos in configured workspaces that use the AI overlay. Secure workspaces keep their existing inference boundary. Initial indexing runs in the background and can take time on a large library. Use **Refresh photos** in the Photos view to pick up completed scans.
+
+Use the **Face group** filter to browse matches. Open a photo and select a face in its preview to name its group, move the face to an existing group, start a separate group, or hide and restore the face. Named groups are also searchable from Photos and appear under **People and pets**. Pet names use the manual photo labels.
+
+The pilot compares cosine scores with up to 4,096 current group representatives. Its initial threshold is 0.50 with a minimum 0.08 gap over the runner-up. It starts a separate group when the match is ambiguous. Evaluate group precision, missed faces, backfill time and memory on the target VM before indexing a larger collection. The private workspace catalog stores boxes and vectors. Turning off face matching pauses inference. Permanently removing a photo removes its stored detections. [OpenCV YuNet and SFace guide](https://docs.opencv.org/4.13.0/d0/dd4/tutorial_dnn_face.html)
 
 ### Validate M6.1
 

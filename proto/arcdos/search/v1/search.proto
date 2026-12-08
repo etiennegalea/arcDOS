@@ -13,6 +13,10 @@ service SearchService {
   rpc GetIndexingStatus(GetIndexingStatusRequest) returns (GetIndexingStatusResponse) {}
   rpc SetTags(SetTagsRequest) returns (SetTagsResponse) {}
   rpc ListVectorFiles(ListVectorFilesRequest) returns (ListVectorFilesResponse) {}
+  rpc GetImageNeighbors(GetImageNeighborsRequest) returns (GetImageNeighborsResponse) {}
+  rpc SetImageTopics(SetImageTopicsRequest) returns (SetImageTopicsResponse) {}
+  rpc SetPhotoPeople(SetPhotoPeopleRequest) returns (SetPhotoPeopleResponse) {}
+  rpc UpdatePhotoFace(UpdatePhotoFaceRequest) returns (UpdatePhotoFaceResponse) {}
 }
 
 message SearchFilesRequest {
@@ -105,6 +109,8 @@ message SetTagsResponse {
 message ListVectorFilesRequest {
   // Continue from the previous response. Omit for the first page.
   string page_token = 1;
+  // Return only supported image formats and include their named people and pets.
+  bool photos_only = 2;
 }
 
 enum VectorSpace {
@@ -128,10 +134,97 @@ message VectorFile {
   repeated string tags = 3;
   // A three-dimensional projection of the current file embedding, if available.
   VectorPosition position = 4;
+  // Effective image subject, independent of user tags. Empty when unclassified.
+  string image_topic = 5;
+  // True for a manual label or an explicit decision to leave the image unclassified.
+  bool image_topic_manual = 6;
+  // Current model suggestion, if available.
+  string suggested_image_topic = 7;
+  // This live file supports assigning a topic even without an embedding.
+  bool supports_image_topic = 8;
+  // Names assigned by workspace members to the people or pets pictured.
+  repeated string photo_people = 9;
+  // Detected faces for this revision, returned only in the Photos listing.
+  repeated PhotoFace faces = 10;
 }
 
 message ListVectorFilesResponse {
   repeated VectorFile files = 1;
   // Continue even if this page contained no live files.
   string next_page_token = 2;
+}
+
+message GetImageNeighborsRequest {
+  // Opaque ID and current revision of the selected image.
+  string entry_id = 1;
+  string revision = 2;
+}
+
+message ImageNeighbor {
+  string entry_id = 1;
+  string revision = 2;
+  // Cosine similarity in the original image embedding space.
+  float similarity = 3;
+}
+
+message GetImageNeighborsResponse {
+  // Up to five current same-model image neighbors, strongest first.
+  repeated ImageNeighbor neighbors = 1;
+}
+
+message ImageTopicTarget {
+  string entry_id = 1;
+  string expected_revision = 2;
+}
+
+message SetImageTopicsRequest {
+  // Atomically update one to 32 live images.
+  repeated ImageTopicTarget targets = 1;
+  // Omit to use the model suggestion. An empty string leaves images unclassified.
+  optional string topic = 2;
+}
+
+message SetImageTopicsResponse {
+  // Normalized override. Unset when automatic classification was restored.
+  optional string topic = 1;
+}
+
+message SetPhotoPeopleRequest {
+  string entry_id = 1;
+  string expected_revision = 2;
+  // Replace the confirmed names. An empty list clears them.
+  repeated string people = 3;
+}
+
+message SetPhotoPeopleResponse {
+  repeated string people = 1;
+}
+
+message PhotoFace {
+  string face_id = 1;
+  string group_id = 2;
+  string group_name = 3;
+  // Bounding rectangle relative to the oriented image, in the range [0, 1].
+  float left = 4;
+  float top = 5;
+  float right = 6;
+  float bottom = 7;
+  bool hidden = 8;
+  bool manual = 9;
+}
+
+message UpdatePhotoFaceRequest {
+  string entry_id = 1;
+  string expected_revision = 2;
+  string face_id = 3;
+  oneof change {
+    string group_name = 4;
+    string move_to_group = 5;
+    bool separate = 6;
+    bool hidden = 7;
+  }
+}
+
+message UpdatePhotoFaceResponse {
+  PhotoFace face = 1;
 }

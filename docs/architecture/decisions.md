@@ -196,3 +196,35 @@ Require MFA on the first sign-in for each browser or device and no later than 30
 Initiate both browser and Android sign-in through the configured ArcDOS origin. ArcDOS authenticates the ingress using a separate edge token and signs a short-lived country assertion bound to the realm issuer, client, OIDC state, and PKCE challenge. A trusted ingress can assert unknown. An unauthenticated ingress cannot opt out of the country check and requires OTP. Keycloak can remain on its private hostname. IP geolocation estimates network egress. [Cloudflare IP geolocation](https://developers.cloudflare.com/network/ip-geolocation/)
 
 Keycloak saves the last verified country as an admin-only user attribute. A Secure, HttpOnly cookie carries signed evidence of the original OTP time for the specific realm, client, user, and OTP credentials. Keycloak puts the absolute deadline in the signed refresh token so refresh and later sign-ins cannot extend a token already issued. The standalone provider is pinned to the same Keycloak version as the service image. [Deployment guide](../deployment/keycloak.md)
+
+## ADR 026 · Group image topics and score visual links at full resolution
+
+**Status** Accepted. Extends ADR 024 for images.
+
+Score stored image vectors against a fixed vocabulary of subject prompts encoded by the running CLIP text encoder. Load those prompt vectors in the background and refresh them when the model changes. Check for both a minimum score and a margin over the next subject. The File map groups and connects images by their primary topic and leaves uncertain images unclassified. Topic labels are derived workspace data independent of user tags.
+
+Use the 3D projection for drawing. In Embeddings view, looking up neighbors for a selected image uses the original image vectors on the server and a 0.70 cosine floor. Bound the lookup by the existing snapshot budget and revalidate the source and matched revisions before returning up to five IDs. File map reads use the existing private model state without running inference. [Search API](../api/search-v1.md)
+
+## ADR 027 · Preserve manual photo classification decisions
+
+**Status** Accepted for image topics. People and pet grouping remain planned.
+
+Store a topic override in the private workspace catalog under the opaque file ID. A missing row follows the current model, an empty row records a decision to leave the image unclassified, and a nonempty row supplies the effective topic to the map and keyword index. Check each file revision and save the whole supported raster batch in one transaction. Rebuilds can reconstruct search from these records. Permanent removal of a catalog entry cascades its override.
+
+A future face-group subsystem should retain confirmed assignments and rejected matches across rescans and rebuilds. User corrections need to address individual faces in group photos. Group edits need to retain enough history for undo and keep confirmed assignments ahead of automatic suggestions.
+
+## ADR 028 · Browse photos and confirmed names across a workspace
+
+**Status** Accepted.
+
+The Photos sidebar view uses the workspace-scoped vector-file listing with an image-only filter. It reuses the bounded thumbnail loader, file preview and image search. It builds category and people filters from paged photo metadata, and searches file names, paths, topics, tags and confirmed names even when the image model is offline.
+
+Store user-assigned names for people and pets under the photo's opaque ID in the workspace catalog. Index them as metadata independent of tags and image topics. An empty list clears the names. A rebuild restores these fields from the user data. Automatic face groups and per-face corrections are a later recognition increment.
+
+## ADR 029 · Match human faces locally for Photos
+
+**Status** Accepted for the opt-in pilot.
+
+Run the pinned YuNet detector and SFace encoder in the existing authenticated private worker with a separate inference slot. ArcDOS sends bounded image bytes from the confined root, checks that the original file revision is still current, and stores versioned derived data in the workspace catalog. Secure workspaces keep their inference boundary.
+
+Compare detections against one current representative per group and enforce a minimum score and margin. Keep faces from the same photo out of the same automatically assigned group. Retain the identity and correction of a face at an overlapping location when rescanning the same image bytes. New content receives fresh detections. Corrections can name a group, move a face, separate it, or change its visibility. The public API returns boxes and opaque IDs for the gallery. Images with ambiguous matches can remain in their own groups. [Deployment](../deployment/local-ai.md#enable-local-face-matching)

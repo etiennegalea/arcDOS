@@ -1,6 +1,7 @@
 mod ai_client;
 mod catalog;
 mod extract_client;
+mod faces;
 mod http;
 mod index;
 mod observer;
@@ -121,6 +122,7 @@ pub(super) struct FileApi {
     image_semantic: Option<semantic::SemanticIndex>,
     indexing: progress::IndexingProgress,
     _observer: observer::Observer,
+    _faces: Option<faces::FaceScanner>,
 }
 
 impl FileApi {
@@ -202,6 +204,9 @@ fn build_workspace(
         indexing.clone(),
     )?;
     let api = Arc::new(FileApi {
+        _faces: worker
+            .clone()
+            .map(|worker| faces::FaceScanner::start(files.clone(), store.clone(), worker)),
         store,
         uploads,
         semantic: worker.clone().map(|worker| {

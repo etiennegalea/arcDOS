@@ -11,8 +11,11 @@ import {
   ListEntriesRequestSchema, ListEntriesResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import {
-  GetIndexingStatusResponseSchema, ListVectorFilesRequestSchema, ListVectorFilesResponseSchema,
+  GetImageNeighborsRequestSchema, GetImageNeighborsResponseSchema, GetIndexingStatusResponseSchema,
+  ListVectorFilesRequestSchema, ListVectorFilesResponseSchema,
   SearchFilesRequestSchema, SearchFilesResponseSchema, SetTagsRequestSchema, SetTagsResponseSchema,
+  SetImageTopicsRequestSchema, SetImageTopicsResponseSchema, SetPhotoPeopleRequestSchema,
+  SetPhotoPeopleResponseSchema, UpdatePhotoFaceRequestSchema, UpdatePhotoFaceResponseSchema,
   VectorSpace, type SearchFilesRequest
 } from '../src/lib/gen/arcdos/search/v1/search_pb';
 
@@ -65,7 +68,223 @@ async function openSearch(page: Page) {
   return page.getByRole('dialog', { name: 'Search workspace' });
 }
 
+test('browses photos across folders, combines filters, and corrects people labels', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const bicycle = { ...file, entryId: 'bike-photo', name: 'first.jpg' };
+  const lake = { ...file, entryId: 'lake-photo', name: 'second.png' };
+  const other = { ...file, entryId: 'other-photo', name: 'third.webp' };
+  const tokens: string[] = [];
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) => {
+    const request = fromBinary(ListVectorFilesRequestSchema, route.request().postDataBuffer()!);
+    expect(request.photosOnly).toBe(true);
+    tokens.push(request.pageToken);
+    return route.fulfill(wire(ListVectorFilesResponseSchema, !request.pageToken ? {
+      files: [{ entry: bicycle, path: 'Trips/first.jpg', imageTopic: 'cycling', photoPeople: ['Maya'] }],
+      nextPageToken: 'cursor-1'
+    } : request.pageToken === 'cursor-1' ? { nextPageToken: 'cursor-2' } : { files: [
+      { entry: lake, path: 'Other/second.png', imageTopic: 'lake', photoPeople: ['Maya'] },
+      { entry: other, path: 'third.webp', imageTopic: 'cycling', photoPeople: ['Luna'] },
+      { entry: file, path: 'report.txt' }
+    ] }));
+  });
+  await page.route(searchRpc, (route) => {
+    const request = fromBinary(SearchFilesRequestSchema, route.request().postDataBuffer()!);
+    expect(request.semanticEnabled).toBe(true);
+    expect(request.filters?.extensions).toContain('png');
+    return route.fulfill(wire(SearchFilesResponseSchema, {
+      hits: request.query === 'blue water' ? [{ entry: lake, path: 'Other/second.png' }] : []
+    }));
+  });
+  await page.route('**/arcdos.search.v1.SearchService/SetPhotoPeople', (route) => {
+    const request = fromBinary(SetPhotoPeopleRequestSchema, route.request().postDataBuffer()!);
+    expect(request.entryId).toBe(bicycle.entryId);
+    expect(request.expectedRevision).toBe(bicycle.revision);
+    expect(request.people).toEqual(['Luna']);
+    return route.fulfill(wire(SetPhotoPeopleResponseSchema, { people: request.people }));
+  });
+  await page.goto('/files/');
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Photos' }).click();
+  await expect(page).toHaveURL(/view=photos/);
+  const gallery = page.getByRole('region', { name: 'Photo gallery' });
+  await expect(gallery.getByText('3 photos', { exact: true })).toBeVisible();
+  expect(tokens).toEqual(['', 'cursor-1', 'cursor-2']);
+  const query = gallery.getByRole('searchbox', { name: 'Search photos' });
+  await query.fill('blue water');
+  await expect(gallery.getByText('second.png', { exact: true })).toBeVisible();
+  await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
+  await query.clear();
+  await gallery.getByRole('combobox', { name: 'Category' }).selectOption('topic:cycling');
+  await gallery.getByRole('combobox', { name: 'People and pets' }).selectOption('maya');
+  await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
+  await gallery.getByText('first.jpg', { exact: true }).click();
+  const preview = page.getByRole('dialog', { name: 'first.jpg' });
+  await preview.getByRole('button', { name: 'Edit people and pets' }).click();
+  await preview.getByRole('textbox', { name: 'People and pets' }).fill('Luna');
+  await preview.getByRole('button', { name: 'Save names' }).click();
+  await expect(preview.getByText('Luna', { exact: true })).toBeVisible();
+  await preview.getByRole('button', { name: 'Close preview' }).click();
+  await expect(gallery.getByText('No photos match these filters.')).toBeVisible();
+  await gallery.getByRole('combobox', { name: 'People and pets' }).selectOption('luna');
+  await gallery.getByRole('combobox', { name: 'Format' }).selectOption('jpg');
+  await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
+  await expect(gallery.getByText('first.jpg', { exact: true })).toBeVisible();
+});
+
+test('filters automatic face groups and keeps a corrected face out of its original group', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const first = { ...file, entryId: 'auto-first', name: 'first.jpg' };
+  const second = { ...file, entryId: 'auto-second', name: 'second.jpg' };
+  const third = { ...file, entryId: 'auto-third', name: 'third.jpg' };
+  const face = (id: string, groupId: string) => ({
+    faceId: id, groupId, left: 0.1, top: 0.2, right: 0.6, bottom: 0.8
+  });
+  const response = { files: [
+    { entry: first, path: 'first.jpg', faces: [face('face-1', 'group-a')] },
+    { entry: second, path: 'second.jpg', faces: [face('face-2', 'group-a')] },
+    { entry: third, path: 'third.jpg', faces: [face('face-3', 'group-b')] }
+  ] };
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, response)));
+  await page.route('**/arcdos.search.v1.SearchService/UpdatePhotoFace', (route) => {
+    const request = fromBinary(UpdatePhotoFaceRequestSchema, route.request().postDataBuffer()!);
+    expect(request.entryId).toBe(first.entryId);
+    expect(request.faceId).toBe('face-1');
+    expect(request.expectedRevision).toBe(first.revision);
+    return route.fulfill(wire(UpdatePhotoFaceResponseSchema, { face: request.change.case === 'groupName'
+      ? { ...face('face-1', 'group-a'), groupName: request.change.value, manual: true }
+      : { ...face('face-1', 'group-c'), manual: true } }));
+  });
+  await page.goto('/files/?view=photos');
+  const gallery = page.getByRole('region', { name: 'Photo gallery' });
+  const filter = gallery.getByRole('combobox', { name: 'Face group' });
+  await filter.selectOption('group-a');
+  await expect(gallery.getByText('2 photos', { exact: true })).toBeVisible();
+  await gallery.getByRole('button', { name: 'first.jpg' }).click();
+  const preview = page.getByRole('dialog', { name: 'first.jpg' });
+  const correction = preview.getByRole('form', { name: 'Face corrections' });
+  await correction.getByRole('textbox', { name: 'Group name' }).fill('Maya');
+  await correction.getByRole('button', { name: 'Save face correction' }).click();
+  await expect(correction.getByRole('textbox', { name: 'Group name' })).toHaveValue('Maya');
+  await correction.getByRole('combobox', { name: 'Correction' }).selectOption('separate');
+  await correction.getByRole('button', { name: 'Save face correction' }).click();
+  await expect(correction.getByRole('textbox', { name: 'Group name' })).toHaveValue('');
+  await preview.getByRole('button', { name: 'Close preview' }).click();
+  await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: 'second.jpg' })).toBeVisible();
+  await expect(filter.getByRole('option', { name: 'Maya (1)' })).toHaveCount(1);
+});
+
 test.describe('workspace file map', () => {
+  test('corrects topics individually and in a batch, and restores suggestions', async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await mockWorkspace(page, baseURL);
+    const files: MessageInitShape<typeof ListVectorFilesResponseSchema>['files'] = [
+      { entry: { ...file, entryId: 'image-1', revision: 'img-r1', name: 'first.jpg' }, path: 'first.jpg',
+        imageTopic: 'bicycle', suggestedImageTopic: 'bicycle', supportsImageTopic: true,
+        position: { space: VectorSpace.IMAGE, modelId: 'image', x: 1 } },
+      { entry: { ...file, entryId: 'image-2', revision: 'img-r2', name: 'second.png' }, path: 'second.png',
+        supportsImageTopic: true }
+    ];
+    await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+      route.fulfill(wire(ListVectorFilesResponseSchema, { files })));
+    await page.route('**/arcdos.search.v1.SearchService/GetImageNeighbors', (route) =>
+      route.fulfill(wire(GetImageNeighborsResponseSchema)));
+    const actions: { ids: string[]; topic?: string }[] = [];
+    await page.route('**/arcdos.search.v1.SearchService/SetImageTopics', (route) => {
+      const { topic, targets } = fromBinary(SetImageTopicsRequestSchema, route.request().postDataBuffer()!);
+      expect(targets.map((target) => target.expectedRevision)).toEqual(targets.map((target) =>
+        target.entryId === 'image-1' ? 'img-r1' : 'img-r2'));
+      actions.push({ ids: targets.map((target) => target.entryId), topic });
+      return route.fulfill(wire(SetImageTopicsResponseSchema, { topic: topic?.toLowerCase() }));
+    });
+    await page.goto('/files/');
+    await page.getByRole('button', { name: 'File map', exact: true }).click();
+    const map = page.getByRole('dialog', { name: 'File map' });
+    await map.getByRole('combobox', { name: 'View', exact: true }).selectOption('topics');
+    const mapFiles = map.getByRole('list', { name: 'Map files' });
+    const selection = map.getByRole('region', { name: 'Selected file' });
+    const editor = map.getByRole('form', { name: 'Edit image topics' });
+    await mapFiles.getByRole('button', { name: /first.jpg/ }).click();
+    await expect(selection.getByText('Image topic · bicycle · Suggested')).toBeVisible();
+    await selection.getByRole('button', { name: 'Edit topic' }).click();
+    await editor.getByRole('textbox', { name: 'Topic' }).fill('Cycling');
+    await editor.getByRole('button', { name: 'Save topic' }).click();
+    await expect(selection.getByText('Image topic · cycling · Manual')).toBeVisible();
+
+    await map.getByRole('button', { name: 'Select images' }).click();
+    await mapFiles.getByRole('checkbox', { name: 'Select first.jpg' }).check();
+    await mapFiles.getByRole('checkbox', { name: 'Select second.png' }).check();
+    await map.getByRole('button', { name: 'Edit topics (2)' }).click();
+    await editor.getByRole('combobox', { name: 'Topic action' }).selectOption('clear');
+    await editor.getByRole('button', { name: 'Save topic' }).click();
+    await expect(map.getByText('Updated topics for 2 images.', { exact: true })).toBeVisible();
+    await expect(selection.getByText('Unclassified · Manual')).toBeVisible();
+    await selection.getByRole('button', { name: 'Edit topic' }).click();
+    await editor.getByRole('combobox', { name: 'Topic action' }).selectOption('automatic');
+    await editor.getByRole('button', { name: 'Save topic' }).click();
+    await expect(selection.getByText('Image topic · bicycle · Suggested')).toBeVisible();
+    expect(actions).toEqual([
+      { ids: ['image-1'], topic: 'Cycling' },
+      { ids: ['image-1', 'image-2'], topic: '' },
+      { ids: ['image-1'], topic: undefined }
+    ]);
+  });
+
+  test('connects photos by primary topic and uses server matches in Embeddings', async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await mockWorkspace(page, baseURL);
+    const image = (name: string, revision: string, x: number, imageTopic: string) => ({
+      entry: { ...file, entryId: name, name, revision },
+      path: name,
+      imageTopic,
+      position: { space: VectorSpace.IMAGE, modelId: 'image', x, y: 0, z: 0 }
+    });
+    const yellow = image('fixture-08.jpg', 'yellow-r1', 0, 'bicycle');
+    const blue = image('fixture-09.jpg', 'blue-r1', 1, 'bicycle');
+    const kayak = image('fixture-10.jpg', 'kayak-r1', 0.01, 'kayak');
+    const other = image('fixture-11.jpg', 'other-r1', 2, '');
+    await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+      route.fulfill(wire(ListVectorFilesResponseSchema, { files: [yellow, blue, kayak, other] })));
+    const requests: string[] = [];
+    await page.route('**/arcdos.search.v1.SearchService/GetImageNeighbors', (route) => {
+      const { entryId, revision } = fromBinary(GetImageNeighborsRequestSchema, route.request().postDataBuffer()!);
+      requests.push(entryId);
+      if (entryId === yellow.entry.entryId) expect(revision).toBe(yellow.entry.revision);
+      return route.fulfill(wire(GetImageNeighborsResponseSchema, { neighbors: entryId === yellow.entry.entryId
+        ? [{ entryId: blue.entry.entryId, revision: blue.entry.revision, similarity: 0.8 }] : [] }));
+    });
+    await page.goto('/files/');
+    await (await openSearch(page)).getByRole('button', { name: 'File map' }).click();
+    const map = page.getByRole('dialog', { name: 'File map' });
+    const view = map.getByRole('combobox', { name: 'View', exact: true });
+    const mapFiles = map.getByRole('list', { name: 'Map files' });
+    const selection = map.getByRole('region', { name: 'Selected file' });
+    await view.selectOption('topics');
+    await expect(map.getByText('4 files · 3 classified by topic')).toBeVisible();
+    await mapFiles.getByRole('button', { name: /fixture-08/ }).click();
+    await expect(selection.getByText('Linked by bicycle')).toBeVisible();
+    const filter = map.getByRole('searchbox', { name: 'Filter map files' });
+    await filter.fill('kayak');
+    await expect(mapFiles.getByRole('button')).toHaveCount(1);
+    await mapFiles.getByRole('button', { name: /fixture-10/ }).click();
+    await expect(selection.getByText('Image topic · kayak')).toBeVisible();
+    await expect(selection.getByText('Linked by', { exact: false })).toHaveCount(0);
+    await filter.clear();
+    await mapFiles.getByRole('button', { name: /fixture-11/ }).click();
+    await expect(selection.getByText('Unclassified')).toBeVisible();
+    expect(requests).toEqual([]);
+    await view.selectOption('embeddings');
+    await mapFiles.getByRole('button', { name: /fixture-08/ }).click();
+    const matches = selection.getByRole('list', { name: 'Visual matches' });
+    await expect(matches.getByRole('button')).toHaveCount(1);
+    await expect(matches.getByRole('button', { name: 'fixture-09.jpg' })).toBeVisible();
+    expect(requests).toContain(yellow.entry.entryId);
+  });
+
   test('loads all pages, renders an orbitable graph, colors files, and opens a selection', async ({ page, baseURL }) => {
     if (!baseURL) throw new Error('The Playwright base URL is required.');
     await page.emulateMedia({ reducedMotion: 'reduce' });

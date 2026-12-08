@@ -11,6 +11,8 @@ const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DIMENSIONS: usize = 4096;
 pub(super) const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+pub(super) const FACE_DIMENSIONS: usize = 128;
+pub(super) const MAX_FACES: usize = 16;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum AiError {
@@ -43,12 +45,25 @@ struct Health {
     ready: bool,
     embedding: EmbeddingModel,
     image_embedding: Option<EmbeddingModel>,
+    face_embedding: Option<EmbeddingModel>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct Embeddings {
     pub model: String,
     pub vectors: Vec<Vec<f32>>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct FaceEmbedding {
+    pub bounds: [f32; 4],
+    pub vector: Vec<f32>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct FaceEmbeddings {
+    pub model: String,
+    pub faces: Vec<FaceEmbedding>,
 }
 
 impl AiClient {
@@ -168,6 +183,53 @@ impl AiClient {
             return Ok(None);
         }
         validate_embeddings(parse(Ok(response), MAX_RESPONSE_BYTES).await?, 1).map(Some)
+    }
+
+    pub async fn face_model(&self) -> Result<Option<String>, AiError> {
+        let response = self.http.get(self.endpoint("/healthz")).send().await;
+        let health: Health = parse(response, 4096).await?;
+        if !health.ready
+            || health.face_embedding.as_ref().is_some_and(|model| {
+                !valid_model(&model.model) || model.dimensions != FACE_DIMENSIONS
+            })
+        {
+            return Err(AiError::InvalidResponse);
+        }
+        Ok(health.face_embedding.map(|model| model.model))
+    }
+
+    pub async fn embed_faces(
+        &self,
+        bytes: Vec<u8>,
+        model: &str,
+    ) -> Result<Vec<FaceEmbedding>, AiError> {
+        if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+            return Err(AiError::InvalidInput);
+        }
+        let response = self
+            .post("/v1/embed-faces", "application/octet-stream", bytes)
+            .await
+            .map_err(|_| AiError::Unavailable)?;
+        if response.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
+            return Ok(Vec::new());
+        }
+        let result: FaceEmbeddings = parse(Ok(response), 128 * 1024).await?;
+        if result.model != model
+            || result.faces.len() > MAX_FACES
+            || result.faces.iter().any(|face| {
+                let [left, top, right, bottom] = face.bounds;
+                let norm = face.vector.iter().map(|value| value * value).sum::<f32>();
+                face.vector.len() != FACE_DIMENSIONS
+                    || !(0.98..=1.02).contains(&norm)
+                    || !(0.0..right).contains(&left)
+                    || !(0.0..bottom).contains(&top)
+                    || right > 1.0
+                    || bottom > 1.0
+            })
+        {
+            return Err(AiError::InvalidResponse);
+        }
+        Ok(result.faces)
     }
 
     async fn post(

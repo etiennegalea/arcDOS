@@ -34,6 +34,42 @@ pub type OwnedListVectorFilesRequestView = ::buffa::view::OwnedView<
 pub type OwnedListVectorFilesResponseView = ::buffa::view::OwnedView<
     crate::proto::arcdos::search::v1::__buffa::view::ListVectorFilesResponseView<'static>,
 >;
+///Shorthand for `OwnedView<GetImageNeighborsRequestView<'static>>`.
+pub type OwnedGetImageNeighborsRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::GetImageNeighborsRequestView<
+        'static,
+    >,
+>;
+///Shorthand for `OwnedView<GetImageNeighborsResponseView<'static>>`.
+pub type OwnedGetImageNeighborsResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::GetImageNeighborsResponseView<
+        'static,
+    >,
+>;
+///Shorthand for `OwnedView<SetImageTopicsRequestView<'static>>`.
+pub type OwnedSetImageTopicsRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::SetImageTopicsRequestView<'static>,
+>;
+///Shorthand for `OwnedView<SetImageTopicsResponseView<'static>>`.
+pub type OwnedSetImageTopicsResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::SetImageTopicsResponseView<'static>,
+>;
+///Shorthand for `OwnedView<SetPhotoPeopleRequestView<'static>>`.
+pub type OwnedSetPhotoPeopleRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::SetPhotoPeopleRequestView<'static>,
+>;
+///Shorthand for `OwnedView<SetPhotoPeopleResponseView<'static>>`.
+pub type OwnedSetPhotoPeopleResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::SetPhotoPeopleResponseView<'static>,
+>;
+///Shorthand for `OwnedView<UpdatePhotoFaceRequestView<'static>>`.
+pub type OwnedUpdatePhotoFaceRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::UpdatePhotoFaceRequestView<'static>,
+>;
+///Shorthand for `OwnedView<UpdatePhotoFaceResponseView<'static>>`.
+pub type OwnedUpdatePhotoFaceResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::UpdatePhotoFaceResponseView<'static>,
+>;
 impl ::connectrpc::Encodable<crate::proto::arcdos::search::v1::SearchFilesResponse>
 for crate::proto::arcdos::search::v1::__buffa::view::SearchFilesResponseView<'_> {
     fn encode(
@@ -172,6 +208,144 @@ for ::buffa::view::OwnedView<
         )
     }
 }
+impl ::connectrpc::Encodable<crate::proto::arcdos::search::v1::GetImageNeighborsResponse>
+for crate::proto::arcdos::search::v1::__buffa::view::GetImageNeighborsResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::search::v1::GetImageNeighborsResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::GetImageNeighborsResponseView<
+        'static,
+    >,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::search::v1::SetImageTopicsResponse>
+for crate::proto::arcdos::search::v1::__buffa::view::SetImageTopicsResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::search::v1::SetImageTopicsResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::SetImageTopicsResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::search::v1::SetPhotoPeopleResponse>
+for crate::proto::arcdos::search::v1::__buffa::view::SetPhotoPeopleResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::search::v1::SetPhotoPeopleResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::SetPhotoPeopleResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::search::v1::UpdatePhotoFaceResponse>
+for crate::proto::arcdos::search::v1::__buffa::view::UpdatePhotoFaceResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::search::v1::UpdatePhotoFaceResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::search::v1::__buffa::view::UpdatePhotoFaceResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
 /// Full service name for this service.
 pub const SEARCH_SERVICE_SERVICE_NAME: &str = "arcdos.search.v1.SearchService";
 /// Static [`Spec`](::connectrpc::Spec) for the `SearchFiles` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
@@ -195,6 +369,30 @@ pub const SEARCH_SERVICE_SET_TAGS_SPEC: ::connectrpc::Spec = ::connectrpc::Spec:
 /// Static [`Spec`](::connectrpc::Spec) for the `ListVectorFiles` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const SEARCH_SERVICE_LIST_VECTOR_FILES_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/arcdos.search.v1.SearchService/ListVectorFiles",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `GetImageNeighbors` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const SEARCH_SERVICE_GET_IMAGE_NEIGHBORS_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.search.v1.SearchService/GetImageNeighbors",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `SetImageTopics` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const SEARCH_SERVICE_SET_IMAGE_TOPICS_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.search.v1.SearchService/SetImageTopics",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `SetPhotoPeople` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const SEARCH_SERVICE_SET_PHOTO_PEOPLE_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.search.v1.SearchService/SetPhotoPeople",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `UpdatePhotoFace` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const SEARCH_SERVICE_UPDATE_PHOTO_FACE_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.search.v1.SearchService/UpdatePhotoFace",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -338,6 +536,98 @@ pub trait SearchService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::arcdos::search::v1::ListVectorFilesResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the GetImageNeighbors RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn get_image_neighbors<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::search::v1::GetImageNeighborsRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::search::v1::GetImageNeighborsResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the SetImageTopics RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn set_image_topics<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::search::v1::SetImageTopicsRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::search::v1::SetImageTopicsResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the SetPhotoPeople RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn set_photo_people<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::search::v1::SetPhotoPeopleRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::search::v1::SetPhotoPeopleResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the UpdatePhotoFace RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn update_photo_face<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::search::v1::UpdatePhotoFaceRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::search::v1::UpdatePhotoFaceResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -489,6 +779,122 @@ impl<S: SearchService> SearchServiceExt for S {
                 },
             )
             .with_spec(SEARCH_SERVICE_LIST_VECTOR_FILES_SPEC)
+            .route_view(
+                SEARCH_SERVICE_SERVICE_NAME,
+                "GetImageNeighbors",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::search::v1::__buffa::view::GetImageNeighborsRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::search::v1::GetImageNeighborsRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.get_image_neighbors(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::search::v1::GetImageNeighborsResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(SEARCH_SERVICE_GET_IMAGE_NEIGHBORS_SPEC)
+            .route_view(
+                SEARCH_SERVICE_SERVICE_NAME,
+                "SetImageTopics",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::search::v1::__buffa::view::SetImageTopicsRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::search::v1::SetImageTopicsRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.set_image_topics(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::search::v1::SetImageTopicsResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(SEARCH_SERVICE_SET_IMAGE_TOPICS_SPEC)
+            .route_view(
+                SEARCH_SERVICE_SERVICE_NAME,
+                "SetPhotoPeople",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::search::v1::__buffa::view::SetPhotoPeopleRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::search::v1::SetPhotoPeopleRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.set_photo_people(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::search::v1::SetPhotoPeopleResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(SEARCH_SERVICE_SET_PHOTO_PEOPLE_SPEC)
+            .route_view(
+                SEARCH_SERVICE_SERVICE_NAME,
+                "UpdatePhotoFace",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::search::v1::__buffa::view::UpdatePhotoFaceRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::search::v1::UpdatePhotoFaceRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.update_photo_face(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::search::v1::UpdatePhotoFaceResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(SEARCH_SERVICE_UPDATE_PHOTO_FACE_SPEC)
     }
 }
 /// Type-inference marker used by [`Router::add_service`](::connectrpc::Router::add_service).
@@ -565,6 +971,30 @@ impl<T: SearchService> ::connectrpc::Dispatcher for SearchServiceServer<T> {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(SEARCH_SERVICE_LIST_VECTOR_FILES_SPEC),
+                )
+            }
+            "GetImageNeighbors" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(SEARCH_SERVICE_GET_IMAGE_NEIGHBORS_SPEC),
+                )
+            }
+            "SetImageTopics" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(SEARCH_SERVICE_SET_IMAGE_TOPICS_SPEC),
+                )
+            }
+            "SetPhotoPeople" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(SEARCH_SERVICE_SET_PHOTO_PEOPLE_SPEC),
+                )
+            }
+            "UpdatePhotoFace" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(SEARCH_SERVICE_UPDATE_PHOTO_FACE_SPEC),
                 )
             }
             _ => None,
@@ -667,6 +1097,94 @@ impl<T: SearchService> ::connectrpc::Dispatcher for SearchServiceServer<T> {
                         .await?
                         .encode::<
                             crate::proto::arcdos::search::v1::ListVectorFilesResponse,
+                        >(format)
+                })
+            }
+            "GetImageNeighbors" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::search::v1::GetImageNeighborsRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::search::v1::__buffa::view::GetImageNeighborsRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::search::v1::GetImageNeighborsRequest,
+                    >::from_parts(&req, &body);
+                    svc.get_image_neighbors(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::search::v1::GetImageNeighborsResponse,
+                        >(format)
+                })
+            }
+            "SetImageTopics" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::search::v1::SetImageTopicsRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::search::v1::__buffa::view::SetImageTopicsRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::search::v1::SetImageTopicsRequest,
+                    >::from_parts(&req, &body);
+                    svc.set_image_topics(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::search::v1::SetImageTopicsResponse,
+                        >(format)
+                })
+            }
+            "SetPhotoPeople" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::search::v1::SetPhotoPeopleRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::search::v1::__buffa::view::SetPhotoPeopleRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::search::v1::SetPhotoPeopleRequest,
+                    >::from_parts(&req, &body);
+                    svc.set_photo_people(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::search::v1::SetPhotoPeopleResponse,
+                        >(format)
+                })
+            }
+            "UpdatePhotoFace" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::search::v1::UpdatePhotoFaceRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::search::v1::__buffa::view::UpdatePhotoFaceRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::search::v1::UpdatePhotoFaceRequest,
+                    >::from_parts(&req, &body);
+                    svc.update_photo_face(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::search::v1::UpdatePhotoFaceResponse,
                         >(format)
                 })
             }
@@ -969,6 +1487,186 @@ where
                 &self.transport,
                 &self.config,
                 SEARCH_SERVICE_LIST_VECTOR_FILES_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the GetImageNeighbors RPC. Sends a request to /arcdos.search.v1.SearchService/GetImageNeighbors.
+    pub async fn get_image_neighbors(
+        &self,
+        request: crate::proto::arcdos::search::v1::GetImageNeighborsRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::search::v1::__buffa::view::GetImageNeighborsResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.get_image_neighbors_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the GetImageNeighbors RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn get_image_neighbors_with_options(
+        &self,
+        request: crate::proto::arcdos::search::v1::GetImageNeighborsRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::search::v1::__buffa::view::GetImageNeighborsResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                SEARCH_SERVICE_GET_IMAGE_NEIGHBORS_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the SetImageTopics RPC. Sends a request to /arcdos.search.v1.SearchService/SetImageTopics.
+    pub async fn set_image_topics(
+        &self,
+        request: crate::proto::arcdos::search::v1::SetImageTopicsRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::search::v1::__buffa::view::SetImageTopicsResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.set_image_topics_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the SetImageTopics RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn set_image_topics_with_options(
+        &self,
+        request: crate::proto::arcdos::search::v1::SetImageTopicsRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::search::v1::__buffa::view::SetImageTopicsResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                SEARCH_SERVICE_SET_IMAGE_TOPICS_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the SetPhotoPeople RPC. Sends a request to /arcdos.search.v1.SearchService/SetPhotoPeople.
+    pub async fn set_photo_people(
+        &self,
+        request: crate::proto::arcdos::search::v1::SetPhotoPeopleRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::search::v1::__buffa::view::SetPhotoPeopleResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.set_photo_people_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the SetPhotoPeople RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn set_photo_people_with_options(
+        &self,
+        request: crate::proto::arcdos::search::v1::SetPhotoPeopleRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::search::v1::__buffa::view::SetPhotoPeopleResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                SEARCH_SERVICE_SET_PHOTO_PEOPLE_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the UpdatePhotoFace RPC. Sends a request to /arcdos.search.v1.SearchService/UpdatePhotoFace.
+    pub async fn update_photo_face(
+        &self,
+        request: crate::proto::arcdos::search::v1::UpdatePhotoFaceRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::search::v1::__buffa::view::UpdatePhotoFaceResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.update_photo_face_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the UpdatePhotoFace RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn update_photo_face_with_options(
+        &self,
+        request: crate::proto::arcdos::search::v1::UpdatePhotoFaceRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::search::v1::__buffa::view::UpdatePhotoFaceResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                SEARCH_SERVICE_UPDATE_PHOTO_FACE_SPEC
                     .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,

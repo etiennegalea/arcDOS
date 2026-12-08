@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    collections::HashSet,
     io::Read,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
@@ -22,6 +23,10 @@ const MAX_QUERY_CHARS: usize = 256;
 const MAX_QUERY_TERMS: usize = 12;
 const MAX_TAGS: usize = 24;
 const MAX_TAG_CHARS: usize = 48;
+pub(super) const PHOTO_EXTENSIONS: [&str; 14] = [
+    "avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "jxl", "png", "svg", "tif", "tiff",
+    "webp",
+];
 
 // SQLite preserves CROSS JOIN order. Start at the ready queue so LIMIT stops
 // the ordered index scan without walking and sorting the live catalog.
@@ -114,6 +119,27 @@ PRAGMA user_version=7;
 COMMIT;
 ";
 
+pub(super) const SCHEMA_V8: &str = r"
+BEGIN IMMEDIATE;
+CREATE TABLE image_topic_overrides (
+    entry_id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    topic TEXT NOT NULL
+) WITHOUT ROWID;
+PRAGMA user_version=8;
+COMMIT;
+";
+
+pub(super) const SCHEMA_V9: &str = r"
+BEGIN IMMEDIATE;
+CREATE TABLE photo_people (
+    entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    PRIMARY KEY (entry_id, name)
+) WITHOUT ROWID;
+PRAGMA user_version=9;
+COMMIT;
+";
+
 #[derive(Default)]
 pub(super) struct SearchFilter {
     pub folder_prefix: String,
@@ -156,7 +182,7 @@ fn entry_kind(kind: Kind) -> i64 {
     }
 }
 
-fn file_extension(name: &str, kind: Kind) -> String {
+pub(super) fn file_extension(name: &str, kind: Kind) -> String {
     if kind == Kind::Directory {
         return String::new();
     }
@@ -449,7 +475,9 @@ pub(super) fn write_batch(conn: &Connection, documents: &[(Job, Document)]) -> R
     let tx = conn.unchecked_transaction()?;
     {
         let mut find_document = tx.prepare_cached(
-            "SELECT s.document_id, s.indexed_revision=?3 AND s.indexed_path=?2 FROM search_state s JOIN entries e ON e.id=s.entry_id
+            "SELECT s.document_id, s.indexed_revision=?3 AND s.indexed_path=?2, t.topic
+             FROM search_state s JOIN entries e ON e.id=s.entry_id
+             LEFT JOIN image_topic_overrides t ON t.entry_id=e.id
              WHERE s.entry_id=?1 AND e.area=0 AND e.path=?2 AND s.revision=?3",
         )?;
         let mut replace_document = tx.prepare_cached(
@@ -466,25 +494,34 @@ pub(super) fn write_batch(conn: &Connection, documents: &[(Job, Document)]) -> R
         let mut insert_passage =
             tx.prepare_cached("INSERT INTO extracted_passages VALUES (?1, ?2, ?3, ?4)")?;
         for (job, document) in documents {
-            let current: Option<(i64, Option<bool>)> = find_document
+            let current: Option<(i64, Option<bool>, Option<String>)> = find_document
                 .query_row(params![job.id, job.path, job.revision], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                 })
                 .optional()?;
-            let Some((rowid, indexed)) = current else {
+            let Some((rowid, indexed, topic)) = current else {
                 continue;
             };
             if document.retry && indexed == Some(true) {
                 continue;
             }
             let tags = tags(&tx, &job.id)?.join(" ");
+            let extension = file_extension(&document.name, Kind::File);
+            let metadata = if PHOTO_EXTENSIONS.contains(&extension.as_str()) {
+                let topic = topic
+                    .as_deref()
+                    .filter(|_| super::semantic::image_extension(&extension));
+                photo_metadata(&document.metadata, topic, &photo_people(&tx, &job.id)?)
+            } else {
+                Cow::Borrowed(document.metadata.as_str())
+            };
             replace_document.execute(params![
                 rowid,
                 nfc(&document.name).as_ref(),
                 nfc(&job.path).as_ref(),
                 nfc(&tags).as_ref(),
                 document.content,
-                nfc(&document.metadata).as_ref()
+                nfc(&metadata).as_ref()
             ])?;
             mark_indexed.execute(params![
                 rowid,
@@ -666,6 +703,125 @@ pub(super) fn replace_tags(conn: &Connection, id: &str, tags: &[String]) -> Resu
     super::catalog::record_change(&tx, id, super::catalog::Action::Modified)?;
     tx.commit()?;
     Ok(())
+}
+
+pub(super) fn normalized_image_topic(input: &str) -> Result<String> {
+    let topic = input
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let topic = nfc(&topic).into_owned();
+    if input.chars().any(char::is_control)
+        || topic.chars().count() > MAX_TAG_CHARS
+        || (!topic.is_empty() && !topic.chars().any(char::is_alphanumeric))
+    {
+        return Err(Error::Invalid("invalid image topic"));
+    }
+    Ok(topic)
+}
+
+pub(super) fn replace_image_topics(
+    conn: &Connection,
+    images: &[(String, String)],
+    topic: Option<&str>,
+) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for (id, extension) in images {
+        let changed = match topic {
+            Some(topic) => tx.execute(
+                "INSERT INTO image_topic_overrides VALUES (?1, ?2)
+                 ON CONFLICT(entry_id) DO UPDATE SET topic=excluded.topic WHERE topic<>excluded.topic",
+                params![id, topic],
+            )?,
+            None => tx.execute("DELETE FROM image_topic_overrides WHERE entry_id=?1", [id])?,
+        };
+        if changed != 0 {
+            refresh_photo_metadata(&tx, id, extension, topic, &photo_people(&tx, id)?)?;
+            super::catalog::record_change(&tx, id, super::catalog::Action::Modified)?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub(super) fn photo_people(conn: &Connection, id: &str) -> Result<Vec<String>> {
+    let mut statement =
+        conn.prepare_cached("SELECT name FROM photo_people WHERE entry_id=?1 ORDER BY name")?;
+    Ok(statement
+        .query_map([id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(super) fn normalized_photo_people(people: Vec<String>) -> Result<Vec<String>> {
+    let mut seen = HashSet::new();
+    Ok(normalized_tags(people)?
+        .into_iter()
+        .map(|name| nfc(&name).into_owned())
+        .filter(|name| seen.insert(name.to_lowercase()))
+        .collect())
+}
+
+pub(super) fn replace_photo_people(
+    conn: &Connection,
+    id: &str,
+    extension: &str,
+    people: &[String],
+) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if photo_people(&tx, id)? == people {
+        return Ok(());
+    }
+    tx.execute("DELETE FROM photo_people WHERE entry_id=?1", [id])?;
+    for name in people {
+        tx.execute(
+            "INSERT INTO photo_people VALUES (?1, ?2)",
+            params![id, name],
+        )?;
+    }
+    let topic: Option<String> = tx
+        .query_row(
+            "SELECT topic FROM image_topic_overrides WHERE entry_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let topic = topic
+        .as_deref()
+        .filter(|_| super::semantic::image_extension(extension));
+    refresh_photo_metadata(&tx, id, extension, topic, people)?;
+    super::catalog::record_change(&tx, id, super::catalog::Action::Modified)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn refresh_photo_metadata(
+    conn: &Connection,
+    id: &str,
+    extension: &str,
+    topic: Option<&str>,
+    people: &[String],
+) -> Result<()> {
+    let metadata = format!("file {extension}");
+    conn.execute(
+        "UPDATE file_search SET metadata=?2
+         WHERE rowid=(SELECT document_id FROM search_state WHERE entry_id=?1)",
+        params![id, photo_metadata(&metadata, topic, people).as_ref()],
+    )?;
+    Ok(())
+}
+
+fn photo_metadata<'a>(metadata: &'a str, topic: Option<&str>, people: &[String]) -> Cow<'a, str> {
+    let topic = topic.filter(|topic| !topic.is_empty());
+    if topic.is_none() && people.is_empty() {
+        return Cow::Borrowed(metadata);
+    }
+    let mut indexed = metadata.to_owned();
+    for value in topic.into_iter().chain(people.iter().map(String::as_str)) {
+        indexed.push(' ');
+        indexed.push_str(value);
+    }
+    Cow::Owned(indexed)
 }
 
 pub(super) fn rebuild(conn: &Connection) -> Result<()> {

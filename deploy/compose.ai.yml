@@ -37,6 +37,9 @@ services:
       ARCDOS_AI_IMAGE_SEARCH: "${ARCDOS_AI_IMAGE_SEARCH:-false}"
       ARCDOS_AI_IMAGE_MODEL_DIR: /models/clip
       ARCDOS_AI_IMAGE_MODEL: "clip-vit-base-patch32@07f731b0c5a8788359c7d34d35f248f341159dbb:quantized-v1"
+      ARCDOS_AI_FACE_MATCHING: "${ARCDOS_AI_FACE_MATCHING:-false}"
+      ARCDOS_AI_FACE_MODEL_DIR: /models/faces
+      ARCDOS_AI_FACE_MODEL: "yunet-sface@48b10fa505aeb51fbd127fc60a5c660040e823b7:cpu-v1"
     volumes:
       - type: bind
         source: "${ARCDOS_AI_TOKEN_PATH:-/etc/arcdos/ai-token}"

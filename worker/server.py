@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .embeddings import OnnxEmbedder
+from .face_embeddings import FaceEmbedder
 from .image_embeddings import ClipEmbedder, UnsupportedImage
 
 
@@ -33,6 +34,12 @@ class ImageEmbedder(Embedder, Protocol):
     def embed_image(self, data: bytes | bytearray) -> list[list[float]]: ...
 
 
+class FaceEncoder(Protocol):
+    dimensions: int
+
+    def embed_faces(self, data: bytes | bytearray) -> list[dict]: ...
+
+
 class RequestError(Exception):
     def __init__(self, status: HTTPStatus, message: str):
         super().__init__(message)
@@ -45,6 +52,7 @@ class WorkerServer(ThreadingHTTPServer):
     def __init__(
         self, address: tuple[str, int], token: str, model: str, embedder: Embedder,
         image: tuple[str, ImageEmbedder] | None = None,
+        faces: tuple[str, FaceEncoder] | None = None,
     ):
         self.authorization = f"Bearer {token}".encode("ascii")
         self.model = model
@@ -52,6 +60,8 @@ class WorkerServer(ThreadingHTTPServer):
         self.inference = threading.Lock()
         self.image = image
         self.image_inference = threading.Lock()
+        self.faces = faces
+        self.face_inference = threading.Lock()
         self.connections = threading.BoundedSemaphore(CONNECTION_LIMIT)
         super().__init__(address, WorkerHandler)
 
@@ -106,10 +116,16 @@ class WorkerHandler(BaseHTTPRequestHandler):
         if self.server.image is not None:
             model, embedder = self.server.image
             health["image_embedding"] = {"model": model, "dimensions": embedder.dimensions}
+        if self.server.faces is not None:
+            model, detector = self.server.faces
+            health["face_embedding"] = {"model": model, "dimensions": detector.dimensions}
         self.respond(HTTPStatus.OK, health)
 
     def do_POST(self):
         if not self.authorize():
+            return
+        if self.path == "/v1/embed-faces":
+            self.embed_faces()
             return
         image_input = self.path == "/v1/embed-image"
         if self.path == "/v1/embed":
@@ -145,6 +161,31 @@ class WorkerHandler(BaseHTTPRequestHandler):
             self.respond(HTTPStatus.OK, {"model": model, "vectors": vectors})
         finally:
             slot.release()
+
+    def embed_faces(self):
+        if self.server.faces is None:
+            self.respond(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
+            return
+        try:
+            data = self.read_body(MAX_IMAGE_BYTES, "application/octet-stream")
+            if not data:
+                raise RequestError(HTTPStatus.BAD_REQUEST, "expected image bytes")
+        except RequestError as error:
+            self.respond(error.status, {"error": str(error)})
+            return
+        if not self.server.face_inference.acquire(blocking=False):
+            self.respond(HTTPStatus.TOO_MANY_REQUESTS, {"error": "worker busy"})
+            return
+        try:
+            model, encoder = self.server.faces
+            self.respond(HTTPStatus.OK, {"model": model, "faces": encoder.embed_faces(data)})
+        except UnsupportedImage:
+            self.respond(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "unsupported or invalid image"})
+        except Exception:
+            self.log_message("face inference failed")
+            self.respond(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "face inference failed"})
+        finally:
+            self.server.face_inference.release()
 
     def authorize(self) -> bool:
         headers = self.headers.get_all("Authorization", [])
@@ -264,13 +305,19 @@ def main():
     tokenizer_path = Path(os.environ["ARCDOS_AI_TOKENIZER_PATH"])
     embedder = OnnxEmbedder(model_path, tokenizer_path, threads)
     image = None
+    faces = None
     if os.environ.get("ARCDOS_AI_IMAGE_SEARCH", "false") == "true":
         image_model = os.environ["ARCDOS_AI_IMAGE_MODEL"]
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", image_model):
             raise ValueError("invalid image model identity")
         image = (image_model, ClipEmbedder(Path(os.environ["ARCDOS_AI_IMAGE_MODEL_DIR"]), threads))
+    if os.environ.get("ARCDOS_AI_FACE_MATCHING", "false") == "true":
+        face_model = os.environ["ARCDOS_AI_FACE_MODEL"]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", face_model):
+            raise ValueError("invalid face model identity")
+        faces = (face_model, FaceEmbedder(Path(os.environ["ARCDOS_AI_FACE_MODEL_DIR"]), threads))
     signal.signal(signal.SIGTERM, stop)
-    with WorkerServer((host, port), token, model, embedder, image) as server:
+    with WorkerServer((host, port), token, model, embedder, image, faces) as server:
         print(f"ArcDOS embedding worker listening on {host}:{port}", flush=True)
         try:
             server.serve_forever()

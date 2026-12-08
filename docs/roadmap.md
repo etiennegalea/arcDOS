@@ -104,6 +104,12 @@ Exit when a user can ask questions about their indexed documents, open supportin
 
 - [x] Match descriptions against supported raster images with optional local CLIP encoders and a separately versioned image index.
 - [x] Show an interactive 3D graph of semantic results with links between related files.
+- [x] Group images by inferred subject in the File map and expose full-vector visual neighbors for a selected image.
+- [x] Assign, clear, or restore automatic image topics for individual images and batches. Preserve manual decisions across search rebuilds.
+- [x] Browse images across an active workspace with search, category and format filters, and editable names for people and pets.
+- [x] Add an opt-in People pilot with local human face grouping, group names, and per-face corrections for mistaken matches.
+- [ ] Evaluate face grouping precision and throughput on the target VM. Add group-wide merge and undo, and evaluate individual pet matching separately.
+- [ ] Evaluate topic coverage and visual-neighbor precision on representative images from the target deployment.
 - [ ] Enable the pinned CLIP models on the target VM and record retrieval quality, CPU and RAM usage, and keyword fallback during worker outages.
 
 [Image search setup](deployment/local-ai.md#enable-image-search)

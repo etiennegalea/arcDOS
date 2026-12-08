@@ -19,6 +19,16 @@ pub mod __buffa {
         #[allow(unused_imports)]
         use super::*;
         include!("arcdos.search.v1.search.__view.rs");
+        pub mod oneof {
+            #[allow(unused_imports)]
+            use super::*;
+            include!("arcdos.search.v1.search.__view_oneof.rs");
+        }
+    }
+    pub mod oneof {
+        #[allow(unused_imports)]
+        use super::*;
+        include!("arcdos.search.v1.search.__oneof.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
@@ -35,6 +45,17 @@ pub mod __buffa {
         reg.register_json_any(super::__VECTOR_POSITION_JSON_ANY);
         reg.register_json_any(super::__VECTOR_FILE_JSON_ANY);
         reg.register_json_any(super::__LIST_VECTOR_FILES_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__GET_IMAGE_NEIGHBORS_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__IMAGE_NEIGHBOR_JSON_ANY);
+        reg.register_json_any(super::__GET_IMAGE_NEIGHBORS_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__IMAGE_TOPIC_TARGET_JSON_ANY);
+        reg.register_json_any(super::__SET_IMAGE_TOPICS_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SET_IMAGE_TOPICS_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__SET_PHOTO_PEOPLE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SET_PHOTO_PEOPLE_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__PHOTO_FACE_JSON_ANY);
+        reg.register_json_any(super::__UPDATE_PHOTO_FACE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__UPDATE_PHOTO_FACE_RESPONSE_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -89,5 +110,49 @@ pub use self::__buffa::view::VectorFileOwnedView;
 pub use self::__buffa::view::ListVectorFilesResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::ListVectorFilesResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetImageNeighborsRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::GetImageNeighborsRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ImageNeighborView;
+#[doc(inline)]
+pub use self::__buffa::view::ImageNeighborOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetImageNeighborsResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::GetImageNeighborsResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ImageTopicTargetView;
+#[doc(inline)]
+pub use self::__buffa::view::ImageTopicTargetOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SetImageTopicsRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::SetImageTopicsRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SetImageTopicsResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::SetImageTopicsResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SetPhotoPeopleRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::SetPhotoPeopleRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SetPhotoPeopleResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::SetPhotoPeopleResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::PhotoFaceView;
+#[doc(inline)]
+pub use self::__buffa::view::PhotoFaceOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::UpdatePhotoFaceRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::UpdatePhotoFaceRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::UpdatePhotoFaceResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::UpdatePhotoFaceResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -7,7 +7,7 @@ use std::{
 };
 
 use arcdos_filesystem::{Entry, Kind, Root};
-use arcdos_vector::{Chunk, EmbeddingReader, EmbeddingStore, ExactIndex, Model, Snapshot};
+use arcdos_vector::{Chunk, EmbeddingReader, EmbeddingStore, ExactIndex, Match, Model, Snapshot};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
@@ -32,6 +32,29 @@ const CHUNK_METADATA_BYTES: usize = 512;
 const MODEL_POLL: Duration = Duration::from_secs(15);
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_secs(5);
+const IMAGE_TOPICS: [(&str, &str); 16] = [
+    ("airplane", "a photo of an airplane"),
+    ("bicycle", "a photo of a bicycle"),
+    ("bird", "a photo of a bird"),
+    ("building", "a photo of a building"),
+    ("car", "a photo of a car"),
+    ("cat", "a photo of a cat"),
+    ("document", "an image of a printed document"),
+    ("dog", "a photo of a dog"),
+    ("flower", "a photo of a flower"),
+    ("food", "a photo of a meal"),
+    ("kayak", "a photo of a kayak"),
+    ("landscape", "a photo of a natural landscape"),
+    ("person", "a photo of a person"),
+    ("sailboat", "a photo of a sailboat"),
+    ("screenshot", "a screenshot of a computer screen"),
+    ("train", "a photo of a train"),
+];
+const IMAGE_TOPIC_MINIMUM: f32 = 0.23;
+const IMAGE_TOPIC_MARGIN: f32 = 0.01;
+// The map needs a stronger visual relationship than the search results graph.
+const MAP_IMAGE_LINK_MINIMUM: f32 = 0.70;
+type TopicVectors = Arc<[Vec<f32>]>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum EmbeddingKind {
@@ -104,6 +127,7 @@ struct Published {
     model: String,
     dimensions: usize,
     index: Option<Snapshot<ExactIndex>>,
+    topics: Option<TopicVectors>,
 }
 
 #[derive(Default)]
@@ -128,6 +152,7 @@ pub(super) struct SemanticIndex {
     current: Current,
     state: PathBuf,
     search_slot: Arc<Semaphore>,
+    neighbors_slot: Arc<Semaphore>,
     task: JoinHandle<()>,
 }
 
@@ -158,6 +183,7 @@ impl SemanticIndex {
             current,
             state,
             search_slot: Arc::new(Semaphore::new(1)),
+            neighbors_slot: Arc::new(Semaphore::new(1)),
             task,
         }
     }
@@ -220,17 +246,52 @@ impl SemanticIndex {
 
     pub fn vector_source(&self) -> Option<VectorSource> {
         let published = self.current.read().ok()?;
-        let published = published.as_ref()?;
-        Some(VectorSource {
+        self.source(published.as_ref()?).ok()
+    }
+
+    fn source(&self, published: &Published) -> Result<VectorSource> {
+        Ok(VectorSource {
             model: Model::new(
                 &published.model,
                 self.kind.model_version(),
                 published.dimensions,
-            )
-            .ok()?,
+            )?,
             model_id: model_id(&published.model),
             path: self.state.join(self.kind.database()),
+            topics: published.topics.clone(),
         })
+    }
+
+    pub async fn image_neighbors(&self, id: String, revision: String) -> Result<Vec<Match>> {
+        let permit = self
+            .neighbors_slot
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| SemanticError::Unavailable)?;
+        let published = self
+            .current
+            .read()
+            .map_err(|_| SemanticError::Unavailable)?
+            .clone();
+        let Some(published) = published.filter(|published| published.index.is_some()) else {
+            return Ok(Vec::new());
+        };
+        let source = self.source(&published)?;
+        spawn_blocking(move || {
+            let _permit = permit;
+            let index = published.index.as_ref().ok_or(SemanticError::Unavailable)?;
+            let Some(vector) = source.open()?.file_vector(&id, &revision, None)? else {
+                return Ok(Vec::new());
+            };
+            Ok(index
+                .search(&vector, 32)?
+                .into_iter()
+                .take_while(|hit| hit.distance <= 1.0 - MAP_IMAGE_LINK_MINIMUM)
+                .filter(|hit| hit.source.file_id != id)
+                .collect())
+        })
+        .await?
     }
 }
 
@@ -238,6 +299,7 @@ pub(super) struct VectorSource {
     model: Model,
     model_id: String,
     path: PathBuf,
+    topics: Option<TopicVectors>,
 }
 
 impl VectorSource {
@@ -254,22 +316,67 @@ pub(super) struct VectorReader<'a> {
     embeddings: EmbeddingReader,
 }
 
+pub(super) struct FileVector {
+    pub model_id: String,
+    pub position: [f32; 3],
+    pub image_topic: String,
+}
+
 impl VectorReader<'_> {
-    pub fn position(
+    pub fn file(
         &self,
         id: &str,
         revision: &str,
         hash: Option<&[u8]>,
-    ) -> Result<Option<(&str, [f32; 3])>> {
+    ) -> Result<Option<FileVector>> {
+        Ok(self
+            .file_vector(id, revision, hash)?
+            .map(|vector| FileVector {
+                model_id: self.source.model_id.clone(),
+                position: project(&vector),
+                image_topic: self
+                    .source
+                    .topics
+                    .as_ref()
+                    .and_then(|topics| image_topic(&vector, topics))
+                    .unwrap_or_default()
+                    .to_owned(),
+            }))
+    }
+
+    fn file_vector(
+        &self,
+        id: &str,
+        revision: &str,
+        hash: Option<&[u8]>,
+    ) -> Result<Option<Vec<f32>>> {
         let revision = hash.map_or_else(
             || revision.to_owned(),
             |hash| derived_revision(revision, hash),
         );
-        let vector = self
+        Ok(self
             .embeddings
-            .file_vector(&self.source.model, id, &revision)?;
-        Ok(vector.map(|vector| (self.source.model_id.as_str(), project(&vector))))
+            .file_vector(&self.source.model, id, &revision)?)
     }
+}
+
+fn image_topic(vector: &[f32], prototypes: &[Vec<f32>]) -> Option<&'static str> {
+    let mut best = ("", f32::NEG_INFINITY);
+    let mut second = f32::NEG_INFINITY;
+    for ((label, _), prototype) in IMAGE_TOPICS.iter().zip(prototypes) {
+        let score = vector
+            .iter()
+            .zip(prototype)
+            .map(|(a, b)| a * b)
+            .sum::<f32>();
+        if score > best.1 {
+            second = best.1;
+            best = (label, score);
+        } else {
+            second = second.max(score);
+        }
+    }
+    (best.1 >= IMAGE_TOPIC_MINIMUM && best.1 - second >= IMAGE_TOPIC_MARGIN).then_some(best.0)
 }
 
 fn model_id(model: &str) -> String {
@@ -334,7 +441,8 @@ async fn maintain(
     };
     progress.semantic(kind, true, false);
     let mut db = open(state.to_path_buf(), &model, kind).await?;
-    publish(&db, current).await?;
+    let mut topics = load_image_topics(worker, kind, &model).await;
+    publish(&db, current, topics.clone()).await?;
     let mut health_at = Instant::now() + MODEL_POLL;
     let mut publish_at = Instant::now() + SNAPSHOT_INTERVAL;
     let mut dirty = false;
@@ -352,10 +460,17 @@ async fn maintain(
             if reported != model {
                 db = open(state.to_path_buf(), &reported, kind).await?;
                 model = reported;
-                publish(&db, current).await?;
+                topics = load_image_topics(worker, kind, &model).await;
+                publish(&db, current, topics.clone()).await?;
                 dirty = false;
                 pass_failed = false;
                 previous_pass_failed = false;
+            } else if kind == EmbeddingKind::Image && topics.is_none() {
+                topics = load_image_topics(worker, kind, &model).await;
+                if topics.is_some() {
+                    publish(&db, current, topics.clone()).await?;
+                    dirty = false;
+                }
             }
             health_at = Instant::now() + MODEL_POLL;
         }
@@ -385,7 +500,7 @@ async fn maintain(
             }
         }
         if dirty && Instant::now() >= publish_at {
-            publish(&db, current).await?;
+            publish(&db, current, topics.clone()).await?;
             publish_at = Instant::now() + SNAPSHOT_INTERVAL;
             dirty = false;
         }
@@ -425,6 +540,33 @@ fn same_model(model: &str, dimensions: usize, embeddings: &Embeddings, count: us
             .all(|vector| vector.len() == dimensions)
 }
 
+async fn load_image_topics(
+    worker: &AiClient,
+    kind: EmbeddingKind,
+    model: &EmbeddingModel,
+) -> Option<TopicVectors> {
+    if kind != EmbeddingKind::Image {
+        return None;
+    }
+    let prompts = IMAGE_TOPICS.map(|(_, prompt)| prompt.to_owned());
+    let embeddings = worker.embed(kind, &prompts).await.ok()?;
+    if !same_model(&model.model, model.dimensions, &embeddings, prompts.len()) {
+        return None;
+    }
+    let mut vectors = embeddings.vectors;
+    for vector in &mut vectors {
+        let norm = vector
+            .iter()
+            .map(|value| f64::from(*value).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        for value in vector {
+            *value = (f64::from(*value) / norm) as f32;
+        }
+    }
+    Some(vectors.into())
+}
+
 async fn open(
     state: PathBuf,
     model: &EmbeddingModel,
@@ -452,10 +594,15 @@ async fn with_db<T: Send + 'static>(
     .await?
 }
 
-async fn publish(db: &Arc<Mutex<IndexDb>>, current: &Current) -> Result<()> {
+async fn publish(
+    db: &Arc<Mutex<IndexDb>>,
+    current: &Current,
+    topics: Option<TopicVectors>,
+) -> Result<()> {
     let current = current.clone();
     with_db(db, move |db| {
-        let snapshot = db.snapshot()?;
+        let mut snapshot = db.snapshot()?;
+        snapshot.topics = topics;
         *current.write().map_err(|_| SemanticError::Unavailable)? = Some(Arc::new(snapshot));
         Ok(())
     })
@@ -497,7 +644,7 @@ async fn process_job(
 
     let read_root = root.clone();
     let (mut job, bytes) = spawn_blocking(move || {
-        let bytes = read_image(&read_root, &job)?;
+        let bytes = read_image(&read_root, &job.id, &job.path, &job.revision)?;
         Ok::<_, io::Error>((job, bytes))
     })
     .await??;
@@ -535,25 +682,30 @@ async fn process_job(
     .await
 }
 
-enum ImageRead {
+pub(super) enum ImageRead {
     Stale,
     Unsupported,
     Ready(Vec<u8>, [u8; 32]),
 }
 
-fn read_image(root: &Root, job: &Job) -> io::Result<ImageRead> {
-    let before = match root.metadata(&job.path) {
+pub(super) fn read_image(
+    root: &Root,
+    id: &str,
+    path: &str,
+    expected: &str,
+) -> io::Result<ImageRead> {
+    let before = match root.metadata(path) {
         Ok(entry) => entry,
         Err(error) if arcdos_filesystem::omitted_entry(&error) => return Ok(ImageRead::Stale),
         Err(error) => return Err(error),
     };
-    if before.kind != Kind::File || revision(&job.id, &before) != job.revision {
+    if before.kind != Kind::File || revision(id, &before) != expected {
         return Ok(ImageRead::Stale);
     }
     if !(1..=MAX_IMAGE_BYTES).contains(&before.size) {
         return Ok(ImageRead::Unsupported);
     }
-    let file = match root.open_file(&job.path) {
+    let file = match root.open_file(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             return Ok(ImageRead::Unsupported);
@@ -820,6 +972,7 @@ impl IndexDb {
             model: self.model_key.clone(),
             dimensions: self.dimensions,
             index: index.filter(|index| !index.is_empty()),
+            topics: None,
         })
     }
 }

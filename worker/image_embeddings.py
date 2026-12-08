@@ -72,7 +72,7 @@ class ClipEmbedder:
         return (vectors / norms).tolist()
 
 
-def load_image(data: bytes | bytearray, size: int):
+def load_image(data: bytes | bytearray, size: int, *, square: bool = True):
     from PIL import Image, ImageOps
 
     formats = ["JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF", "AVIF"]
@@ -81,7 +81,10 @@ def load_image(data: bytes | bytearray, size: int):
             if source.width * source.height > 16_000_000:
                 raise UnsupportedImage("image exceeds the pixel limit")
             rgb = ImageOps.exif_transpose(source).convert("RGB")
-            return ImageOps.fit(rgb, (size, size), method=Image.Resampling.BICUBIC)
+            if square:
+                return ImageOps.fit(rgb, (size, size), method=Image.Resampling.BICUBIC)
+            rgb.thumbnail((size, size), resample=Image.Resampling.BICUBIC)
+            return rgb
     except (
         OSError, ValueError, SyntaxError, EOFError, OverflowError, Image.DecompressionBombError
     ) as error:

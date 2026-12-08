@@ -133,6 +133,31 @@ class WorkerTest(unittest.TestCase):
             (200, {"model": "pixels:v1", "vectors": [[1.0, 0.0]]}),
         )
 
+    def test_face_endpoint_is_opt_in_authenticated_and_bounded(self):
+        class FakeFaces:
+            dimensions = 128
+
+            def embed_faces(self, data):
+                if data != b"photo fixture":
+                    raise UnsupportedImage("invalid image")
+                return [{"bounds": [0.1, 0.2, 0.4, 0.6], "vector": [1.0] + [0.0] * 127}]
+
+        path = "/v1/embed-faces"
+        binary = {"Content-Type": "application/octet-stream"}
+        self.assertEqual(self.request("POST", path, b"photo fixture", headers=binary)[0], 404)
+        self.server.faces = ("faces:v1", FakeFaces())
+        self.assertEqual(self.request("GET", "/healthz")[1]["face_embedding"], {"model": "faces:v1", "dimensions": 128})
+        self.assertEqual(self.request("POST", path, b"photo fixture", token=None, headers=binary)[0], 401)
+        self.assertEqual(self.request("POST", path, b"invalid raster", headers=binary)[0], 422)
+        self.assertEqual(self.request("POST", path, b"", headers={**binary, "Content-Length": str(MAX_IMAGE_BYTES + 1)})[0], 413)
+        with self.server.face_inference:
+            self.assertEqual(self.request("POST", path, b"photo fixture", headers=binary)[0], 429)
+        status, response = self.request("POST", path, b"photo fixture", headers=binary)
+        self.assertEqual(status, 200)
+        self.assertEqual(response["model"], "faces:v1")
+        self.assertEqual(response["faces"][0]["bounds"], [0.1, 0.2, 0.4, 0.6])
+        self.assertEqual(len(response["faces"][0]["vector"]), 128)
+
 
 class TokenTest(unittest.TestCase):
     def test_token_file_with_newline(self):

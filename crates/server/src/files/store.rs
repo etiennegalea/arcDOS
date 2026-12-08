@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs::{self, DirBuilder, File},
     io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
@@ -8,6 +9,7 @@ use std::{
 
 use arcdos_filesystem::{Entry, Kind, Root, omitted_entry, validate_name};
 use arcdos_transfers::{StageIdentity, UploadTarget};
+use arcdos_vector::Match;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -15,9 +17,11 @@ use uuid::Uuid;
 
 use super::{
     Error, Result,
+    ai_client::FaceEmbedding,
     catalog::{Action, Area, Catalog, Change, Identity, Intent, Location, Origin, Record},
+    faces::{self, Correction, Face},
     index::{self, Document, Job, SearchFilter},
-    semantic::{Candidate, SearchEmbedding},
+    semantic::{Candidate, SearchEmbedding, image_extension},
 };
 
 const DEFAULT_PAGE_SIZE: usize = 100;
@@ -68,6 +72,10 @@ pub(super) struct VectorFile {
     pub hit: SearchHit,
     pub indexed: bool,
     pub content_hash: Option<Vec<u8>>,
+    pub supports_image_topic: bool,
+    pub image_topic_override: Option<String>,
+    pub photo_people: Vec<String>,
+    pub faces: Vec<Face>,
 }
 
 pub(super) struct CopyJob {
@@ -318,26 +326,13 @@ impl Store {
     }
 
     pub fn semantic_hits(&self, candidates: Vec<Candidate>) -> Result<Vec<SearchHit>> {
-        let mut current_content = self.catalog.connection().prepare_cached(
-            "SELECT EXISTS (
-                SELECT 1 FROM search_state WHERE entry_id=?1 AND revision=?2
-                AND indexed_revision=?2 AND indexed_path=?3 AND content_sha256 IS ?4
-            )",
-        )?;
         let mut hits = Vec::new();
         for candidate in candidates {
-            if let Some(entry) =
-                self.current_search_entry(&candidate.id, Some(&candidate.revision))?
-                && current_content.query_row(
-                    rusqlite::params![
-                        candidate.id,
-                        candidate.revision,
-                        entry.location.path,
-                        candidate.content_hash
-                    ],
-                    |row| row.get::<_, bool>(0),
-                )?
-            {
+            if let Some(entry) = self.current_indexed_entry(
+                &candidate.id,
+                &candidate.revision,
+                candidate.content_hash.as_deref(),
+            )? {
                 let mut hit = self.search_hit(entry)?;
                 hit.embedding = Some(candidate.embedding);
                 hits.push(hit);
@@ -346,7 +341,60 @@ impl Store {
         Ok(hits)
     }
 
-    pub fn vector_files(&self, token: &str) -> Result<(Vec<VectorFile>, String)> {
+    pub fn current_image_neighbors(
+        &self,
+        id: &str,
+        revision: &str,
+        matches: Vec<Match>,
+    ) -> Result<Vec<Match>> {
+        if matches.is_empty() || self.current_indexed_entry(id, revision, None)?.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut neighbors = Vec::new();
+        for hit in matches {
+            if self
+                .current_indexed_entry(&hit.source.file_id, &hit.source.revision, None)?
+                .is_some()
+            {
+                neighbors.push(hit);
+                if neighbors.len() == 5 {
+                    break;
+                }
+            }
+        }
+        Ok(neighbors)
+    }
+
+    fn current_indexed_entry(
+        &self,
+        id: &str,
+        revision: &str,
+        hash: Option<&[u8]>,
+    ) -> Result<Option<Resource>> {
+        let Some(entry) = self.current_search_entry(id, Some(revision))? else {
+            return Ok(None);
+        };
+        let current = self
+            .catalog
+            .connection()
+            .prepare_cached(
+                "SELECT EXISTS (
+                SELECT 1 FROM search_state WHERE entry_id=?1 AND revision=?2
+                AND indexed_revision=?2 AND indexed_path=?3 AND content_sha256 IS ?4
+            )",
+            )?
+            .query_row(
+                rusqlite::params![id, revision, entry.location.path, hash],
+                |row| row.get::<_, bool>(0),
+            )?;
+        Ok(current.then_some(entry))
+    }
+
+    pub fn vector_files(
+        &self,
+        token: &str,
+        photos_only: bool,
+    ) -> Result<(Vec<VectorFile>, String)> {
         const PAGE_SIZE: usize = 128;
         let after = if token.is_empty() {
             String::new()
@@ -357,18 +405,27 @@ impl Store {
             "SELECT e.id,
                     CASE WHEN s.indexed_path=e.path AND s.indexed_revision=s.revision
                          THEN s.revision END,
-                    s.content_sha256
+                    s.content_sha256, t.topic
              FROM entries e LEFT JOIN search_state s ON e.id=s.entry_id
+             LEFT JOIN image_topic_overrides t ON t.entry_id=e.id
              WHERE e.id>?1 AND e.area=0 AND e.path!=''
+               AND (NOT ?3 OR s.entry_kind=1 AND s.extension IN (SELECT value FROM json_each(?4)))
              ORDER BY e.id LIMIT ?2",
         )?;
-        let mut rows = query.query(rusqlite::params![after, PAGE_SIZE as i64 + 1])?;
+        let extensions = serde_json::to_string(&index::PHOTO_EXTENSIONS)?;
+        let mut rows = query.query(rusqlite::params![
+            after,
+            PAGE_SIZE as i64 + 1,
+            photos_only,
+            extensions
+        ])?;
         let mut candidates = Vec::new();
         while let Some(row) = rows.next()? {
             candidates.push((
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get(2)?,
+                row.get::<_, Option<String>>(3)?,
             ));
         }
         let has_next = candidates.len() > PAGE_SIZE;
@@ -376,19 +433,38 @@ impl Store {
         let next = if has_next {
             candidates
                 .last()
-                .map(|(id, _, _)| id.clone())
+                .map(|(id, ..)| id.clone())
                 .unwrap_or_default()
         } else {
             String::new()
         };
         let mut files = Vec::new();
-        for (id, indexed_revision, content_hash) in candidates {
+        for (id, indexed_revision, content_hash, override_topic) in candidates {
             if let Some(entry) = self.current_search_entry(&id, None)?
                 && entry.entry.kind == Kind::File
             {
+                let extension = index::file_extension(&entry.name, Kind::File);
+                if photos_only && !index::PHOTO_EXTENSIONS.contains(&extension.as_str()) {
+                    continue;
+                }
+                let supports_image_topic = image_extension(&extension);
+                let photo_people = if photos_only {
+                    index::photo_people(self.catalog.connection(), &entry.id)?
+                } else {
+                    Vec::new()
+                };
+                let faces = if photos_only && supports_image_topic {
+                    faces::list(self.catalog.connection(), &entry.id, &entry.revision)?
+                } else {
+                    Vec::new()
+                };
                 files.push(VectorFile {
                     indexed: indexed_revision.as_deref() == Some(entry.revision.as_str()),
                     content_hash,
+                    supports_image_topic,
+                    image_topic_override: override_topic.filter(|_| supports_image_topic),
+                    photo_people,
+                    faces,
                     hit: self.search_hit(entry)?,
                 });
             }
@@ -421,6 +497,91 @@ impl Store {
         let tags = index::normalized_tags(tags)?;
         index::replace_tags(self.catalog.connection(), &entry.id, &tags)?;
         Ok(tags)
+    }
+
+    pub fn set_image_topics(
+        &self,
+        targets: Vec<(String, String)>,
+        topic: Option<String>,
+    ) -> Result<Option<String>> {
+        if !(1..=32).contains(&targets.len()) {
+            return Err(Error::Invalid("select one to 32 images"));
+        }
+        let topic = topic
+            .as_deref()
+            .map(index::normalized_image_topic)
+            .transpose()?;
+        let mut seen = HashSet::with_capacity(targets.len());
+        let mut images = Vec::with_capacity(targets.len());
+        for (id, expected_revision) in targets {
+            let entry = self.live_entry(&id, &expected_revision)?;
+            let extension = index::file_extension(&entry.name, entry.entry.kind);
+            if !image_extension(&extension) {
+                return Err(Error::Invalid(
+                    "image topics require supported raster files",
+                ));
+            }
+            if !seen.insert(entry.id.clone()) {
+                return Err(Error::Invalid("each image may appear once"));
+            }
+            images.push((entry.id, extension));
+        }
+        index::replace_image_topics(self.catalog.connection(), &images, topic.as_deref())?;
+        Ok(topic)
+    }
+
+    pub fn set_photo_people(
+        &self,
+        id: &str,
+        expected: &str,
+        people: Vec<String>,
+    ) -> Result<Vec<String>> {
+        let entry = self.live_entry(id, expected)?;
+        let extension = index::file_extension(&entry.name, entry.entry.kind);
+        if !index::PHOTO_EXTENSIONS.contains(&extension.as_str()) {
+            return Err(Error::Invalid("people labels require a photo"));
+        }
+        let people = index::normalized_photo_people(people)?;
+        index::replace_photo_people(self.catalog.connection(), &entry.id, &extension, &people)?;
+        Ok(people)
+    }
+
+    pub fn next_face_job(&self, after: &str, model: &str) -> Result<Option<Job>> {
+        faces::next_job(self.catalog.connection(), after, model)
+    }
+
+    pub fn save_face_scan(
+        &self,
+        job: &Job,
+        model: &str,
+        digest: Option<&[u8; 32]>,
+        detections: Vec<FaceEmbedding>,
+    ) -> Result<()> {
+        let current = self.current_indexed_entry(&job.id, &job.revision, None)?;
+        if current.is_some_and(|entry| entry.location.path == job.path) {
+            faces::save(self.catalog.connection(), job, model, digest, detections)?;
+        }
+        Ok(())
+    }
+
+    pub fn correct_photo_face(
+        &self,
+        id: &str,
+        revision: &str,
+        face: &str,
+        change: Correction,
+    ) -> Result<Face> {
+        let entry = self.live_entry(id, revision)?;
+        if !image_extension(&index::file_extension(&entry.name, entry.entry.kind)) {
+            return Err(Error::Invalid("face corrections require a photo"));
+        }
+        faces::correct(
+            self.catalog.connection(),
+            &entry.id,
+            &entry.revision,
+            face,
+            change,
+        )
     }
 
     pub fn files_root(&self) -> Arc<Root> {

@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Error, Result, index, timestamp_parts};
+use super::{Error, Result, faces, index, timestamp_parts};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Area {
@@ -195,7 +195,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 7 {
+        if version > 10 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -246,6 +246,15 @@ impl Catalog {
         }
         if version < 7 {
             conn.execute_batch(index::SCHEMA_V7)?;
+        }
+        if version < 8 {
+            conn.execute_batch(index::SCHEMA_V8)?;
+        }
+        if version < 9 {
+            conn.execute_batch(index::SCHEMA_V9)?;
+        }
+        if version < 10 {
+            conn.execute_batch(faces::SCHEMA)?;
         }
         Ok(Self(conn))
     }
@@ -965,7 +974,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            7
+            10
         );
     }
 

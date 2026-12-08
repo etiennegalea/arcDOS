@@ -20,6 +20,8 @@ const TOKEN: &str = "arcdos-search-fixture-token-0000000000000000";
 const SEARCH: &str = "/arcdos.search.v1.SearchService/SearchFiles";
 const TAGS: &str = "/arcdos.search.v1.SearchService/SetTags";
 const VECTOR_FILES: &str = "/arcdos.search.v1.SearchService/ListVectorFiles";
+const IMAGE_TOPICS: &str = "/arcdos.search.v1.SearchService/SetImageTopics";
+const PHOTO_PEOPLE: &str = "/arcdos.search.v1.SearchService/SetPhotoPeople";
 
 struct Fixture {
     root: TempDir,
@@ -347,6 +349,167 @@ async fn matches_canonically_equivalent_unicode_queries_and_paths() {
     assert_eq!(hits(&by_name)[0]["path"], name);
     let by_content = search(&app, "re\u{301}sume\u{301}").await;
     assert_eq!(hits(&by_content)[0]["path"], name);
+}
+
+#[tokio::test]
+async fn manual_image_topics_are_atomic_searchable_and_survive_rebuilding() {
+    let fixture = Fixture::new();
+    for extension in ["png", "jpg", "txt"] {
+        fs::write(
+            fixture.files.join(format!("topicfixture.{extension}")),
+            "synthetic",
+        )
+        .unwrap();
+    }
+    let app = fixture.app();
+    let found = wait_for_hits(&app, "topicfixture", 3).await;
+    let target = |extension: &str| {
+        let entry = &hits(&found)
+            .iter()
+            .find(|hit| hit["path"].as_str().unwrap().ends_with(extension))
+            .unwrap()["entry"];
+        json!({"entryId": entry["entryId"], "expectedRevision": entry["revision"]})
+    };
+    let png = target(".png");
+    let jpg = target(".jpg");
+    let request = json!({"targets": [png, jpg], "topic": "  Montaña   Biking "});
+    assert_eq!(
+        rpc(&app, IMAGE_TOPICS, request.clone(), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut stale = jpg.clone();
+    stale["expectedRevision"] = json!("stale");
+    for (other, expected) in [
+        (stale, StatusCode::CONFLICT),
+        (target(".txt"), StatusCode::BAD_REQUEST),
+    ] {
+        let rejected = json!({"targets": [png, other], "topic": "mountain biking"});
+        assert_eq!(
+            rpc(&app, IMAGE_TOPICS, rejected, Some(TOKEN)).await.0,
+            expected
+        );
+    }
+    assert!(hits(&search(&app, "biking").await).is_empty());
+    assert_eq!(
+        ok(&app, IMAGE_TOPICS, request).await["topic"],
+        "montaña biking"
+    );
+    assert_eq!(hits(&search(&app, "montana biking").await).len(), 2);
+
+    drop(app);
+    arcdos_server::rebuild_search(&fixture.data).unwrap();
+    let app = fixture.app();
+    wait_for_hits(&app, "montana biking", 2).await;
+    let map_file = |response: Value| {
+        response["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["entry"]["entryId"] == png["entryId"])
+            .unwrap()
+            .clone()
+    };
+    let file = map_file(ok(&app, VECTOR_FILES, json!({})).await);
+    assert_eq!(file["imageTopic"], "montaña biking");
+    assert_eq!(file["imageTopicManual"], true);
+    assert_eq!(file["supportsImageTopic"], true);
+    assert!(file["position"].is_null());
+
+    let cleared = ok(&app, IMAGE_TOPICS, json!({"targets": [png], "topic": ""})).await;
+    assert_eq!(cleared["topic"], "");
+    let suppressed = map_file(ok(&app, VECTOR_FILES, json!({})).await);
+    assert_eq!(suppressed["imageTopicManual"], true);
+    assert!(suppressed["imageTopic"].is_null());
+    assert_eq!(hits(&search(&app, "montana biking").await).len(), 1);
+    let restored = ok(&app, IMAGE_TOPICS, json!({"targets": [png]})).await;
+    assert!(restored["topic"].is_null());
+    let automatic = map_file(ok(&app, VECTOR_FILES, json!({})).await);
+    assert_ne!(automatic["imageTopicManual"], true);
+}
+
+#[tokio::test]
+async fn photo_listing_spans_folders_and_keeps_confirmed_names_searchable() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.files.join("Trips")).unwrap();
+    for path in [
+        "Trips/galleryfixture.JPG",
+        "galleryfixture.svg",
+        "galleryfixture.txt",
+    ] {
+        fs::write(fixture.files.join(path), "synthetic").unwrap();
+    }
+    let app = fixture.app();
+    let indexed = wait_for_hits(&app, "galleryfixture", 3).await;
+    let all = ok(&app, VECTOR_FILES, json!({"photosOnly": true})).await;
+    let photos = all["files"].as_array().unwrap();
+    assert_eq!(photos.len(), 2);
+    assert!(
+        photos
+            .iter()
+            .any(|photo| photo["path"] == "galleryfixture.svg")
+    );
+    let jpeg = photos
+        .iter()
+        .find(|photo| photo["path"] == "Trips/galleryfixture.JPG")
+        .unwrap();
+    let target = |entry: &Value, people: Value| {
+        json!({
+            "entryId": entry["entryId"], "expectedRevision": entry["revision"], "people": people
+        })
+    };
+    let request = target(&jpeg["entry"], json!(["  Maya Vale ", "Luna", "luna"]));
+    assert_eq!(
+        rpc(&app, PHOTO_PEOPLE, request.clone(), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut stale = request.clone();
+    stale["expectedRevision"] = json!("stale");
+    assert_eq!(
+        rpc(&app, PHOTO_PEOPLE, stale, Some(TOKEN)).await.0,
+        StatusCode::CONFLICT
+    );
+    let text = &hits(&indexed)
+        .iter()
+        .find(|hit| hit["path"] == "galleryfixture.txt")
+        .unwrap()["entry"];
+    assert_eq!(
+        rpc(
+            &app,
+            PHOTO_PEOPLE,
+            target(text, json!(["Maya"])),
+            Some(TOKEN)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        ok(&app, PHOTO_PEOPLE, request).await["people"],
+        json!(["Luna", "Maya Vale"])
+    );
+    ok(
+        &app,
+        IMAGE_TOPICS,
+        json!({"targets": [{
+        "entryId": jpeg["entry"]["entryId"], "expectedRevision": jpeg["entry"]["revision"]
+    }], "topic": "cycling"}),
+    )
+    .await;
+    assert_eq!(hits(&search(&app, "maya cycling").await).len(), 1);
+    drop(app);
+    arcdos_server::rebuild_search(&fixture.data).unwrap();
+    let app = fixture.app();
+    wait_for_hits(&app, "luna cycling", 1).await;
+    let reloaded = ok(&app, VECTOR_FILES, json!({"photosOnly": true})).await;
+    let photos = reloaded["files"].as_array().unwrap();
+    let jpeg = photos
+        .iter()
+        .find(|photo| photo["path"] == "Trips/galleryfixture.JPG")
+        .unwrap();
+    assert_eq!(jpeg["photoPeople"], json!(["Luna", "Maya Vale"]));
+    ok(&app, PHOTO_PEOPLE, target(&jpeg["entry"], json!(["Luna"]))).await;
+    assert!(hits(&search(&app, "maya").await).is_empty());
+    assert_eq!(hits(&search(&app, "luna cycling").await).len(), 1);
 }
 
 #[tokio::test]

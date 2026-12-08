@@ -13,6 +13,7 @@ for tool in curl sha256sum openssl install mktemp mv ln chown chmod wc rm; do
 done
 
 model_dir=${ARCDOS_AI_MODEL_DIR:-/srv/arcdos/models/minilm}
+model_root=$model_dir
 token_path=${ARCDOS_AI_TOKEN_PATH:-/etc/arcdos/ai-token}
 if [[ $model_dir != /* || $model_dir == / || $token_path != /* || $token_path == / ]]; then
   printf 'Model and credential paths must be absolute, non-root paths.\n' >&2
@@ -61,6 +62,16 @@ if [[ ${ARCDOS_AI_IMAGE_SEARCH:-false} == true ]]; then
   prepare_artifact onnx/text_model_quantized.onnx 73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a
   prepare_artifact onnx/vision_model_quantized.onnx 583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299
   prepare_artifact tokenizer.json f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd
+fi
+
+if [[ ${ARCDOS_AI_FACE_MATCHING:-false} == true ]]; then
+  model_dir=$model_root/faces
+  zoo=https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models
+  install -d -o 10001 -g 10001 -m 0750 -- "$model_dir"
+  model_base=$zoo/face_detection_yunet
+  prepare_artifact face_detection_yunet_2023mar.onnx 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+  model_base=$zoo/face_recognition_sface
+  prepare_artifact face_recognition_sface_2021dec.onnx 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
 fi
 
 if [[ -e $token_path || -L $token_path ]]; then

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import { openMediaStream } from './media';
   import { loadPreview, previewMedia, type ContentLoader, type PreviewContent } from './preview';
@@ -8,6 +8,8 @@
     entry: Entry;
     load: ContentLoader;
     modal?: boolean;
+    extraDetails?: Snippet;
+    imageOverlay?: Snippet;
     onClose: () => void;
     onDownload: (entry: Entry) => void;
     onOpenFolder: (entry: Entry) => void;
@@ -18,12 +20,14 @@
     | { kind: 'image' | 'pdf' | 'audio' | 'video'; url: string }
     | { kind: 'loading' | 'folder' };
 
-  let { entry, load, modal = false, onClose, onDownload, onOpenFolder }: Props = $props();
+  let { entry, load, modal = false, extraDetails, imageOverlay, onClose, onDownload, onOpenFolder }: Props = $props();
   let panel = $state<HTMLElement>();
   let dialog = $state<HTMLDialogElement>();
   let previousFocus: HTMLElement | undefined;
   let preview: PreviewState = $state({ kind: 'loading' });
   let decodeError = $state(false);
+  let imageWidth = $state(0);
+  let imageHeight = $state(0);
   let mediaFallback: (() => void) | undefined;
   const titleId = $props.id();
   const typeLabel = $derived(entry.kind === EntryKind.DIRECTORY ? 'Folder'
@@ -181,7 +185,19 @@
       {/if}
       <pre aria-label="File contents"><code>{preview.text || 'Empty file'}</code></pre>
     {:else if preview.kind === 'image'}
-      <img src={preview.url} alt={entry.name} onerror={() => { decodeError = true; }} />
+      {#if imageOverlay}
+        <div class="annotated-photo">
+          <img src={preview.url} alt={entry.name} bind:clientWidth={imageWidth} bind:clientHeight={imageHeight}
+            onerror={() => { decodeError = true; }} />
+          {#if imageWidth && imageHeight}
+            <div class="image-overlay" style:width={`${imageWidth}px`} style:height={`${imageHeight}px`}>
+              {@render imageOverlay()}
+            </div>
+          {/if}
+        </div>
+      {:else}
+        <img src={preview.url} alt={entry.name} onerror={() => { decodeError = true; }} />
+      {/if}
     {:else if preview.kind === 'pdf'}
       <!-- The native viewer isolates PDF content. The URL is a validated, typed PDF Blob. -->
       <iframe src={preview.url} title={`PDF preview of ${entry.name}`} referrerpolicy="no-referrer"></iframe>
@@ -193,6 +209,7 @@
     {/if}
   </div>
 
+  {@render extraDetails?.()}
   <footer>
     {#if entry.kind === EntryKind.DIRECTORY}
       <button type="button" class="download" disabled={entry.trashed} onclick={() => onOpenFolder(entry)}>Open folder</button>
@@ -353,6 +370,9 @@
     margin: 0 auto;
     object-fit: contain;
   }
+
+  .annotated-photo { position: relative; min-width: 0; }
+  .image-overlay { position: absolute; top: 0; left: 50%; transform: translateX(-50%); pointer-events: none; }
 
   audio {
     width: min(28rem, calc(100% - 2rem));

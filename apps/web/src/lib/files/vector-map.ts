@@ -6,8 +6,9 @@ export const colorModes = [
   { id: 'type', label: 'File type' },
   { id: 'tag', label: 'Tag' }
 ] as const;
-export type ColorMode = (typeof colorModes)[number]['id'];
-type VectorEntry = Pick<VectorFile, 'entry' | 'path' | 'tags' | 'position'>;
+export type ColorMode = (typeof colorModes)[number]['id'] | 'topic';
+type VectorEntry = Pick<VectorFile, 'entry' | 'path' | 'tags' | 'position'>
+  & Partial<Pick<VectorFile, 'imageTopic' | 'imageTopicManual' | 'supportsImageTopic'>>;
 export type Point = {
   file: VectorEntry;
   id: string;
@@ -19,7 +20,11 @@ export type Connection = [Point, Point];
 export const spaceLabel = (space: VectorSpace | undefined) => space === VectorSpace.TEXT ? 'Text embeddings'
   : space === VectorSpace.IMAGE ? 'Image embeddings' : 'No embedding';
 
+export const supportsImageTopic = (file: VectorEntry) =>
+  file.supportsImageTopic || file.position?.space === VectorSpace.IMAGE;
+
 export function colorGroup(file: VectorEntry, mode: ColorMode): string {
+  if (mode === 'topic') return file.imageTopic ?? '';
   if (mode === 'tag') return file.tags[0] ?? '';
   const name = file.entry?.name ?? '';
   const dot = name.lastIndexOf('.');
@@ -27,7 +32,8 @@ export function colorGroup(file: VectorEntry, mode: ColorMode): string {
   return mode === 'type' ? fileType(extension.slice(1)) : extension;
 }
 
-export const colorLabel = (group: string, mode: ColorMode) => group || (mode === 'tag' ? 'Untagged' : 'No extension');
+export const colorLabel = (group: string, mode: ColorMode) =>
+  group || (mode === 'topic' ? 'Unclassified' : mode === 'tag' ? 'Untagged' : 'No extension');
 
 function hash(value: string) {
   let result = 2166136261;
@@ -41,13 +47,14 @@ export function groupColor(group: string): string {
   return `hsl(${value % 360}, ${68 + ((value >>> 9) % 14)}%, ${58 + ((value >>> 16) % 12)}%)`;
 }
 
-export function layoutFiles(files: VectorEntry[]): Point[] {
+export function layoutFiles(files: VectorEntry[], topics = false): Point[] {
   const groups = new Map<string, Point[]>();
   for (const file of files) {
     if (!file.entry) continue;
-    const id = file.entry.entryId;
     const vector = file.position;
-    const space = vector ? `${vector.space}/${vector.modelId}` : '';
+    if (topics && !supportsImageTopic(file)) continue;
+    const id = file.entry.entryId;
+    const space = topics ? colorGroup(file, 'topic') : vector ? `${vector.space}/${vector.modelId}` : '';
     const position: Point['position'] = vector ? [vector.x, vector.y, vector.z] : unembeddedPosition(id);
     const point = { file, id, space, position };
     const existing = groups.get(space);
@@ -55,6 +62,8 @@ export function layoutFiles(files: VectorEntry[]): Point[] {
     else groups.set(space, [point]);
   }
   const ordered = [...groups].sort(([a], [b]) => Number(!a) - Number(!b) || a.localeCompare(b));
+  const columns = Math.max(1, topics ? Math.ceil(Math.sqrt(ordered.length)) : ordered.length);
+  const rows = Math.ceil(ordered.length / columns);
   return ordered.flatMap(([, points], index) => {
     const center = [0, 0, 0];
     for (const { position } of points) position.forEach((value, axis) => { center[axis] += value / points.length; });
@@ -63,11 +72,14 @@ export function layoutFiles(files: VectorEntry[]): Point[] {
       point.position = [point.position[0] - center[0], point.position[1] - center[1], point.position[2] - center[2]];
       radius = Math.max(radius, Math.hypot(...point.position));
     }
-    const offset = (index - (ordered.length - 1) / 2) * 2.45;
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    const offsetX = (column - (columns - 1) / 2) * 2.45;
+    const offsetY = ((rows - 1) / 2 - row) * 2.45;
     const scale = 1 / (radius || 1);
     for (const point of points) {
       const [x, y, z] = point.position;
-      point.position = [x * scale + offset, y * scale, z * scale];
+      point.position = [x * scale + offsetX, y * scale + offsetY, z * scale];
     }
     return points;
   });

@@ -1,0 +1,521 @@
+use std::{collections::HashSet, sync::Arc, time::Duration};
+
+use arcdos_filesystem::Root;
+use rusqlite::{Connection, OptionalExtension, params};
+use tokio::{
+    sync::Mutex,
+    task::{JoinHandle, spawn_blocking},
+    time::{Instant, sleep},
+};
+use uuid::Uuid;
+
+use super::{
+    Error, Result,
+    ai_client::{AiClient, FACE_DIMENSIONS, FaceEmbedding},
+    catalog::{Action, record_change},
+    index::{Job, normalized_photo_people},
+    semantic::{ImageRead, read_image},
+    store::{Store, parse_id},
+};
+
+const MIN_FACE_SIMILARITY: f32 = 0.50;
+const MIN_FACE_MARGIN: f32 = 0.08;
+const MAX_GROUP_PROTOTYPES: i64 = 4096;
+const MAX_SAVED_FACES: usize = 32;
+const MODEL_POLL: Duration = Duration::from_secs(30);
+
+pub(super) const SCHEMA: &str = r"
+BEGIN IMMEDIATE;
+CREATE TABLE face_scans (
+    entry_id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    model TEXT NOT NULL,
+    digest BLOB
+) WITHOUT ROWID;
+CREATE TABLE face_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+CREATE INDEX face_group_priority ON face_groups((name<>'') DESC, id);
+CREATE TABLE photo_faces (
+    ordinal INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    model TEXT NOT NULL,
+    group_id TEXT NOT NULL REFERENCES face_groups(id),
+    left REAL NOT NULL, top REAL NOT NULL, right REAL NOT NULL, bottom REAL NOT NULL,
+    embedding BLOB NOT NULL,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    manual INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX photo_faces_entry ON photo_faces(entry_id, revision, ordinal);
+CREATE INDEX photo_faces_group ON photo_faces(group_id, model, hidden, ordinal);
+CREATE TRIGGER face_group_drop_empty AFTER DELETE ON photo_faces BEGIN
+    DELETE FROM face_groups WHERE id=old.group_id
+      AND NOT EXISTS (SELECT 1 FROM photo_faces WHERE group_id=old.group_id);
+END;
+PRAGMA user_version=10;
+COMMIT;
+";
+
+pub(super) struct FaceScanner(JoinHandle<()>);
+
+impl FaceScanner {
+    pub fn start(root: Arc<Root>, store: Arc<Mutex<Store>>, worker: AiClient) -> Self {
+        Self(tokio::spawn(async move {
+            loop {
+                match worker.face_model().await {
+                    Ok(Some(model)) => {
+                        if let Err(error) = scan(&root, &store, &worker, &model).await {
+                            tracing::debug!(%error, "photo face scan will retry");
+                            sleep(Duration::from_secs(5)).await;
+                        }
+                    }
+                    Ok(None) => sleep(MODEL_POLL).await,
+                    Err(error) => {
+                        tracing::debug!(%error, "face model is unavailable");
+                        sleep(Duration::from_secs(5)).await;
+                    }
+                }
+            }
+        }))
+    }
+}
+
+impl Drop for FaceScanner {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+async fn scan(
+    root: &Arc<Root>,
+    store: &Arc<Mutex<Store>>,
+    worker: &AiClient,
+    model: &str,
+) -> Result<()> {
+    let deadline = Instant::now() + MODEL_POLL;
+    let mut after = String::new();
+    while Instant::now() < deadline {
+        let resume = after.clone();
+        let model_key = model.to_owned();
+        let guard = store.clone().lock_owned().await;
+        let job = spawn_blocking(move || guard.next_face_job(&resume, &model_key))
+            .await
+            .map_err(|_| Error::Inconsistent)??;
+        let Some(job) = job else {
+            after.clear();
+            sleep(Duration::from_secs(3)).await;
+            continue;
+        };
+        after.clone_from(&job.id);
+        let source = root.clone();
+        let (job, image) = spawn_blocking(move || {
+            let image = read_image(&source, &job.id, &job.path, &job.revision)?;
+            Ok::<_, std::io::Error>((job, image))
+        })
+        .await
+        .map_err(|_| Error::Inconsistent)??;
+        let (digest, detections) = match image {
+            ImageRead::Stale => continue,
+            ImageRead::Unsupported => (None, Vec::new()),
+            ImageRead::Ready(bytes, digest) => match worker.embed_faces(bytes, model).await {
+                Ok(faces) => (Some(digest), faces),
+                Err(error) => {
+                    // Advance the cursor so a failing image cannot starve the rest of the library.
+                    tracing::debug!(%error, "face inference will retry");
+                    sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+            },
+        };
+        let model_key = model.to_owned();
+        let guard = store.clone().lock_owned().await;
+        spawn_blocking(move || guard.save_face_scan(&job, &model_key, digest.as_ref(), detections))
+            .await
+            .map_err(|_| Error::Inconsistent)??;
+        sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
+pub(super) fn next_job(conn: &Connection, after: &str, model: &str) -> Result<Option<Job>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT e.id, e.path, s.revision
+         FROM entries e JOIN search_state s ON s.entry_id=e.id
+         LEFT JOIN face_scans scan ON scan.entry_id=e.id
+         WHERE e.area=0 AND e.id>?1 AND e.path=s.indexed_path
+           AND s.indexed_revision=s.revision AND s.entry_kind=1
+           AND s.extension IN ('jpg','jpeg','png','webp','gif','bmp','tif','tiff','avif')
+           AND (scan.entry_id IS NULL OR scan.revision<>s.revision OR scan.model<>?2)
+         ORDER BY e.id LIMIT 1",
+        )?
+        .query_row(params![after, model], |row| {
+            Ok(Job {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                revision: row.get(2)?,
+            })
+        })
+        .optional()?)
+}
+
+#[derive(Clone)]
+pub(super) struct Face {
+    pub id: String,
+    pub group_id: String,
+    pub name: String,
+    pub bounds: [f32; 4],
+    pub hidden: bool,
+    pub manual: bool,
+}
+
+pub(super) enum Correction {
+    Name(String),
+    Move(String),
+    Separate,
+    Hidden(bool),
+}
+
+fn face_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Face> {
+    Ok(Face {
+        id: row.get(0)?,
+        group_id: row.get(1)?,
+        name: row.get(2)?,
+        bounds: [row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?],
+        hidden: row.get(7)?,
+        manual: row.get(8)?,
+    })
+}
+
+pub(super) fn list(conn: &Connection, id: &str, revision: &str) -> Result<Vec<Face>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT f.id, f.group_id, g.name, f.left, f.top, f.right, f.bottom, f.hidden, f.manual
+         FROM photo_faces f JOIN face_groups g ON g.id=f.group_id
+         WHERE f.entry_id=?1 AND f.revision=?2 ORDER BY f.top, f.left, f.ordinal",
+    )?;
+    Ok(statement
+        .query_map(params![id, revision], face_record)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn new_group(conn: &Connection) -> Result<String> {
+    let id = Uuid::new_v4().to_string();
+    conn.execute("INSERT INTO face_groups (id) VALUES (?1)", [&id])?;
+    Ok(id)
+}
+
+pub(super) fn correct(
+    conn: &Connection,
+    entry: &str,
+    revision: &str,
+    id: &str,
+    correction: Correction,
+) -> Result<Face> {
+    let id = parse_id(id)?;
+    let tx = conn.unchecked_transaction()?;
+    let mut face = list(&tx, entry, revision)?
+        .into_iter()
+        .find(|face| face.id == id)
+        .ok_or(Error::NotFound)?;
+    match correction {
+        Correction::Name(name) => {
+            face.name = if name.trim().is_empty() {
+                String::new()
+            } else {
+                normalized_photo_people(vec![name])?
+                    .pop()
+                    .ok_or(Error::Invalid("invalid name"))?
+            };
+            tx.execute(
+                "UPDATE face_groups SET name=?2 WHERE id=?1",
+                params![face.group_id, face.name],
+            )?;
+        }
+        Correction::Move(group) => {
+            let group = parse_id(&group)?;
+            let name = tx
+                .query_row(
+                    "SELECT g.name FROM face_groups g WHERE g.id=?1 AND EXISTS (
+                   SELECT 1 FROM photo_faces f JOIN entries e ON e.id=f.entry_id
+                   JOIN search_state s ON s.entry_id=e.id
+                   WHERE f.group_id=g.id AND e.area=0 AND f.revision=s.revision AND f.hidden=0
+                 )",
+                    [&group],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .ok_or(Error::NotFound)?;
+            face.group_id = group;
+            face.name = name;
+            face.hidden = false;
+        }
+        Correction::Separate => {
+            face.group_id = new_group(&tx)?;
+            face.name.clear();
+            face.hidden = false;
+        }
+        Correction::Hidden(hidden) => face.hidden = hidden,
+    }
+    face.manual = true;
+    tx.execute(
+        "UPDATE photo_faces SET group_id=?2, hidden=?3, manual=1 WHERE id=?1",
+        params![id, face.group_id, face.hidden],
+    )?;
+    record_change(&tx, entry, Action::Modified)?;
+    tx.commit()?;
+    Ok(face)
+}
+
+type Prototype = (String, Vec<f32>);
+
+fn prototypes(conn: &Connection, model: &str, entry: &str) -> Result<Vec<Prototype>> {
+    let mut query = conn.prepare_cached(
+        "SELECT g.id, sample.embedding
+         FROM face_groups g JOIN photo_faces sample ON sample.ordinal=(
+           SELECT f.ordinal FROM photo_faces f
+           JOIN entries e ON e.id=f.entry_id JOIN search_state s ON s.entry_id=e.id
+           WHERE f.group_id=g.id AND f.model=?1 AND f.hidden=0 AND f.entry_id<>?2
+             AND e.area=0 AND s.revision=f.revision
+           ORDER BY f.ordinal LIMIT 1
+         )
+         ORDER BY (g.name<>'') DESC, g.id LIMIT ?3",
+    )?;
+    let mut rows = query.query(params![model, entry, MAX_GROUP_PROTOTYPES])?;
+    let mut groups = Vec::new();
+    while let Some(row) = rows.next()? {
+        let encoded: Vec<u8> = row.get(1)?;
+        if encoded.len() != FACE_DIMENSIONS * size_of::<f32>() {
+            return Err(Error::Inconsistent);
+        }
+        let vector = encoded
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
+            .collect();
+        groups.push((row.get(0)?, vector));
+    }
+    Ok(groups)
+}
+
+fn match_group<'a>(
+    vector: &[f32],
+    groups: &'a [Prototype],
+    occupied: &HashSet<String>,
+) -> Option<&'a str> {
+    let mut best = ("", f32::NEG_INFINITY);
+    let mut second = f32::NEG_INFINITY;
+    for (id, prototype) in groups {
+        if occupied.contains(id) {
+            continue;
+        }
+        let score = vector
+            .iter()
+            .zip(prototype)
+            .map(|(a, b)| a * b)
+            .sum::<f32>();
+        if score > best.1 {
+            second = best.1;
+            best = (id, score);
+        } else {
+            second = second.max(score);
+        }
+    }
+    (best.1 >= MIN_FACE_SIMILARITY && best.1 - second >= MIN_FACE_MARGIN).then_some(best.0)
+}
+
+pub(super) fn save(
+    conn: &Connection,
+    job: &Job,
+    model: &str,
+    digest: Option<&[u8; 32]>,
+    detections: Vec<FaceEmbedding>,
+) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let previous_scan = tx
+        .query_row(
+            "SELECT revision, digest FROM face_scans WHERE entry_id=?1",
+            [&job.id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<Vec<u8>>>(1)?)),
+        )
+        .optional()?;
+    let mut previous = Vec::new();
+    if let Some((revision, Some(old_digest))) = previous_scan
+        && digest.is_some_and(|digest| digest.as_slice() == old_digest)
+    {
+        previous = list(&tx, &job.id, &revision)?;
+    }
+    let groups = if detections.is_empty() {
+        Vec::new()
+    } else {
+        prototypes(&tx, model, &job.id)?
+    };
+    let mut occupied: HashSet<_> = previous
+        .iter()
+        .filter(|face| face.manual && !face.hidden)
+        .map(|face| face.group_id.clone())
+        .collect();
+    let mut retained = Vec::new();
+    for detection in detections {
+        let matched = previous
+            .iter()
+            .enumerate()
+            .map(|(index, face)| (index, overlap(face.bounds, detection.bounds)))
+            .filter(|(_, score)| *score >= 0.65)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| previous.swap_remove(index));
+        if retained.len() + previous.iter().filter(|face| face.manual).count() >= MAX_SAVED_FACES {
+            continue;
+        }
+        let (id, group, hidden, manual) = match matched {
+            Some(face) => (face.id, face.group_id, face.hidden, face.manual),
+            None => {
+                let group = match match_group(&detection.vector, &groups, &occupied) {
+                    Some(group) => group.to_owned(),
+                    None => new_group(&tx)?,
+                };
+                (Uuid::new_v4().to_string(), group, false, false)
+            }
+        };
+        if !hidden {
+            occupied.insert(group.clone());
+        }
+        let [left, top, right, bottom] = detection.bounds;
+        let embedding: Vec<u8> = detection
+            .vector
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        tx.execute(
+            "INSERT INTO photo_faces (id, entry_id, revision, model, group_id, left, top, right, bottom, embedding, hidden, manual)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+             ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, model=excluded.model,
+               left=excluded.left, top=excluded.top, right=excluded.right, bottom=excluded.bottom, embedding=excluded.embedding",
+            params![id, job.id, job.revision, model, group, left, top, right, bottom, embedding, hidden, manual],
+        )?;
+        retained.push(id);
+    }
+    // Keep confirmed regions on identical bytes, even if a newer detector misses them.
+    for face in previous.into_iter().filter(|face| face.manual) {
+        tx.execute(
+            "UPDATE photo_faces SET revision=?2 WHERE id=?1",
+            params![face.id, job.revision],
+        )?;
+        retained.push(face.id);
+    }
+    tx.execute(
+        "DELETE FROM photo_faces WHERE entry_id=?1 AND id NOT IN (SELECT value FROM json_each(?2))",
+        params![job.id, serde_json::to_string(&retained)?],
+    )?;
+    let digest = digest.map(<[u8; 32]>::as_slice);
+    tx.execute(
+        "INSERT INTO face_scans VALUES (?1,?2,?3,?4)
+         ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision, model=excluded.model, digest=excluded.digest",
+        params![job.id, job.revision, model, digest],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn overlap(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let intersection =
+        (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+    intersection / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - intersection)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::catalog::Catalog;
+
+    fn fixture(conn: &Connection, label: &str) -> Job {
+        let id = Uuid::new_v4().to_string();
+        let path = format!("{label}.jpg");
+        conn.execute(
+            "INSERT INTO entries VALUES (?1,0,?2,'{}',NULL)",
+            params![id, path],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO search_state (entry_id, revision, indexed_revision, indexed_path, entry_kind, extension)
+             VALUES (?1,'r1','r1',?2,1,'jpg')", params![id,path]
+        ).unwrap();
+        Job {
+            id,
+            path,
+            revision: "r1".into(),
+        }
+    }
+
+    fn detection(index: usize, left: f32) -> FaceEmbedding {
+        let mut vector = vec![0.0; FACE_DIMENSIONS];
+        vector[index] = 1.0;
+        FaceEmbedding {
+            bounds: [left, 0.1, left + 0.2, 0.4],
+            vector,
+        }
+    }
+
+    #[test]
+    fn groups_across_photos_and_preserves_a_split_on_model_upgrade() {
+        let catalog = Catalog::open(std::path::Path::new(":memory:")).unwrap();
+        let conn = catalog.connection();
+        let a = fixture(conn, "first");
+        let b = fixture(conn, "second");
+        let c = fixture(conn, "group");
+        save(conn, &a, "v1", Some(&[1; 32]), vec![detection(0, 0.1)]).unwrap();
+        save(conn, &b, "v1", Some(&[2; 32]), vec![detection(0, 0.1)]).unwrap();
+        save(
+            conn,
+            &c,
+            "v1",
+            Some(&[3; 32]),
+            vec![detection(0, 0.1), detection(0, 0.5)],
+        )
+        .unwrap();
+        let first = &list(conn, &a.id, "r1").unwrap()[0];
+        let second = &list(conn, &b.id, "r1").unwrap()[0];
+        let group = list(conn, &c.id, "r1").unwrap();
+        assert_eq!(first.group_id, second.group_id);
+        assert_eq!(group[0].group_id, first.group_id);
+        assert_ne!(group[0].group_id, group[1].group_id);
+
+        let split = correct(conn, &b.id, "r1", &second.id, Correction::Separate).unwrap();
+        let named = correct(
+            conn,
+            &b.id,
+            "r1",
+            &split.id,
+            Correction::Name("Maya".into()),
+        )
+        .unwrap();
+        assert_eq!(named.name, "Maya");
+        save(conn, &b, "v2", Some(&[2; 32]), vec![detection(0, 0.11)]).unwrap();
+        let updated = &list(conn, &b.id, "r1").unwrap()[0];
+        assert_eq!(updated.id, split.id);
+        assert_eq!(updated.group_id, split.group_id);
+        assert_ne!(updated.group_id, first.group_id);
+        assert!(updated.manual);
+
+        save(conn, &b, "v2", Some(&[9; 32]), vec![detection(1, 0.1)]).unwrap();
+        let replaced = list(conn, &b.id, "r1").unwrap();
+        assert_eq!(replaced.len(), 1);
+        assert_ne!(replaced[0].id, split.id);
+        assert!(replaced[0].name.is_empty());
+    }
+
+    #[test]
+    fn ambiguous_scores_leave_the_face_unmatched() {
+        let groups = [
+            ("one".into(), vec![1.0, 0.0]),
+            ("two".into(), vec![0.96, 0.28]),
+        ];
+        let occupied = HashSet::new();
+        assert_eq!(match_group(&[1.0, 0.0], &groups, &occupied), None);
+        assert_eq!(match_group(&[0.0, 1.0], &groups, &occupied), None);
+    }
+}

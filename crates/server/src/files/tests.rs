@@ -31,6 +31,8 @@ const FILE_TOKEN: &str = "fixture-file-access-token-000000000000000";
 const SEARCH: &str = "/arcdos.search.v1.SearchService/SearchFiles";
 const INDEXING_STATUS: &str = "/arcdos.search.v1.SearchService/GetIndexingStatus";
 const VECTOR_FILES: &str = "/arcdos.search.v1.SearchService/ListVectorFiles";
+const IMAGE_NEIGHBORS: &str = "/arcdos.search.v1.SearchService/GetImageNeighbors";
+const UPDATE_FACE: &str = "/arcdos.search.v1.SearchService/UpdatePhotoFace";
 
 async fn indexing_status(app: &Router, token: Option<&str>) -> (StatusCode, Vec<u8>) {
     let mut request = Request::post(INDEXING_STATUS)
@@ -308,6 +310,96 @@ async fn search_rpc_json(
 }
 
 #[tokio::test]
+async fn background_face_matching_lists_groups_and_validates_corrections() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let worker = AiClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        AI_TOKEN,
+    )
+    .unwrap();
+    let fake = Router::new()
+        .route("/healthz", get(|headers: HeaderMap| async move {
+            verify_worker_token(&headers);
+            Json(json!({"ready": true, "embedding": {"model":"words","dimensions":2},
+                "face_embedding":{"model":"faces@1","dimensions":128}}))
+        }))
+        .route("/v1/embed-faces", post(|headers: HeaderMap, data: Bytes| async move {
+            verify_worker_token(&headers);
+            let mut vector = vec![0.0; 128];
+            vector[usize::from(data.as_ref() == b"other person")] = 1.0;
+            Json(json!({"model":"faces@1","faces":[{"bounds":[0.1,0.2,0.3,0.5],"vector": vector}]}))
+        }));
+    let service = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let fixture = tempdir().unwrap();
+    let data = fixture.path().join("data");
+    let web = fixture.path().join("web");
+    let token_file = fixture.path().join("token");
+    let files = data.join("files");
+    fs::create_dir_all(&files).unwrap();
+    for (name, bytes) in [
+        ("first.jpg", "same person"),
+        ("second.jpg", "another angle"),
+        ("other.jpg", "other person"),
+    ] {
+        fs::write(files.join(name), bytes).unwrap();
+    }
+    fs::write(&token_file, FILE_TOKEN).unwrap();
+    let access = Access::development(&web, &data, &token_file).unwrap();
+    let app = router(
+        router_with_worker(&web, &data, Some(worker)).unwrap(),
+        access,
+    );
+    let photos = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let (_, response) =
+                search_rpc_json(&app, VECTOR_FILES, json!({"photosOnly":true}), true).await;
+            if let Some(photos) = response["files"].as_array()
+                && photos.len() == 3
+                && photos.iter().all(|photo| {
+                    photo["faces"]
+                        .as_array()
+                        .is_some_and(|faces| faces.len() == 1)
+                })
+            {
+                break photos.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("face scanning should catch up");
+    let get = |path: &str| photos.iter().find(|photo| photo["path"] == path).unwrap();
+    let first = get("first.jpg");
+    let second = get("second.jpg");
+    assert_eq!(first["faces"][0]["groupId"], second["faces"][0]["groupId"]);
+    assert_ne!(
+        first["faces"][0]["groupId"],
+        get("other.jpg")["faces"][0]["groupId"]
+    );
+    assert!(first["faces"][0]["vector"].is_null());
+
+    let request = json!({"entryId":second["entry"]["entryId"],"expectedRevision":second["entry"]["revision"],
+        "faceId":second["faces"][0]["faceId"],"separate":true});
+    assert_eq!(
+        search_rpc_json(&app, UPDATE_FACE, request.clone(), false)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut stale = request.clone();
+    stale["expectedRevision"] = json!("stale");
+    assert_eq!(
+        search_rpc_json(&app, UPDATE_FACE, stale, true).await.0,
+        StatusCode::CONFLICT
+    );
+    let (status, response) = search_rpc_json(&app, UPDATE_FACE, request, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(response["face"]["manual"], true);
+    assert_ne!(response["face"]["groupId"], first["faces"][0]["groupId"]);
+    service.abort();
+}
+
+#[tokio::test]
 async fn visual_search_links_current_image_matches_and_respects_filters() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let worker = AiClient::new(
@@ -317,6 +409,8 @@ async fn visual_search_links_current_image_matches_and_respects_filters() {
     .unwrap();
     let invalid_reads = Arc::new(AtomicUsize::new(0));
     let worker_invalid_reads = invalid_reads.clone();
+    let topic_requests = Arc::new(AtomicUsize::new(0));
+    let worker_topic_requests = topic_requests.clone();
     let fake = Router::new()
         .route(
             "/healthz",
@@ -338,9 +432,24 @@ async fn visual_search_links_current_image_matches_and_respects_filters() {
         )
         .route(
             "/v1/embed-image-query",
-            post(|headers: HeaderMap, Json(_): Json<Value>| async move {
-                verify_worker_token(&headers);
-                Json(json!({"model":"pixels@1","vectors":[[1.0,0.0]]}))
+            post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                let topic_requests = worker_topic_requests.clone();
+                async move {
+                    verify_worker_token(&headers);
+                    let texts = body["texts"].as_array().unwrap();
+                    if texts.len() > 1 {
+                        topic_requests.fetch_add(1, Ordering::SeqCst);
+                    }
+                    let vectors: Vec<_> = texts
+                        .iter()
+                        .map(|text| match text.as_str().unwrap() {
+                            "red sailboat" | "a photo of a bicycle" => [1.0, 0.0],
+                            "a photo of a kayak" => [0.0, -1.0],
+                            _ => [-1.0, 0.0],
+                        })
+                        .collect();
+                    Json(json!({"model":"pixels@1","vectors":vectors}))
+                }
             }),
         )
         .route(
@@ -353,6 +462,7 @@ async fn visual_search_links_current_image_matches_and_respects_filters() {
                     let vector = match body.as_ref() {
                         b"first synthetic raster" => [1.0, 0.0],
                         b"second synthetic raster" => [0.8, 0.6],
+                        b"third synthetic raster" => [0.0, -1.0],
                         _ => {
                             invalid_reads.fetch_add(1, Ordering::SeqCst);
                             return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({})));
@@ -376,6 +486,7 @@ async fn visual_search_links_current_image_matches_and_respects_filters() {
     for (name, contents) in [
         ("abc.png", "first synthetic raster"),
         ("def.webp", "second synthetic raster"),
+        ("ghi.jpg", "third synthetic raster"),
         ("broken.jpg", "invalid bytes"),
         ("notes.txt", "a synthetic text file"),
     ] {
@@ -441,7 +552,47 @@ async fn visual_search_links_current_image_matches_and_respects_filters() {
     assert_eq!(filtered["hits"].as_array().unwrap().len(), 1);
     assert!(filtered["links"].as_array().is_none_or(Vec::is_empty));
 
+    wait_for_indexed_items(&app, 5).await;
+    let (status, map) = search_rpc_json(&app, VECTOR_FILES, json!({}), true).await;
+    assert_eq!(status, StatusCode::OK);
+    let map_files = map["files"].as_array().unwrap();
+    let file = |path: &str| map_files.iter().find(|file| file["path"] == path).unwrap();
+    assert_eq!(file("abc.png")["imageTopic"], "bicycle");
+    assert_eq!(file("def.webp")["imageTopic"], "bicycle");
+    assert_eq!(file("ghi.jpg")["imageTopic"], "kayak");
+    assert!(file("abc.png")["tags"].as_array().is_none_or(Vec::is_empty));
+    assert!(file("broken.jpg")["imageTopic"].is_null());
+    let selection = |path: &str| {
+        json!({
+            "entryId": file(path)["entry"]["entryId"],
+            "revision": file(path)["entry"]["revision"],
+        })
+    };
+    assert_eq!(
+        search_rpc_json(&app, IMAGE_NEIGHBORS, selection("abc.png"), false)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, matches) =
+        search_rpc_json(&app, IMAGE_NEIGHBORS, selection("abc.png"), true).await;
+    assert_eq!(status, StatusCode::OK);
+    let matches = matches["neighbors"].as_array().unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0]["entryId"], file("def.webp")["entry"]["entryId"]);
+    assert!((matches[0]["similarity"].as_f64().unwrap() - 0.8).abs() < 0.001);
+    let (status, matches) =
+        search_rpc_json(&app, IMAGE_NEIGHBORS, selection("ghi.jpg"), true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(matches["neighbors"].as_array().is_none_or(Vec::is_empty));
+    assert_eq!(topic_requests.load(Ordering::SeqCst), 1);
+
     fs::write(files.join("abc.png"), "changed raster revision").unwrap();
+    for path in ["abc.png", "def.webp"] {
+        let (status, matches) = search_rpc_json(&app, IMAGE_NEIGHBORS, selection(path), true).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(matches["neighbors"].as_array().is_none_or(Vec::is_empty));
+    }
     let (_, stale) = search(&app, query, true).await;
     assert!(
         stale["hits"]

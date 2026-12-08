@@ -19,9 +19,10 @@ use uuid::Uuid;
 use super::{
     Error, FileApi, Result,
     catalog::Change,
+    faces::{Correction, Face},
     index,
     semantic::{Candidate, EmbeddingKind, SemanticIndex, image_extension, project},
-    store::{Resource, SearchHit},
+    store::{Resource, SearchHit, parse_id},
 };
 
 pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
@@ -43,6 +44,10 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
         search_service::SEARCH_SERVICE_GET_INDEXING_STATUS_SPEC.procedure,
         search_service::SEARCH_SERVICE_SET_TAGS_SPEC.procedure,
         search_service::SEARCH_SERVICE_LIST_VECTOR_FILES_SPEC.procedure,
+        search_service::SEARCH_SERVICE_GET_IMAGE_NEIGHBORS_SPEC.procedure,
+        search_service::SEARCH_SERVICE_SET_IMAGE_TOPICS_SPEC.procedure,
+        search_service::SEARCH_SERVICE_SET_PHOTO_PEOPLE_SPEC.procedure,
+        search_service::SEARCH_SERVICE_UPDATE_PHOTO_FACE_SPEC.procedure,
     ];
     let connect = service::FileServiceExt::register(api.clone(), connectrpc::Router::new());
     let connect = service::TransferServiceExt::register(api.clone(), connect);
@@ -219,7 +224,7 @@ impl search_service::SearchService for FileApi {
         _ctx: RequestContext,
         request: ServiceRequest<'_, search_pb::ListVectorFilesRequest>,
     ) -> ServiceResult<search_pb::ListVectorFilesResponse> {
-        let token = request.to_owned_message().page_token;
+        let request = request.to_owned_message();
         let text = self
             .semantic
             .as_ref()
@@ -228,7 +233,9 @@ impl search_service::SearchService for FileApi {
             .image_semantic
             .as_ref()
             .and_then(SemanticIndex::vector_source);
-        let (files, next_page_token) = self.run(move |store| store.vector_files(&token)).await?;
+        let (files, next_page_token) = self
+            .run(move |store| store.vector_files(&request.page_token, request.photos_only))
+            .await?;
         let files = tokio::task::spawn_blocking(move || {
             let text = text.as_ref().map(|source| source.open()).transpose()?;
             let image = image.as_ref().map(|source| source.open()).transpose()?;
@@ -241,24 +248,41 @@ impl search_service::SearchService for FileApi {
                     } else {
                         (&image, EmbeddingKind::Image)
                     };
-                    let position = if file.indexed
+                    let vector = if file.indexed
                         && let Some(reader) = reader
                     {
-                        reader
-                            .position(
-                                &hit.entry.id,
-                                &hit.entry.revision,
-                                file.content_hash.as_deref(),
-                            )?
-                            .map(|(model, point)| vector_position(kind, model.to_owned(), point))
+                        reader.file(
+                            &hit.entry.id,
+                            &hit.entry.revision,
+                            file.content_hash.as_deref(),
+                        )?
                     } else {
                         None
                     };
+                    let (position, suggested_image_topic) = vector.map_or_else(
+                        || (None, String::new()),
+                        |vector| {
+                            (
+                                Some(vector_position(kind, vector.model_id, vector.position)),
+                                vector.image_topic,
+                            )
+                        },
+                    );
+                    let image_topic_manual = file.image_topic_override.is_some();
+                    let image_topic = file
+                        .image_topic_override
+                        .unwrap_or_else(|| suggested_image_topic.clone());
                     Ok(search_pb::VectorFile {
                         entry: to_entry(hit.entry).into(),
                         path: hit.path,
                         tags: hit.tags,
                         position: position.into(),
+                        image_topic,
+                        image_topic_manual,
+                        suggested_image_topic,
+                        supports_image_topic: file.supports_image_topic,
+                        photo_people: file.photo_people,
+                        faces: file.faces.into_iter().map(photo_face).collect(),
                         ..Default::default()
                     })
                 })
@@ -275,6 +299,134 @@ impl search_service::SearchService for FileApi {
             next_page_token,
             ..Default::default()
         })
+    }
+
+    async fn get_image_neighbors(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, search_pb::GetImageNeighborsRequest>,
+    ) -> ServiceResult<search_pb::GetImageNeighborsResponse> {
+        let request = request.to_owned_message();
+        let id = parse_id(&request.entry_id)?;
+        if request.revision.is_empty() || request.revision.len() > 128 {
+            return Err(Error::Invalid("invalid image revision").into());
+        }
+        let Some(index) = &self.image_semantic else {
+            return Response::ok(search_pb::GetImageNeighborsResponse::default());
+        };
+        let revision = request.revision;
+        let matches = tokio::time::timeout(
+            Duration::from_secs(1),
+            index.image_neighbors(id.clone(), revision.clone()),
+        )
+        .await
+        .map_err(|_| ConnectError::unavailable("image connections are busy"))?
+        .map_err(|error| {
+            tracing::debug!(%error, "could not read image connections");
+            ConnectError::unavailable("image connections are unavailable")
+        })?;
+        let matches = self
+            .run(move |store| store.current_image_neighbors(&id, &revision, matches))
+            .await?;
+        Response::ok(search_pb::GetImageNeighborsResponse {
+            neighbors: matches
+                .into_iter()
+                .map(|hit| search_pb::ImageNeighbor {
+                    entry_id: hit.source.file_id,
+                    revision: hit.source.revision,
+                    similarity: 1.0 - hit.distance,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        })
+    }
+
+    async fn set_image_topics(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, search_pb::SetImageTopicsRequest>,
+    ) -> ServiceResult<search_pb::SetImageTopicsResponse> {
+        let request = request.to_owned_message();
+        let targets = request
+            .targets
+            .into_iter()
+            .map(|target| (target.entry_id, target.expected_revision))
+            .collect();
+        let topic = self
+            .run(move |store| store.set_image_topics(targets, request.topic))
+            .await?;
+        Response::ok(search_pb::SetImageTopicsResponse {
+            topic,
+            ..Default::default()
+        })
+    }
+
+    async fn set_photo_people(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, search_pb::SetPhotoPeopleRequest>,
+    ) -> ServiceResult<search_pb::SetPhotoPeopleResponse> {
+        let request = request.to_owned_message();
+        let people = self
+            .run(move |store| {
+                store.set_photo_people(
+                    &request.entry_id,
+                    &request.expected_revision,
+                    request.people,
+                )
+            })
+            .await?;
+        Response::ok(search_pb::SetPhotoPeopleResponse {
+            people,
+            ..Default::default()
+        })
+    }
+
+    async fn update_photo_face(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, search_pb::UpdatePhotoFaceRequest>,
+    ) -> ServiceResult<search_pb::UpdatePhotoFaceResponse> {
+        use search_pb::update_photo_face_request::Change;
+        let request = request.to_owned_message();
+        let change = match request.change {
+            Some(Change::GroupName(name)) => Correction::Name(name),
+            Some(Change::MoveToGroup(group)) => Correction::Move(group),
+            Some(Change::Separate(true)) => Correction::Separate,
+            Some(Change::Hidden(hidden)) => Correction::Hidden(hidden),
+            _ => return Err(Error::Invalid("choose a face correction").into()),
+        };
+        let face = self
+            .run(move |store| {
+                store.correct_photo_face(
+                    &request.entry_id,
+                    &request.expected_revision,
+                    &request.face_id,
+                    change,
+                )
+            })
+            .await?;
+        Response::ok(search_pb::UpdatePhotoFaceResponse {
+            face: Some(photo_face(face)).into(),
+            ..Default::default()
+        })
+    }
+}
+
+fn photo_face(face: Face) -> search_pb::PhotoFace {
+    let [left, top, right, bottom] = face.bounds;
+    search_pb::PhotoFace {
+        face_id: face.id,
+        group_id: face.group_id,
+        group_name: face.name,
+        left,
+        top,
+        right,
+        bottom,
+        hidden: face.hidden,
+        manual: face.manual,
+        ..Default::default()
     }
 }
 

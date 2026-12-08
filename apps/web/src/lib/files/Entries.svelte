@@ -18,13 +18,14 @@
     onContext?: (target: EntryMenuTarget) => void;
     onCanvasContext?: (target: CanvasMenuTarget) => void;
     onSelect: (entry: Entry, event: MouseEvent | KeyboardEvent) => void;
-    onFavorite: (entry: Entry) => void;
+    onFavorite?: (entry: Entry) => void;
     onMoveDrop: (target: Entry, ids: string[]) => void;
     onUploadDrop: (files: File[], target?: Entry) => void;
     onLoadMore: () => void;
     hasMore: boolean;
     loadingMore: boolean;
     resetKey: string;
+    listLabel?: string;
     readOnly?: boolean;
     autoLoad?: boolean;
     loadThumbnail?: ThumbnailLoader;
@@ -33,7 +34,8 @@
   let {
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
-    readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange, onContext, onCanvasContext
+    readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
+    listLabel = 'Files and folders'
   }: Props = $props();
 
   const OVERSCAN = 4;
@@ -454,7 +456,7 @@
         class:grid-view={view === 'grid'}
         class:list-view={view === 'list'}
         class="entry-window"
-        aria-label="Files and folders"
+        aria-label={listLabel}
         style:top={`${firstRow * rowHeight}px`}
         style:--entry-columns={columns}
         style:--entry-height={`${rowHeight}px`}
@@ -499,16 +501,16 @@
             </button>
             <span class="modified" title={dateLabel(entry)}>{dateLabel(entry)}</span>
             <span class="size">{sizeLabel(entry)}</span>
-            <button
+            {#if onFavorite}<button
               type="button"
               class="entry-star"
               aria-label={favorite ? `Unfavorite ${entry.name}` : `Favorite ${entry.name}`}
               aria-pressed={favorite}
               title={favorite ? 'Remove from favorites' : 'Add to favorites'}
-              onclick={() => onFavorite(entry)}
+              onclick={() => onFavorite?.(entry)}
             >
               <Icon name="star" size={16} filled={favorite} />
-            </button>
+            </button>{/if}
           </li>
         {/each}
       </ul>
