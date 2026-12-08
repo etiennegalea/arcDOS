@@ -1,34 +1,53 @@
 <script lang="ts">
-  import { SvelteMap } from 'svelte/reactivity';
   import { colorGroup, colorLabel, groupColor, type ColorMode, type Point } from './vector-map';
 
   let { points, mode = 'extension' }: { points: Point[]; mode?: ColorMode } = $props();
   const listId = $props.id();
+  const rowHeight = 24;
+  const overscan = 3;
   let expanded = $state(true);
+  let list = $state<HTMLUListElement>();
+  let height = $state(0);
+  let scrollTop = $state(0);
   const legend = $derived.by(() => {
-    const counts = new SvelteMap<string, number>();
+    // This temporary map only aggregates counts within a single derivation.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const counts = new Map<string, number>();
     for (const { file } of points) {
       const group = colorGroup(file, mode);
       counts.set(group, (counts.get(group) ?? 0) + 1);
     }
     return [...counts].sort(([a, first], [b, second]) => second - first || a.localeCompare(b));
   });
+  const first = $derived(Math.min(legend.length, Math.max(0, Math.floor(scrollTop / rowHeight) - overscan)));
+  const end = $derived(Math.min(legend.length, first + Math.ceil(height / rowHeight) + 2 * overscan));
+
+  $effect(() => {
+    void points;
+    void mode;
+    void expanded;
+    if (list) list.scrollTop = 0;
+    scrollTop = 0;
+  });
 </script>
 
-{#if legend.length}
+{#if points.length}
   <div class="legend">
     <button type="button" aria-expanded={expanded} aria-controls={listId}
       onclick={() => { expanded = !expanded; }}>{expanded ? 'Hide legend' : 'Show legend'}</button>
-    <ul id={listId} aria-label="Color legend" hidden={!expanded}>
+    <ul id={listId} aria-label="Color legend" hidden={!expanded} bind:this={list} bind:clientHeight={height}
+      style:--legend-row-height={`${rowHeight}px`} onscroll={(event) => { scrollTop = event.currentTarget.scrollTop; }}>
       {#if expanded}
-        {#each legend as [group, count] (group)}
+        {#if first}<li class="spacer" aria-hidden="true" style:height={`${first * rowHeight}px`}></li>{/if}
+        {#each legend.slice(first, end) as [group, count], index (group)}
           {@const label = colorLabel(group, mode)}
-          <li>
+          <li aria-posinset={first + index + 1} aria-setsize={legend.length}>
             <span class="swatch" aria-hidden="true" style:--swatch={groupColor(group)}></span>
             <span class="label" title={label}>{label}</span>
             <small>{count.toLocaleString()}</small>
           </li>
         {/each}
+        {#if end < legend.length}<li class="spacer" aria-hidden="true" style:height={`${(legend.length - end) * rowHeight}px`}></li>{/if}
       {/if}
     </ul>
   </div>
@@ -61,7 +80,7 @@
   button:hover { background: #263650; }
   button:focus-visible { outline: 2px solid #b5cfff; outline-offset: 1px; }
   ul { min-width: min(8rem, 100%); min-height: 0; padding: 0.25rem 0.45rem; overflow: auto; overscroll-behavior: contain; list-style: none; }
-  li { display: flex; min-width: 0; align-items: center; gap: 0.4rem; padding: 0.14rem 0; }
+  li { display: flex; box-sizing: border-box; height: var(--legend-row-height); min-width: 0; align-items: center; gap: 0.4rem; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { margin-inline-start: auto; color: #b6c4d9; font-variant-numeric: tabular-nums; }
   .swatch { flex: none; width: 0.66rem; height: 0.66rem; border: 1px solid #53617b77; border-radius: 50%; background: var(--swatch); }

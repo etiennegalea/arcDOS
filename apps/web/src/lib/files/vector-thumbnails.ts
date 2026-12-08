@@ -82,17 +82,17 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
 
   function show(points: Point[]) {
     const next = new Map(points.map((point) => [JSON.stringify([point.id, point.file.entry?.revision]), point]));
+    const previousIds = visibleIds;
     for (const key of visible.keys()) {
       if (next.has(key)) continue;
       pending.get(key)?.abort();
       const tile = cache.get(key);
       if (tile) tile.object.visible = false;
     }
-    const changed = visible.size !== next.size || [...next].some(([key, point]) => visible.get(key) !== point);
     visible = next;
     visibleIds = new Set();
     displayVisible();
-    if (changed) redraw();
+    if (visibleIds.size !== previousIds.size || [...visibleIds].some((id) => !previousIds.has(id))) redraw();
     schedule();
   }
 

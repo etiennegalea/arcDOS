@@ -97,15 +97,17 @@ export function projectedNeighbors(points: Point[], source: Point): Point[] {
   return nearest.map(({ point }) => point);
 }
 
-type SpatialNode = {
-  point: Point;
+export type ProjectedPoint = Pick<Point, 'id' | 'space' | 'position'>;
+
+type SpatialNode<P> = {
+  point: P;
   axis: number;
-  left?: SpatialNode;
-  right?: SpatialNode;
+  left?: SpatialNode<P>;
+  right?: SpatialNode<P>;
 };
 
-export function projectedConnections(points: Point[]): Connection[] {
-  const groups = new Map<string, Point[]>();
+export function projectedConnections<P extends ProjectedPoint>(points: readonly P[]): [P, P][] {
+  const groups = new Map<string, P[]>();
   for (const point of points) {
     if (!point.space) continue;
     const group = groups.get(point.space);
@@ -113,13 +115,13 @@ export function projectedConnections(points: Point[]): Connection[] {
     else groups.set(point.space, [point]);
   }
 
-  const connections: Connection[] = [];
+  const connections: [P, P][] = [];
   for (const group of groups.values()) {
     if (group.length < 2) continue;
     const tree = spatialTree(group);
-    const neighbors = new Map<Point, Point>();
+    const neighbors = new Map<P, P>();
     for (const point of group) {
-      const nearest: { point?: Point; distance: number } = { distance: Infinity };
+      const nearest: { point?: P; distance: number } = { distance: Infinity };
       findNearest(tree, point, nearest);
       if (nearest.point) neighbors.set(point, nearest.point);
     }
@@ -130,17 +132,30 @@ export function projectedConnections(points: Point[]): Connection[] {
   return connections;
 }
 
-function spatialTree(points: Point[], axis = 0): SpatialNode | undefined {
+function spatialTree<P extends ProjectedPoint>(points: P[]): SpatialNode<P> | undefined {
   if (!points.length) return undefined;
+  if (points.length === 1) return { point: points[0], axis: 0 };
+  // Splitting on a flat axis forces searches down both branches of a dense group.
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const { position } of points) {
+    for (let axis = 0; axis < 3; axis++) {
+      min[axis] = Math.min(min[axis], position[axis]);
+      max[axis] = Math.max(max[axis], position[axis]);
+    }
+  }
+  let axis = 0;
+  for (let candidate = 1; candidate < 3; candidate++) {
+    if (max[candidate] - min[candidate] > max[axis] - min[axis]) axis = candidate;
+  }
   points.sort((a, b) => a.position[axis] - b.position[axis]);
   const middle = Math.floor(points.length / 2);
-  const nextAxis = (axis + 1) % 3;
   return { point: points[middle], axis,
-    left: spatialTree(points.slice(0, middle), nextAxis),
-    right: spatialTree(points.slice(middle + 1), nextAxis) };
+    left: spatialTree(points.slice(0, middle)),
+    right: spatialTree(points.slice(middle + 1)) };
 }
 
-function findNearest(node: SpatialNode | undefined, source: Point, nearest: { point?: Point; distance: number }) {
+function findNearest<P extends ProjectedPoint>(node: SpatialNode<P> | undefined, source: P, nearest: { point?: P; distance: number }) {
   if (!node) return;
   const { point, axis, left, right } = node;
   const [x, y, z] = source.position;

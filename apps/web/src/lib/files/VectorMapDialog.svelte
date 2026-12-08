@@ -8,12 +8,14 @@
   import PaneResize from './PaneResize.svelte';
   import VectorLegend from './VectorLegend.svelte';
   import VectorPlot, { type PlotStatus } from './VectorPlot.svelte';
-  import { colorGroup, colorModes, groupColor, layoutFiles, projectedConnections, projectedNeighbors, spaceLabel, type ColorMode, type Point } from './vector-map';
+  import type { IndexedPoint } from './vector-connections.worker';
+  import { colorGroup, colorModes, groupColor, layoutFiles, projectedConnections, projectedNeighbors, spaceLabel, type ColorMode, type Connection, type Point } from './vector-map';
 
   let { client, onClose, onOpen }: { client: FileClient; onClose: () => void; onOpen: (entry: Entry) => void } = $props();
   const titleId = $props.id();
   const spaces = [VectorSpace.TEXT, VectorSpace.IMAGE, VectorSpace.UNSPECIFIED];
   const listPageSize = 30;
+  const connectionWorkerThreshold = 1000;
   const sidebarMinimum = 200;
   const pathOrder = new Intl.Collator(undefined, { numeric: true });
   let dialog: HTMLDialogElement;
@@ -36,19 +38,28 @@
   let loaded = $state(0);
   let attempt = $state(0);
   let error = $state('');
+  let calculated = $state.raw<{ points: Point[]; pairs: Connection[] }>();
 
   const points = $derived(layoutFiles(files));
+  const sortedPoints = $derived([...points].sort((a, b) => pathOrder.compare(a.file.path, b.file.path)));
   const embedded = $derived(points.reduce((count, point) => count + Number(Boolean(point.space)), 0));
   const term = $derived(query.trim().toLowerCase());
   const visible = $derived(!term && space === undefined ? points : points.filter(({ file }) =>
     (space === undefined || (file.position?.space ?? VectorSpace.UNSPECIFIED) === space)
     && (!term || file.path.toLowerCase().includes(term) || file.tags.some((tag) => tag.toLowerCase().includes(term)))));
   const byId = $derived(new Map(visible.map((point) => [point.id, point])));
-  const sorted = $derived([...visible].sort((a, b) => pathOrder.compare(a.file.path, b.file.path)));
+  const sorted = $derived(visible === points ? sortedPoints : sortedPoints.filter((point) => byId.has(point.id)));
   const selected = $derived(byId.get(selectedId));
   const hovered = $derived(byId.get(hoveredId));
   const neighbors = $derived(selected ? projectedNeighbors(visible, selected) : []);
-  const connections = $derived(projectedConnections(visible));
+  const projected = $derived(visible.filter((point) => point.space));
+  const useWorker = $derived(projected.length >= connectionWorkerThreshold);
+  const connections = $derived.by(() => {
+    if (!showConnections) return undefined;
+    if (!useWorker) return projectedConnections(projected);
+    return calculated?.points === projected ? calculated.pairs : [];
+  });
+  const calculating = $derived(showConnections && useWorker && calculated?.points !== projected);
   const sidebarMaximum = $derived(Math.min(600, Math.max(sidebarMinimum, bodyWidth - 320)));
   const plotReady = $derived(plotStatus === 'ready');
 
@@ -62,6 +73,40 @@
     const request = new AbortController();
     void load(client, request.signal);
     return () => request.abort();
+  });
+
+  $effect(() => {
+    if (!calculating) return;
+    const current = projected;
+    let worker: Worker | undefined;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      function fallback() {
+        worker?.terminate();
+        if (!cancelled) calculated = { points: current, pairs: projectedConnections(current) };
+      }
+
+      try {
+        worker = new Worker(new URL('./vector-connections.worker.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = ({ data }: MessageEvent<Uint32Array>) => {
+          worker?.terminate();
+          if (cancelled) return;
+          const pairs: Connection[] = [];
+          for (let index = 0; index < data.length; index += 2) pairs.push([current[data[index]], current[data[index + 1]]]);
+          calculated = { points: current, pairs };
+        };
+        worker.onerror = (event) => { event.preventDefault(); fallback(); };
+        worker.onmessageerror = fallback;
+        worker.postMessage(current.map(({ id, space, position }, index): IndexedPoint => ({ id, space, position, index })));
+      } catch {
+        fallback();
+      }
+    }, 100);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      worker?.terminate();
+    };
   });
 
   async function load(workspace: FileClient, signal: AbortSignal) {
@@ -130,7 +175,7 @@
           {#each spaces as option (option)}<option value={option}>{spaceLabel(option)}</option>{/each}
         </select>
       </label>
-      <button type="button" aria-pressed={showConnections} disabled={!plotReady || !visible.length}
+      <button type="button" aria-pressed={showConnections} aria-busy={calculating} disabled={!plotReady || !visible.length}
         title="Show links between nearest points in the same embedding space"
         onclick={() => { showConnections = !showConnections; }}>
         <Icon name="network" size={15} /> Connections
@@ -150,7 +195,7 @@
       style:--map-sidebar-max={`${sidebarMaximum}px`}>
       <div class="map-viewport" aria-busy={loading}>
         <VectorPlot bind:this={plot} bind:status={plotStatus} label="Interactive three-dimensional file embedding graph"
-          points={visible} loadContent={client.content} {showThumbnails} {colorMode} {autoRotate} connections={showConnections ? connections : undefined}
+          points={visible} loadContent={client.content} {showThumbnails} {colorMode} {autoRotate} {connections}
           activePoint={hovered ?? selected} activeNeighbors={hovered && hovered.id !== selectedId ? [] : neighbors}
           shown={!loading && !error} onHover={(id) => { hoveredId = id; }} onSelect={selectNode} />
         {#if loading}

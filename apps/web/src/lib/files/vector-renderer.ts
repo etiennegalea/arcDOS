@@ -18,6 +18,8 @@ type CameraTransition = {
 };
 
 const rotationSpeed = 2 * Math.PI / 150;
+const thumbnailRotationInterval = 750;
+const dotSize = 9;
 
 export function createVectorRenderer(
   canvas: HTMLCanvasElement,
@@ -39,7 +41,7 @@ export function createVectorRenderer(
   const dot = circleTexture(false);
   const ring = circleTexture(true);
   const cloud = new Points(new BufferGeometry(), new PointsMaterial({
-    map: dot, size: 9, sizeAttenuation: false, vertexColors: true, alphaTest: 0.25, transparent: true
+    map: dot, size: dotSize, sizeAttenuation: false, vertexColors: true, alphaTest: 0.25, transparent: true
   }));
   const marker = new Points(new BufferGeometry(), new PointsMaterial({
     map: ring, size: 22, sizeAttenuation: false, alphaTest: 0.25, depthTest: false, transparent: true
@@ -66,6 +68,7 @@ export function createVectorRenderer(
   let thumbnailLoader: ContentLoader | undefined;
   let thumbnailsEnabled = true;
   let thumbnailRefresh: number | undefined;
+  let thumbnailsSampledAt = -Infinity;
   let dotsDirty = false;
   let connectedPairs: Connection[] | undefined;
   let pendingPick: PointerEvent | undefined;
@@ -132,6 +135,7 @@ export function createVectorRenderer(
     if (!thumbnailsEnabled || !thumbnailLoader || !mediaPoints.length || thumbnailRefresh !== undefined) return;
     thumbnailRefresh = window.setTimeout(() => {
       thumbnailRefresh = undefined;
+      thumbnailsSampledAt = performance.now();
       const { clientWidth: width, clientHeight: height } = canvas;
       camera.updateMatrixWorld();
       viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -160,7 +164,7 @@ export function createVectorRenderer(
   }
 
   function cameraChanged() {
-    scheduleThumbnails();
+    if (lastRotationFrame === undefined || performance.now() - thumbnailsSampledAt >= thumbnailRotationInterval) scheduleThumbnails();
     requestRender();
   }
 
@@ -197,7 +201,7 @@ export function createVectorRenderer(
   }
 
   function fit(animate = false) {
-    cloud.geometry.computeBoundingSphere();
+    if (!cloud.geometry.boundingSphere) cloud.geometry.computeBoundingSphere();
     const bounds = cloud.geometry.boundingSphere;
     const radius = Math.max(bounds?.radius ?? 0, 0.78);
     const angle = Math.atan(Math.tan(Math.PI / 8) * Math.min(camera.aspect, 1));
@@ -216,6 +220,7 @@ export function createVectorRenderer(
     camera.aspect = clientWidth / clientHeight;
     camera.updateProjectionMatrix();
     if (!hasFitted) fit();
+    scheduleThumbnails();
     cameraChanged();
   }
 
@@ -226,6 +231,7 @@ export function createVectorRenderer(
     camera.updateMatrixWorld();
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const radius = event.pointerType === 'touch' ? 14 : 7;
+    const halfThumbnail = thumbnailSize / 2;
     let bestDistance = Infinity;
     let bestDepth = Infinity;
     let hit = '';
@@ -237,8 +243,9 @@ export function createVectorRenderer(
       const sy = y / w * bounds.height / 2;
       const dx = sx - cursorX;
       const dy = sy - cursorY;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) > halfThumbnail) continue;
       const distance = dx ** 2 + dy ** 2;
-      if (thumbnails.has(point.id) ? Math.max(Math.abs(dx), Math.abs(dy)) > thumbnailSize / 2 : distance > radius ** 2) continue;
+      if (distance > radius ** 2 && !thumbnails.has(point.id)) continue;
       if (distance < bestDistance || (distance === bestDistance && w < bestDepth)) {
         bestDistance = distance;
         bestDepth = w;
@@ -363,11 +370,18 @@ export function createVectorRenderer(
     setPoints(next: Point[], mode: ColorMode) {
       const previous = cloud.geometry;
       cloud.geometry = new BufferGeometry();
-      cloud.geometry.setAttribute('position', new Float32BufferAttribute(next.flatMap(({ position }) => position), 3));
+      const positions = new Float32BufferAttribute(next.length * 3, 3);
+      mediaPoints = [];
+      next.forEach(({ file, position }, index) => {
+        positions.setXYZ(index, ...position);
+        if (file.entry && thumbnailMedia(file.entry)) mediaPoints.push(next[index]);
+      });
+      cloud.geometry.setAttribute('position', positions);
       cloud.geometry.setIndex(new Uint32BufferAttribute(next.length, 1));
       dotsDirty = true;
       points = next;
-      mediaPoints = next.filter(({ file }) => file.entry && thumbnailMedia(file.entry));
+      // Smaller dots cut overdraw in dense maps while leaving pointer hit targets intact.
+      cloud.material.size = Math.max(3, dotSize * Math.sqrt(4000 / Math.max(4000, points.length)));
       thumbnails.show([]);
       scheduleThumbnails();
       setColors(mode);

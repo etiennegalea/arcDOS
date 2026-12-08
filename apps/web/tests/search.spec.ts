@@ -250,6 +250,52 @@ test.describe('workspace file map', () => {
   });
 });
 
+test('builds large File map connections in a worker and keeps the full legend scrollable', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockWorkspace(page, baseURL);
+  await page.addInitScript(() => {
+    const drawArrays = WebGL2RenderingContext.prototype.drawArrays;
+    WebGL2RenderingContext.prototype.drawArrays = function (mode, first, count) {
+      if (mode === this.LINES && count > 0 && this.canvas instanceof HTMLCanvasElement) {
+        this.canvas.dataset.connectionVertices = String(count);
+      }
+      drawArrays.call(this, mode, first, count);
+    };
+  });
+  const files = Array.from({ length: 1200 }, (_, index) => {
+    const pair = Math.floor(index / 2);
+    const group = `pair-${String(pair).padStart(3, '0')}`;
+    const name = `fixture-${String(index).padStart(4, '0')}.txt`;
+    return { entry: { ...file, entryId: name, name }, path: `${group}/${name}`, tags: [`tag-${name}`],
+      position: { space: VectorSpace.TEXT, modelId: 'text', x: pair * 4 + index % 2 } };
+  });
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files })));
+  await page.goto('/files/');
+  const search = await openSearch(page);
+  const worker = page.waitForEvent('worker', (worker) => worker.url().includes('vector-connections'));
+  await search.getByRole('button', { name: 'File map' }).click();
+  const map = page.getByRole('dialog', { name: 'File map' });
+  const canvas = map.getByLabel('Interactive three-dimensional file embedding graph');
+  await worker;
+  await expect(map.getByRole('button', { name: 'Connections' })).toHaveAttribute('aria-busy', 'false');
+  await expect(canvas).toHaveAttribute('data-connection-vertices', '1200');
+
+  await map.getByLabel('Color by').selectOption({ label: 'Tag' });
+  const legend = map.getByRole('list', { name: 'Color legend' });
+  const rows = legend.getByRole('listitem');
+  await expect(rows.first()).toHaveAttribute('aria-setsize', '1200');
+  expect(await rows.count()).toBeLessThan(30);
+  await legend.evaluate((list) => { list.scrollTop = list.scrollHeight; });
+  await expect(legend.getByText('tag-fixture-1199.txt', { exact: true })).toBeVisible();
+  expect(await rows.count()).toBeLessThan(30);
+
+  await map.getByRole('searchbox', { name: 'Filter map files' }).fill('pair-001/');
+  await expect(canvas).toHaveAttribute('data-connection-vertices', '2');
+  await expect(rows).toHaveCount(2);
+});
+
 test('shows picture and movie thumbnails in the file grid and both vector graphs', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await page.emulateMedia({ reducedMotion: 'reduce' });
