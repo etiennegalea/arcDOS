@@ -5,24 +5,47 @@ from pathlib import Path
 from .image_embeddings import load_image
 
 
+class FaceModelError(Exception):
+    pass
+
+
+def _check_model_file(path: Path) -> None:
+    if not path.is_file():
+        raise FaceModelError(f"model file is missing or inaccessible at {path}")
+    try:
+        with path.open("rb") as artifact:
+            if not artifact.read(1):
+                raise FaceModelError(f"model file is empty at {path}")
+    except OSError as error:
+        raise FaceModelError(f"cannot read model file at {path}: {error.strerror}") from error
+
+
 class FaceEmbedder:
     dimensions = 128
 
     def __init__(self, path: Path, threads: int):
+        detector_path = path / "face_detection_yunet_2023mar.onnx"
+        recognizer_path = path / "face_recognition_sface_2021dec.onnx"
+        _check_model_file(detector_path)
+        _check_model_file(recognizer_path)
+
         import cv2
         import numpy as np
 
         self.cv = cv2
         self.np = np
         cv2.setNumThreads(threads)
-        self.detector = cv2.FaceDetectorYN.create(
-            str(path / "face_detection_yunet_2023mar.onnx"), "",
-            (320, 320), 0.9, 0.3, 500,
-        )
-        self.recognizer = cv2.FaceRecognizerSF.create(
-            str(path / "face_recognition_sface_2021dec.onnx"), "",
-        )
-        self.detector.detect(np.zeros((320, 320, 3), dtype=np.uint8))
+        try:
+            self.detector = cv2.FaceDetectorYN.create(
+                str(detector_path), "", (320, 320), 0.9, 0.3, 500,
+            )
+            self.detector.detect(np.zeros((320, 320, 3), dtype=np.uint8))
+        except cv2.error as error:
+            raise FaceModelError(f"OpenCV could not load or run the detector at {detector_path}") from error
+        try:
+            self.recognizer = cv2.FaceRecognizerSF.create(str(recognizer_path), "")
+        except cv2.error as error:
+            raise FaceModelError(f"OpenCV could not load the recognizer at {recognizer_path}") from error
 
     def embed_faces(self, data: bytes | bytearray) -> list[dict]:
         rgb = load_image(data, 1024, square=False)

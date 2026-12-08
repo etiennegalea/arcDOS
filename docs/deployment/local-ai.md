@@ -81,17 +81,33 @@ The private image vectors live in `/data/state/image-semantic.db` and its WAL. S
 
 ### Enable local face matching
 
-Set `ARCDOS_AI_FACE_MATCHING=true` in the Compose environment. Prepare the pinned YuNet detector and SFace encoder on the host, then rebuild the server and AI worker using the existing Compose deployment instructions.
+Prepare the pinned YuNet detector and SFace encoder on the Docker host. Then set `ARCDOS_AI_FACE_MATCHING=true` in the Compose environment and follow the existing Compose deployment instructions.
 
 ```sh
 sudo env ARCDOS_AI_FACE_MATCHING=true bash scripts/prepare-semantic-search.sh
 ```
+
+Run the helper with the same `ARCDOS_AI_MODEL_DIR` and `ARCDOS_AI_TOKEN_PATH` values as Compose if you use custom paths. Compose mounts the model directory at `/models`. The helper creates `faces/` under that directory, verifies both ONNX files, and sets permissions for the worker's UID 10001.
 
 The optional worker processes supported raster photos in configured workspaces that use the AI overlay. Secure workspaces keep their existing inference boundary. Initial indexing runs in the background and can take time on a large library. Use **Refresh photos** in the Photos view to pick up completed scans.
 
 Use the **Face group** filter to browse matches. Open a photo and select a face in its preview to name its group, move the face to an existing group, start a separate group, or hide and restore the face. Named groups are also searchable from Photos and appear under **People and pets**. Pet names use the manual photo labels.
 
 The pilot compares cosine scores with up to 4,096 current group representatives. Its initial threshold is 0.50 with a minimum 0.08 gap over the runner-up. It starts a separate group when the match is ambiguous. Evaluate group precision, missed faces, backfill time and memory on the target VM before indexing a larger collection. The private workspace catalog stores boxes and vectors. Turning off face matching pauses inference. Permanently removing a photo removes its stored detections. [OpenCV YuNet and SFace guide](https://docs.opencv.org/4.13.0/d0/dd4/tutorial_dnn_face.html)
+
+#### Recover from a face model startup error
+
+If the worker logs `Face matching unavailable` or OpenCV reports `Can't read ONNX file: /models/faces/...`, rerun the face model preparation command above on the Docker host. It checks existing files, replaces missing or invalid artifacts, and repairs permissions. A `.env` setting enables face matching in Compose. Pass the flag in the helper command as shown so it prepares the optional face artifacts too.
+
+Once preparation succeeds, restart just the worker using the same Compose files and environment as the running stack.
+
+```sh
+arcdos restart ai-worker
+arcdos logs --since 2m --tail 30 ai-worker
+arcdos ps ai-worker
+```
+
+When optional face artifacts cannot load, the worker logs the affected path and continues serving text and any configured image embeddings. Face scanning resumes after the worker starts with readable models.
 
 ### Validate M6.1
 

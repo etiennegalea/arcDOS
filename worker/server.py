@@ -5,6 +5,7 @@ import json
 import os
 import re
 import signal
+import sys
 import threading
 import time
 from http import HTTPStatus
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .embeddings import OnnxEmbedder
-from .face_embeddings import FaceEmbedder
+from .face_embeddings import FaceEmbedder, FaceModelError
 from .image_embeddings import ClipEmbedder, UnsupportedImage
 
 
@@ -315,7 +316,15 @@ def main():
         face_model = os.environ["ARCDOS_AI_FACE_MODEL"]
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", face_model):
             raise ValueError("invalid face model identity")
-        faces = (face_model, FaceEmbedder(Path(os.environ["ARCDOS_AI_FACE_MODEL_DIR"]), threads))
+        try:
+            faces = (face_model, FaceEmbedder(Path(os.environ["ARCDOS_AI_FACE_MODEL_DIR"]), threads))
+        except FaceModelError as error:
+            print(
+                f"Face matching unavailable: {error}. On the Docker host, run "
+                "scripts/prepare-semantic-search.sh with ARCDOS_AI_FACE_MATCHING=true, "
+                "check the model mount and permissions, then restart ai-worker.",
+                file=sys.stderr, flush=True,
+            )
     signal.signal(signal.SIGTERM, stop)
     with WorkerServer((host, port), token, model, embedder, image, faces) as server:
         print(f"ArcDOS embedding worker listening on {host}:{port}", flush=True)

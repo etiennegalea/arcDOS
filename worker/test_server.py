@@ -1,15 +1,18 @@
 import http.client
+import io
 import json
 import os
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from .image_embeddings import UnsupportedImage
-from .server import CONNECTION_LIMIT, MAX_BATCH, MAX_BODY_BYTES, MAX_IMAGE_BYTES, WorkerServer, load_token
+from .server import (
+    CONNECTION_LIMIT, MAX_BATCH, MAX_BODY_BYTES, MAX_IMAGE_BYTES, WorkerServer, load_token, main,
+)
 
 
 TOKEN = "synthetic-worker-token-for-tests-only"
@@ -157,6 +160,52 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(response["model"], "faces:v1")
         self.assertEqual(response["faces"][0]["bounds"], [0.1, 0.2, 0.4, 0.6])
         self.assertEqual(len(response["faces"][0]["vector"]), 128)
+
+
+class WorkerStartupTest(unittest.TestCase):
+    def test_bad_face_artifact_leaves_text_and_image_models_available(self):
+        for detector, recognizer, bad_model in (
+            (None, None, "face_detection_yunet_2023mar.onnx"),
+            (b"detector", None, "face_recognition_sface_2021dec.onnx"),
+            (b"detector", b"", "face_recognition_sface_2021dec.onnx"),
+        ):
+            with (
+                self.subTest(detector=detector, recognizer=recognizer),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                path = Path(temporary)
+                if detector is not None:
+                    (path / "face_detection_yunet_2023mar.onnx").write_bytes(detector)
+                if recognizer is not None:
+                    (path / "face_recognition_sface_2021dec.onnx").write_bytes(recognizer)
+                env = {
+                    "ARCDOS_AI_TOKEN": TOKEN,
+                    "ARCDOS_AI_MODEL": MODEL,
+                    "ARCDOS_AI_MODEL_PATH": "unused.onnx",
+                    "ARCDOS_AI_TOKENIZER_PATH": "unused.json",
+                    "ARCDOS_AI_IMAGE_SEARCH": "true",
+                    "ARCDOS_AI_IMAGE_MODEL": "pixels:v1",
+                    "ARCDOS_AI_IMAGE_MODEL_DIR": temporary,
+                    "ARCDOS_AI_FACE_MATCHING": "true",
+                    "ARCDOS_AI_FACE_MODEL": "faces:v1",
+                    "ARCDOS_AI_FACE_MODEL_DIR": temporary,
+                }
+                with (
+                    patch.dict(os.environ, env, clear=True),
+                    patch("worker.server.OnnxEmbedder", return_value=FakeEmbedder()) as text,
+                    patch("worker.server.ClipEmbedder", return_value=FakeEmbedder()) as image,
+                    patch("worker.server.WorkerServer") as server,
+                    patch("worker.server.signal.signal"),
+                    redirect_stderr(io.StringIO()) as stderr,
+                    redirect_stdout(io.StringIO()),
+                ):
+                    main()
+                server.assert_called_once_with(
+                    ("127.0.0.1", 8081), TOKEN, MODEL, text.return_value, ("pixels:v1", image.return_value), None,
+                )
+                server.return_value.__enter__.return_value.serve_forever.assert_called_once_with()
+                self.assertIn(f"{path / bad_model}", stderr.getvalue())
+                self.assertIn("scripts/prepare-semantic-search.sh", stderr.getvalue())
 
 
 class TokenTest(unittest.TestCase):
