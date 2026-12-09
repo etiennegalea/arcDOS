@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::HashSet,
     fs::{self, DirBuilder, File},
     io,
@@ -18,7 +19,9 @@ use uuid::Uuid;
 use super::{
     Error, Result,
     ai_client::FaceEmbedding,
-    catalog::{Action, Area, Catalog, Change, Identity, Intent, Location, Origin, Record},
+    catalog::{
+        Action, Area, Catalog, Change, Identity, Intent, Location, Origin, Record, VISIBLE_ENTRY,
+    },
     faces::{self, Correction, Face},
     index::{self, Document, Job, SearchFilter},
     semantic::{Candidate, SearchEmbedding, image_extension},
@@ -36,6 +39,7 @@ pub(super) struct Store {
     stage: Arc<Root>,
     uploads: Root,
     catalog: Catalog,
+    vault_unlocked: Cell<bool>,
     _lock: File,
 }
 
@@ -45,6 +49,7 @@ pub(super) struct Resource {
     pub name: String,
     pub entry: Entry,
     pub revision: String,
+    pub hidden: bool,
     location: Location,
     origin: Option<Origin>,
 }
@@ -140,6 +145,17 @@ struct Cursor {
     after: String,
 }
 
+struct VaultAccess<'a> {
+    unlocked: &'a Cell<bool>,
+    previous: bool,
+}
+
+impl Drop for VaultAccess<'_> {
+    fn drop(&mut self) {
+        self.unlocked.set(self.previous);
+    }
+}
+
 impl Store {
     pub fn open(data: &Path) -> Result<Self> {
         require_directory(data)?;
@@ -173,6 +189,7 @@ impl Store {
             stage: Arc::new(Root::open(&stage)?),
             uploads: Root::open(&uploads)?,
             catalog: Catalog::open(&state.join("metadata.db"))?,
+            vault_unlocked: Cell::new(true),
             _lock: lock,
         };
         boundary.sync_dir("state")?;
@@ -180,6 +197,56 @@ impl Store {
         store.recover()?;
         store.clean_stage()?;
         Ok(store)
+    }
+
+    pub fn vault_unlocked(&self) -> bool {
+        self.vault_unlocked.get()
+    }
+
+    pub fn with_vault_access<T>(&self, unlocked: bool, operation: impl FnOnce(&Self) -> T) -> T {
+        // FileApi holds the Store mutex for the full synchronous operation.
+        // Indexing and recovery run without a client visibility scope.
+        let _access = VaultAccess {
+            unlocked: &self.vault_unlocked,
+            previous: self.vault_unlocked.replace(unlocked),
+        };
+        operation(self)
+    }
+
+    fn check_visibility(&self, location: &Location) -> Result<bool> {
+        let hidden = self.catalog.location_hidden(location)?;
+        if hidden && !self.vault_unlocked() {
+            return Err(Error::NotFound);
+        }
+        Ok(hidden)
+    }
+
+    fn check_subtree_visibility(&self, entry: &Resource) -> Result<()> {
+        if !self.vault_unlocked()
+            && entry.entry.kind == Kind::Directory
+            && self.catalog.has_hidden_descendant(&entry.location)?
+        {
+            return Err(Error::Conflict("Unlock the vault to change this folder"));
+        }
+        Ok(())
+    }
+
+    pub fn set_entries_hidden(&self, ids: &[String], hidden: bool) -> Result<()> {
+        if !self.vault_unlocked() {
+            return Err(Error::Forbidden);
+        }
+        if !(1..=500).contains(&ids.len()) {
+            return Err(Error::Invalid("select one to 500 items"));
+        }
+        let mut entries = Vec::with_capacity(ids.len());
+        for id in ids {
+            let entry = self.get(id)?;
+            if entry.trashed() || entry.location.path.is_empty() {
+                return Err(Error::Invalid("select files or folders in the drive"));
+            }
+            entries.push(entry.id);
+        }
+        self.catalog.set_entries_hidden(&entries, hidden)
     }
 
     pub fn get(&self, id: &str) -> Result<Resource> {
@@ -190,10 +257,12 @@ impl Store {
                 self.catalog.register(&location, &entry)?,
                 entry,
                 String::new(),
+                false,
             ));
         }
         let id = parse_id(id)?;
         let record = self.catalog.by_id(&id)?.ok_or(Error::NotFound)?;
+        let hidden = self.check_visibility(&record.location)?;
         let entry = self.metadata(&record.location)?;
         if !record.identity.matches(&entry) {
             return Err(Error::Stale);
@@ -204,7 +273,7 @@ impl Store {
             let parent = record.location.parent();
             self.catalog.register(&parent, &self.metadata(&parent)?)?.id
         };
-        Ok(resource(record, entry, parent_id))
+        Ok(resource(record, entry, parent_id, hidden))
     }
 
     pub fn get_path(&self, id: &str, path: &[String]) -> Result<Resource> {
@@ -215,9 +284,10 @@ impl Store {
                 return Err(Error::NotFound);
             }
             let location = current.location.child(name);
+            let hidden = self.check_visibility(&location)?;
             let entry = self.metadata(&location)?;
             let record = self.catalog.register(&location, &entry)?;
-            current = resource(record, entry, current.id);
+            current = resource(record, entry, current.id, hidden);
         }
         Ok(current)
     }
@@ -242,11 +312,24 @@ impl Store {
         token: &str,
     ) -> Result<Page> {
         let limit = page_limit(size)?;
-        let cursor = decode_cursor(token, parent_id, dir_revision)?;
-        let (mut entries, total) = self.root(location.area).list_counted(
+        // Visibility decisions change page membership without touching the
+        // filesystem directory revision used by mutation preconditions.
+        let token_revision = format!(
+            "{dir_revision}:{}:{}",
+            self.vault_unlocked(),
+            self.catalog.visibility_sequence()?
+        );
+        let cursor = decode_cursor(token, parent_id, &token_revision)?;
+        let excluded = if self.vault_unlocked() {
+            HashSet::new()
+        } else {
+            self.catalog.hidden_children(location)?
+        };
+        let (mut entries, total) = self.root(location.area).list_counted_where(
             &location.path,
             cursor.as_ref().map(|cursor| cursor.after.as_str()),
             limit + 1,
+            |name| !excluded.contains(name),
         )?;
         if revision(parent_id, &self.metadata(location)?) != dir_revision {
             return Err(Error::Stale);
@@ -255,7 +338,7 @@ impl Store {
             entries.truncate(limit);
             let cursor = Cursor {
                 scope: parent_id.to_owned(),
-                revision: dir_revision.to_owned(),
+                revision: token_revision,
                 after: entries[limit - 1].name.clone(),
             };
             URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cursor)?)
@@ -271,8 +354,11 @@ impl Store {
             .register_page(&page)?
             .into_iter()
             .zip(page)
-            .map(|(record, (_, entry))| resource(record, entry, parent_id.to_owned()))
-            .collect();
+            .map(|(record, (_, entry))| {
+                let hidden = self.check_visibility(&record.location)?;
+                Ok(resource(record, entry, parent_id.to_owned(), hidden))
+            })
+            .collect::<Result<_>>()?;
         Ok(Page {
             entries,
             next,
@@ -281,7 +367,8 @@ impl Store {
     }
 
     pub fn changes(&self, after: u64, size: u32) -> Result<Vec<Change>> {
-        self.catalog.changes(after, page_limit(size)?)
+        self.catalog
+            .changes(after, page_limit(size)?, self.vault_unlocked())
     }
 
     pub fn search_folder_prefix(&self, folder_id: &str) -> Result<String> {
@@ -306,6 +393,7 @@ impl Store {
             expression,
             filters,
             4 * (limit + 1),
+            self.vault_unlocked(),
         )?;
         let mut hits = Vec::new();
         for candidate in candidates {
@@ -347,7 +435,7 @@ impl Store {
         revision: &str,
         matches: Vec<Match>,
     ) -> Result<Vec<Match>> {
-        if matches.is_empty() || self.current_indexed_entry(id, revision, None)?.is_none() {
+        if matches.is_empty() || !self.has_current_image(id, revision)? {
             return Ok(Vec::new());
         }
         let mut neighbors = Vec::new();
@@ -363,6 +451,10 @@ impl Store {
             }
         }
         Ok(neighbors)
+    }
+
+    pub fn has_current_image(&self, id: &str, revision: &str) -> Result<bool> {
+        Ok(self.current_indexed_entry(id, revision, None)?.is_some())
     }
 
     fn current_indexed_entry(
@@ -401,7 +493,7 @@ impl Store {
         } else {
             parse_id(token)?
         };
-        let mut query = self.catalog.connection().prepare_cached(
+        let sql = format!(
             "SELECT e.id,
                     CASE WHEN s.indexed_path=e.path AND s.indexed_revision=s.revision
                          THEN s.revision END,
@@ -410,14 +502,17 @@ impl Store {
              LEFT JOIN image_topic_overrides t ON t.entry_id=e.id
              WHERE e.id>?1 AND e.area=0 AND e.path!=''
                AND (NOT ?3 OR s.entry_kind=1 AND s.extension IN (SELECT value FROM json_each(?4)))
-             ORDER BY e.id LIMIT ?2",
-        )?;
+               AND (?5 OR {VISIBLE_ENTRY})
+             ORDER BY e.id LIMIT ?2"
+        );
+        let mut query = self.catalog.connection().prepare_cached(&sql)?;
         let extensions = serde_json::to_string(&index::PHOTO_EXTENSIONS)?;
         let mut rows = query.query(rusqlite::params![
             after,
             PAGE_SIZE as i64 + 1,
             photos_only,
-            extensions
+            extensions,
+            self.vault_unlocked(),
         ])?;
         let mut candidates = Vec::new();
         while let Some(row) = rows.next()? {
@@ -550,6 +645,13 @@ impl Store {
         faces::next_job(self.catalog.connection(), after, model)
     }
 
+    pub fn current_face_job(&self, job: &Job) -> Result<bool> {
+        self.with_vault_access(false, |store| {
+            let current = store.current_indexed_entry(&job.id, &job.revision, None)?;
+            Ok(current.is_some_and(|entry| entry.location.path == job.path))
+        })
+    }
+
     pub fn save_face_scan(
         &self,
         job: &Job,
@@ -557,8 +659,7 @@ impl Store {
         digest: Option<&[u8; 32]>,
         detections: Vec<FaceEmbedding>,
     ) -> Result<()> {
-        let current = self.current_indexed_entry(&job.id, &job.revision, None)?;
-        if current.is_some_and(|entry| entry.location.path == job.path) {
+        if self.current_face_job(job)? {
             faces::save(self.catalog.connection(), job, model, digest, detections)?;
         }
         Ok(())
@@ -581,6 +682,7 @@ impl Store {
             &entry.revision,
             face,
             change,
+            self.vault_unlocked(),
         )
     }
 
@@ -647,7 +749,14 @@ impl Store {
     }
 
     pub fn indexing_progress(&self) -> Result<(u64, u64, bool)> {
-        index::progress(self.catalog.connection())
+        index::progress(self.catalog.connection(), true)
+    }
+
+    pub fn visible_indexing_progress(&self) -> Result<Option<(u64, u64, bool)>> {
+        if self.catalog.has_hidden_live_entries()? {
+            return index::progress(self.catalog.connection(), false).map(Some);
+        }
+        Ok(None)
     }
 
     pub fn write_index_batch(&self, documents: Vec<(Job, Option<Document>)>) -> Result<()> {
@@ -699,6 +808,7 @@ impl Store {
         let parent = self.live_parent(parent_id, expected_parent)?;
         validate_name(name)?;
         let target = parent.location.child(name);
+        self.check_visibility(&target)?;
         if let Some(entry) = self.optional_metadata(&target)? {
             if entry.kind != Kind::Directory {
                 return Err(Error::Exists);
@@ -789,6 +899,7 @@ impl Store {
 
     pub fn trash(&self, id: &str, expected: &str) -> Result<Resource> {
         let source = self.live_entry(id, expected)?;
+        self.check_subtree_visibility(&source)?;
         self.trash_resource(source)
     }
 
@@ -836,6 +947,7 @@ impl Store {
         action: Action,
         approved: &[String],
     ) -> Result<Resource> {
+        self.check_subtree_visibility(&source)?;
         if source.location.area == target.area
             && source
                 .location
@@ -873,6 +985,8 @@ impl Store {
         depth: usize,
         conflicts: &mut Vec<(String, String)>,
     ) -> Result<()> {
+        self.check_visibility(source)?;
+        self.check_visibility(target)?;
         let Some(existing) = self.optional_metadata(target)? else {
             return Ok(());
         };
@@ -944,8 +1058,9 @@ impl Store {
                         after = page.last().map(|child| child.name.clone());
                         for child in page {
                             let location = source.location.child(&child.name);
+                            let hidden = self.check_visibility(&location)?;
                             let record = self.catalog.register(&location, &child.entry)?;
-                            let item = resource(record, child.entry, source.id.clone());
+                            let item = resource(record, child.entry, source.id.clone(), hidden);
                             self.move_or_merge(item, target.child(&child.name), action, approved)?;
                         }
                     }
@@ -992,6 +1107,7 @@ impl Store {
     }
 
     fn check_file_target(&self, target: &Location, approved: &str) -> Result<Option<Resource>> {
+        self.check_visibility(target)?;
         let Some(existing) = self.optional_metadata(target)? else {
             return Ok(None);
         };
@@ -1010,6 +1126,7 @@ impl Store {
     }
 
     fn publish(&self, intent: Intent, approved: &str) -> Result<Resource> {
+        self.check_visibility(&intent.to)?;
         if !approved.is_empty()
             && let Some(existing) = self.check_file_target(&intent.to, approved)?
         {
@@ -1126,6 +1243,12 @@ impl Store {
             parent_revision: expected.to_owned(),
             replace_revision: replace_revision.to_owned(),
         })
+    }
+
+    pub fn authorize_upload_target(&self, target: &UploadTarget) -> Result<()> {
+        let parent = self.directory(&target.parent_id)?;
+        self.check_visibility(&parent.location.child(&target.name))?;
+        Ok(())
     }
 
     pub fn committed_upload(&self, id: &str) -> Result<Option<Resource>> {
@@ -1386,7 +1509,7 @@ pub(super) fn parse_id(id: &str) -> Result<String> {
         .map_err(|_| Error::Invalid("invalid resource ID"))
 }
 
-fn resource(record: Record, entry: Entry, parent_id: String) -> Resource {
+fn resource(record: Record, entry: Entry, parent_id: String, hidden: bool) -> Resource {
     let name = record.origin.as_ref().map_or_else(
         || record.location.name().to_owned(),
         |origin| origin.name.clone(),
@@ -1397,6 +1520,7 @@ fn resource(record: Record, entry: Entry, parent_id: String) -> Resource {
         parent_id,
         name,
         entry,
+        hidden,
         location: record.location,
         origin: record.origin,
     }
@@ -1485,6 +1609,10 @@ fn private_directory(path: &Path) -> Result<()> {
 #[cfg(test)]
 #[path = "retention_tests.rs"]
 mod retention_tests;
+
+#[cfg(test)]
+#[path = "vault_tests.rs"]
+mod vault_tests;
 
 #[cfg(test)]
 mod tests {

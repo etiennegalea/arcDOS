@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file arcdos/files/v1/files.proto.
  */
 export const file_arcdos_files_v1_files: GenFile = /*@__PURE__*/
-  fileDesc("ChthcmNkb3MvZmlsZXMvdjEvZmlsZXMucHJvdG8SD2FyY2Rvcy5maWxlcy52MSLMAQoJV29ya3NwYWNlEhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhIKCnN0b3JhZ2VfaWQYAyABKAkSEwoLdG90YWxfYnl0ZXMYBCABKAQSEgoKdXNlZF9ieXRlcxgFIAEoBBIXCg9hdmFpbGFibGVfYnl0ZXMYBiABKAQSGgoSY2FwYWNpdHlfYXZhaWxhYmxlGAcgASgIEg4KBnNlY3VyZRgIIAEoCBIZChFkZWZhdWx0X3dvcmtzcGFjZRgJIAEoCCI1ChVMaXN0V29ya3NwYWNlc1JlcXVlc3QSHAoUc2VjdXJlX3Nlc3Npb25fdG9rZW4YASABKAkiagoWTGlzdFdvcmtzcGFjZXNSZXNwb25zZRIuCgp3b3Jrc3BhY2VzGAEgAygLMhouYXJjZG9zLmZpbGVzLnYxLldvcmtzcGFjZRIgChhzZWN1cmVfd29ya3NwYWNlX2VuYWJsZWQYAiABKAgiKgoWVW5sb2NrV29ya3NwYWNlUmVxdWVzdBIQCghwYXNzd29yZBgBIAEoCSJ7ChdVbmxvY2tXb3Jrc3BhY2VSZXNwb25zZRItCgl3b3Jrc3BhY2UYASABKAsyGi5hcmNkb3MuZmlsZXMudjEuV29ya3NwYWNlEhUKDXNlc3Npb25fdG9rZW4YAiABKAkSGgoSZXhwaXJlc19pbl9zZWNvbmRzGAMgASgNIi0KFExvY2tXb3Jrc3BhY2VSZXF1ZXN0EhUKDXNlc3Npb25fdG9rZW4YASABKAkiFwoVTG9ja1dvcmtzcGFjZVJlc3BvbnNlIswBCgVFbnRyeRIQCghlbnRyeV9pZBgBIAEoCRIRCglwYXJlbnRfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRIoCgRraW5kGAQgASgOMhouYXJjZG9zLmZpbGVzLnYxLkVudHJ5S2luZBISCgpzaXplX2J5dGVzGAUgASgEEhAKCHJldmlzaW9uGAYgASgJEi8KC21vZGlmaWVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIPCgd0cmFzaGVkGAggASgIIjEKD0dldEVudHJ5UmVxdWVzdBIQCghlbnRyeV9pZBgBIAEoCRIMCgRwYXRoGAIgAygJIjkKEEdldEVudHJ5UmVzcG9uc2USJQoFZW50cnkYASABKAsyFi5hcmNkb3MuZmlsZXMudjEuRW50cnkiTgoSTGlzdEVudHJpZXNSZXF1ZXN0EhEKCXBhcmVudF9pZBgBIAEoCRIRCglwYWdlX3NpemUYAiABKA0SEgoKcGFnZV90b2tlbhgDIAEoCSKFAQoTTGlzdEVudHJpZXNSZXNwb25zZRInCgdlbnRyaWVzGAEgAygLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIaCg10b3RhbF9lbnRyaWVzGAMgASgESACIAQFCEAoOX3RvdGFsX2VudHJpZXMiWwoWQ3JlYXRlRGlyZWN0b3J5UmVxdWVzdBIRCglwYXJlbnRfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIgChhleHBlY3RlZF9wYXJlbnRfcmV2aXNpb24YAyABKAkiQAoXQ3JlYXRlRGlyZWN0b3J5UmVzcG9uc2USJQoFZW50cnkYASABKAsyFi5hcmNkb3MuZmlsZXMudjEuRW50cnkiqQEKEE1vdmVFbnRyeVJlcXVlc3QSEAoIZW50cnlfaWQYASABKAkSGQoRZXhwZWN0ZWRfcmV2aXNpb24YAiABKAkSHQoVZGVzdGluYXRpb25fcGFyZW50X2lkGAMgASgJEgwKBG5hbWUYBCABKAkSIAoYZXhwZWN0ZWRfcGFyZW50X3JldmlzaW9uGAUgASgJEhkKEXJlcGxhY2VfcmV2aXNpb25zGAYgAygJIjoKEU1vdmVFbnRyeVJlc3BvbnNlEiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5IqgBChBDb3B5RW50cnlSZXF1ZXN0EhAKCGVudHJ5X2lkGAEgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgJEh0KFWRlc3RpbmF0aW9uX3BhcmVudF9pZBgDIAEoCRIMCgRuYW1lGAQgASgJEiAKGGV4cGVjdGVkX3BhcmVudF9yZXZpc2lvbhgFIAEoCRIYChByZXBsYWNlX3JldmlzaW9uGAYgASgJIjoKEUNvcHlFbnRyeVJlc3BvbnNlEiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5IkAKEVRyYXNoRW50cnlSZXF1ZXN0EhAKCGVudHJ5X2lkGAEgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgJIjsKElRyYXNoRW50cnlSZXNwb25zZRIlCgVlbnRyeRgBIAEoCzIWLmFyY2Rvcy5maWxlcy52MS5FbnRyeSJdChNSZXN0b3JlRW50cnlSZXF1ZXN0EhAKCGVudHJ5X2lkGAEgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgJEhkKEXJlcGxhY2VfcmV2aXNpb25zGAMgAygJIj0KFFJlc3RvcmVFbnRyeVJlc3BvbnNlEiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5IjkKEExpc3RUcmFzaFJlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgNEhIKCnBhZ2VfdG9rZW4YAiABKAkigwEKEUxpc3RUcmFzaFJlc3BvbnNlEicKB2VudHJpZXMYASADKAsyFi5hcmNkb3MuZmlsZXMudjEuRW50cnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhoKDXRvdGFsX2VudHJpZXMYAyABKARIAIgBAUIQCg5fdG90YWxfZW50cmllcyKIAQoGQ2hhbmdlEhAKCHNlcXVlbmNlGAEgASgEEhAKCGVudHJ5X2lkGAIgASgJEikKBGtpbmQYAyABKA4yGy5hcmNkb3MuZmlsZXMudjEuQ2hhbmdlS2luZBIvCgtvY2N1cnJlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiPwoSTGlzdENoYW5nZXNSZXF1ZXN0EhYKDmFmdGVyX3NlcXVlbmNlGAEgASgEEhEKCXBhZ2Vfc2l6ZRgCIAEoDSJWChNMaXN0Q2hhbmdlc1Jlc3BvbnNlEigKB2NoYW5nZXMYASADKAsyFy5hcmNkb3MuZmlsZXMudjEuQ2hhbmdlEhUKDW5leHRfc2VxdWVuY2UYAiABKAQiSQoGVXBsb2FkEhEKCXVwbG9hZF9pZBgBIAEoCRISCgpzaXplX2J5dGVzGAIgASgEEhgKEGNvbW1pdHRlZF9vZmZzZXQYAyABKAQilQEKEkJlZ2luVXBsb2FkUmVxdWVzdBIRCglwYXJlbnRfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIgChhleHBlY3RlZF9wYXJlbnRfcmV2aXNpb24YAyABKAkSEgoKc2l6ZV9ieXRlcxgEIAEoBBIOCgZzaGEyNTYYBSABKAwSGAoQcmVwbGFjZV9yZXZpc2lvbhgGIAEoCSI+ChNCZWdpblVwbG9hZFJlc3BvbnNlEicKBnVwbG9hZBgBIAEoCzIXLmFyY2Rvcy5maWxlcy52MS5VcGxvYWQiJQoQR2V0VXBsb2FkUmVxdWVzdBIRCgl1cGxvYWRfaWQYASABKAkiPAoRR2V0VXBsb2FkUmVzcG9uc2USJwoGdXBsb2FkGAEgASgLMhcuYXJjZG9zLmZpbGVzLnYxLlVwbG9hZCJkChNDb21taXRVcGxvYWRSZXF1ZXN0EhEKCXVwbG9hZF9pZBgBIAEoCRIgChhleHBlY3RlZF9wYXJlbnRfcmV2aXNpb24YAiABKAkSGAoQcmVwbGFjZV9yZXZpc2lvbhgDIAEoCSI9ChRDb21taXRVcGxvYWRSZXNwb25zZRIlCgVlbnRyeRgBIAEoCzIWLmFyY2Rvcy5maWxlcy52MS5FbnRyeSIoChNDYW5jZWxVcGxvYWRSZXF1ZXN0EhEKCXVwbG9hZF9pZBgBIAEoCSIWChRDYW5jZWxVcGxvYWRSZXNwb25zZSJCChNSZXBsYWNlbWVudFJlcXVpcmVkEisKBWZpbGVzGAEgAygLMhwuYXJjZG9zLmZpbGVzLnYxLlJlcGxhY2VtZW50Ii0KC1JlcGxhY2VtZW50EgwKBHBhdGgYASABKAkSEAoIcmV2aXNpb24YAiABKAkqVgoJRW50cnlLaW5kEhoKFkVOVFJZX0tJTkRfVU5TUEVDSUZJRUQQABITCg9FTlRSWV9LSU5EX0ZJTEUQARIYChRFTlRSWV9LSU5EX0RJUkVDVE9SWRACKvEBCgpDaGFuZ2VLaW5kEhsKF0NIQU5HRV9LSU5EX1VOU1BFQ0lGSUVEEAASFwoTQ0hBTkdFX0tJTkRfQ1JFQVRFRBABEhUKEUNIQU5HRV9LSU5EX01PVkVEEAISFgoSQ0hBTkdFX0tJTkRfQ09QSUVEEAMSFwoTQ0hBTkdFX0tJTkRfVFJBU0hFRBAEEhgKFENIQU5HRV9LSU5EX1JFU1RPUkVEEAUSGAoUQ0hBTkdFX0tJTkRfVVBMT0FERUQQBhIYChRDSEFOR0VfS0lORF9NT0RJRklFRBAHEhcKE0NIQU5HRV9LSU5EX1JFTU9WRUQQCDK6BgoLRmlsZVNlcnZpY2USUQoIR2V0RW50cnkSIC5hcmNkb3MuZmlsZXMudjEuR2V0RW50cnlSZXF1ZXN0GiEuYXJjZG9zLmZpbGVzLnYxLkdldEVudHJ5UmVzcG9uc2UiABJaCgtMaXN0RW50cmllcxIjLmFyY2Rvcy5maWxlcy52MS5MaXN0RW50cmllc1JlcXVlc3QaJC5hcmNkb3MuZmlsZXMudjEuTGlzdEVudHJpZXNSZXNwb25zZSIAEmYKD0NyZWF0ZURpcmVjdG9yeRInLmFyY2Rvcy5maWxlcy52MS5DcmVhdGVEaXJlY3RvcnlSZXF1ZXN0GiguYXJjZG9zLmZpbGVzLnYxLkNyZWF0ZURpcmVjdG9yeVJlc3BvbnNlIgASVAoJTW92ZUVudHJ5EiEuYXJjZG9zLmZpbGVzLnYxLk1vdmVFbnRyeVJlcXVlc3QaIi5hcmNkb3MuZmlsZXMudjEuTW92ZUVudHJ5UmVzcG9uc2UiABJUCglDb3B5RW50cnkSIS5hcmNkb3MuZmlsZXMudjEuQ29weUVudHJ5UmVxdWVzdBoiLmFyY2Rvcy5maWxlcy52MS5Db3B5RW50cnlSZXNwb25zZSIAElcKClRyYXNoRW50cnkSIi5hcmNkb3MuZmlsZXMudjEuVHJhc2hFbnRyeVJlcXVlc3QaIy5hcmNkb3MuZmlsZXMudjEuVHJhc2hFbnRyeVJlc3BvbnNlIgASXQoMUmVzdG9yZUVudHJ5EiQuYXJjZG9zLmZpbGVzLnYxLlJlc3RvcmVFbnRyeVJlcXVlc3QaJS5hcmNkb3MuZmlsZXMudjEuUmVzdG9yZUVudHJ5UmVzcG9uc2UiABJUCglMaXN0VHJhc2gSIS5hcmNkb3MuZmlsZXMudjEuTGlzdFRyYXNoUmVxdWVzdBoiLmFyY2Rvcy5maWxlcy52MS5MaXN0VHJhc2hSZXNwb25zZSIAEloKC0xpc3RDaGFuZ2VzEiMuYXJjZG9zLmZpbGVzLnYxLkxpc3RDaGFuZ2VzUmVxdWVzdBokLmFyY2Rvcy5maWxlcy52MS5MaXN0Q2hhbmdlc1Jlc3BvbnNlIgAygQMKD1RyYW5zZmVyU2VydmljZRJaCgtCZWdpblVwbG9hZBIjLmFyY2Rvcy5maWxlcy52MS5CZWdpblVwbG9hZFJlcXVlc3QaJC5hcmNkb3MuZmlsZXMudjEuQmVnaW5VcGxvYWRSZXNwb25zZSIAElQKCUdldFVwbG9hZBIhLmFyY2Rvcy5maWxlcy52MS5HZXRVcGxvYWRSZXF1ZXN0GiIuYXJjZG9zLmZpbGVzLnYxLkdldFVwbG9hZFJlc3BvbnNlIgASXQoMQ29tbWl0VXBsb2FkEiQuYXJjZG9zLmZpbGVzLnYxLkNvbW1pdFVwbG9hZFJlcXVlc3QaJS5hcmNkb3MuZmlsZXMudjEuQ29tbWl0VXBsb2FkUmVzcG9uc2UiABJdCgxDYW5jZWxVcGxvYWQSJC5hcmNkb3MuZmlsZXMudjEuQ2FuY2VsVXBsb2FkUmVxdWVzdBolLmFyY2Rvcy5maWxlcy52MS5DYW5jZWxVcGxvYWRSZXNwb25zZSIAMsECChBXb3Jrc3BhY2VTZXJ2aWNlEmMKDkxpc3RXb3Jrc3BhY2VzEiYuYXJjZG9zLmZpbGVzLnYxLkxpc3RXb3Jrc3BhY2VzUmVxdWVzdBonLmFyY2Rvcy5maWxlcy52MS5MaXN0V29ya3NwYWNlc1Jlc3BvbnNlIgASZgoPVW5sb2NrV29ya3NwYWNlEicuYXJjZG9zLmZpbGVzLnYxLlVubG9ja1dvcmtzcGFjZVJlcXVlc3QaKC5hcmNkb3MuZmlsZXMudjEuVW5sb2NrV29ya3NwYWNlUmVzcG9uc2UiABJgCg1Mb2NrV29ya3NwYWNlEiUuYXJjZG9zLmZpbGVzLnYxLkxvY2tXb3Jrc3BhY2VSZXF1ZXN0GiYuYXJjZG9zLmZpbGVzLnYxLkxvY2tXb3Jrc3BhY2VSZXNwb25zZSIAQhYKEmlvLmFyY2Rvcy5maWxlcy52MVABYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("ChthcmNkb3MvZmlsZXMvdjEvZmlsZXMucHJvdG8SD2FyY2Rvcy5maWxlcy52MSLMAQoJV29ya3NwYWNlEhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhIKCnN0b3JhZ2VfaWQYAyABKAkSEwoLdG90YWxfYnl0ZXMYBCABKAQSEgoKdXNlZF9ieXRlcxgFIAEoBBIXCg9hdmFpbGFibGVfYnl0ZXMYBiABKAQSGgoSY2FwYWNpdHlfYXZhaWxhYmxlGAcgASgIEg4KBnNlY3VyZRgIIAEoCBIZChFkZWZhdWx0X3dvcmtzcGFjZRgJIAEoCCI1ChVMaXN0V29ya3NwYWNlc1JlcXVlc3QSHAoUc2VjdXJlX3Nlc3Npb25fdG9rZW4YASABKAkiagoWTGlzdFdvcmtzcGFjZXNSZXNwb25zZRIuCgp3b3Jrc3BhY2VzGAEgAygLMhouYXJjZG9zLmZpbGVzLnYxLldvcmtzcGFjZRIgChhzZWN1cmVfd29ya3NwYWNlX2VuYWJsZWQYAiABKAgiKgoWVW5sb2NrV29ya3NwYWNlUmVxdWVzdBIQCghwYXNzd29yZBgBIAEoCSJ7ChdVbmxvY2tXb3Jrc3BhY2VSZXNwb25zZRItCgl3b3Jrc3BhY2UYASABKAsyGi5hcmNkb3MuZmlsZXMudjEuV29ya3NwYWNlEhUKDXNlc3Npb25fdG9rZW4YAiABKAkSGgoSZXhwaXJlc19pbl9zZWNvbmRzGAMgASgNIi0KFExvY2tXb3Jrc3BhY2VSZXF1ZXN0EhUKDXNlc3Npb25fdG9rZW4YASABKAkiFwoVTG9ja1dvcmtzcGFjZVJlc3BvbnNlItwBCgVFbnRyeRIQCghlbnRyeV9pZBgBIAEoCRIRCglwYXJlbnRfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRIoCgRraW5kGAQgASgOMhouYXJjZG9zLmZpbGVzLnYxLkVudHJ5S2luZBISCgpzaXplX2J5dGVzGAUgASgEEhAKCHJldmlzaW9uGAYgASgJEi8KC21vZGlmaWVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIPCgd0cmFzaGVkGAggASgIEg4KBmhpZGRlbhgJIAEoCCI8ChdTZXRFbnRyaWVzSGlkZGVuUmVxdWVzdBIRCgllbnRyeV9pZHMYASADKAkSDgoGaGlkZGVuGAIgASgIIhoKGFNldEVudHJpZXNIaWRkZW5SZXNwb25zZSIxCg9HZXRFbnRyeVJlcXVlc3QSEAoIZW50cnlfaWQYASABKAkSDAoEcGF0aBgCIAMoCSI5ChBHZXRFbnRyeVJlc3BvbnNlEiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5Ik4KEkxpc3RFbnRyaWVzUmVxdWVzdBIRCglwYXJlbnRfaWQYASABKAkSEQoJcGFnZV9zaXplGAIgASgNEhIKCnBhZ2VfdG9rZW4YAyABKAkihQEKE0xpc3RFbnRyaWVzUmVzcG9uc2USJwoHZW50cmllcxgBIAMoCzIWLmFyY2Rvcy5maWxlcy52MS5FbnRyeRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSGgoNdG90YWxfZW50cmllcxgDIAEoBEgAiAEBQhAKDl90b3RhbF9lbnRyaWVzIlsKFkNyZWF0ZURpcmVjdG9yeVJlcXVlc3QSEQoJcGFyZW50X2lkGAEgASgJEgwKBG5hbWUYAiABKAkSIAoYZXhwZWN0ZWRfcGFyZW50X3JldmlzaW9uGAMgASgJIkAKF0NyZWF0ZURpcmVjdG9yeVJlc3BvbnNlEiUKBWVudHJ5GAEgASgLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5IqkBChBNb3ZlRW50cnlSZXF1ZXN0EhAKCGVudHJ5X2lkGAEgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgJEh0KFWRlc3RpbmF0aW9uX3BhcmVudF9pZBgDIAEoCRIMCgRuYW1lGAQgASgJEiAKGGV4cGVjdGVkX3BhcmVudF9yZXZpc2lvbhgFIAEoCRIZChFyZXBsYWNlX3JldmlzaW9ucxgGIAMoCSI6ChFNb3ZlRW50cnlSZXNwb25zZRIlCgVlbnRyeRgBIAEoCzIWLmFyY2Rvcy5maWxlcy52MS5FbnRyeSKoAQoQQ29weUVudHJ5UmVxdWVzdBIQCghlbnRyeV9pZBgBIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgCIAEoCRIdChVkZXN0aW5hdGlvbl9wYXJlbnRfaWQYAyABKAkSDAoEbmFtZRgEIAEoCRIgChhleHBlY3RlZF9wYXJlbnRfcmV2aXNpb24YBSABKAkSGAoQcmVwbGFjZV9yZXZpc2lvbhgGIAEoCSI6ChFDb3B5RW50cnlSZXNwb25zZRIlCgVlbnRyeRgBIAEoCzIWLmFyY2Rvcy5maWxlcy52MS5FbnRyeSJAChFUcmFzaEVudHJ5UmVxdWVzdBIQCghlbnRyeV9pZBgBIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgCIAEoCSI7ChJUcmFzaEVudHJ5UmVzcG9uc2USJQoFZW50cnkYASABKAsyFi5hcmNkb3MuZmlsZXMudjEuRW50cnkiXQoTUmVzdG9yZUVudHJ5UmVxdWVzdBIQCghlbnRyeV9pZBgBIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgCIAEoCRIZChFyZXBsYWNlX3JldmlzaW9ucxgDIAMoCSI9ChRSZXN0b3JlRW50cnlSZXNwb25zZRIlCgVlbnRyeRgBIAEoCzIWLmFyY2Rvcy5maWxlcy52MS5FbnRyeSI5ChBMaXN0VHJhc2hSZXF1ZXN0EhEKCXBhZ2Vfc2l6ZRgBIAEoDRISCgpwYWdlX3Rva2VuGAIgASgJIoMBChFMaXN0VHJhc2hSZXNwb25zZRInCgdlbnRyaWVzGAEgAygLMhYuYXJjZG9zLmZpbGVzLnYxLkVudHJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIaCg10b3RhbF9lbnRyaWVzGAMgASgESACIAQFCEAoOX3RvdGFsX2VudHJpZXMiiAEKBkNoYW5nZRIQCghzZXF1ZW5jZRgBIAEoBBIQCghlbnRyeV9pZBgCIAEoCRIpCgRraW5kGAMgASgOMhsuYXJjZG9zLmZpbGVzLnYxLkNoYW5nZUtpbmQSLwoLb2NjdXJyZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIj8KEkxpc3RDaGFuZ2VzUmVxdWVzdBIWCg5hZnRlcl9zZXF1ZW5jZRgBIAEoBBIRCglwYWdlX3NpemUYAiABKA0iVgoTTGlzdENoYW5nZXNSZXNwb25zZRIoCgdjaGFuZ2VzGAEgAygLMhcuYXJjZG9zLmZpbGVzLnYxLkNoYW5nZRIVCg1uZXh0X3NlcXVlbmNlGAIgASgEIkkKBlVwbG9hZBIRCgl1cGxvYWRfaWQYASABKAkSEgoKc2l6ZV9ieXRlcxgCIAEoBBIYChBjb21taXR0ZWRfb2Zmc2V0GAMgASgEIpUBChJCZWdpblVwbG9hZFJlcXVlc3QSEQoJcGFyZW50X2lkGAEgASgJEgwKBG5hbWUYAiABKAkSIAoYZXhwZWN0ZWRfcGFyZW50X3JldmlzaW9uGAMgASgJEhIKCnNpemVfYnl0ZXMYBCABKAQSDgoGc2hhMjU2GAUgASgMEhgKEHJlcGxhY2VfcmV2aXNpb24YBiABKAkiPgoTQmVnaW5VcGxvYWRSZXNwb25zZRInCgZ1cGxvYWQYASABKAsyFy5hcmNkb3MuZmlsZXMudjEuVXBsb2FkIiUKEEdldFVwbG9hZFJlcXVlc3QSEQoJdXBsb2FkX2lkGAEgASgJIjwKEUdldFVwbG9hZFJlc3BvbnNlEicKBnVwbG9hZBgBIAEoCzIXLmFyY2Rvcy5maWxlcy52MS5VcGxvYWQiZAoTQ29tbWl0VXBsb2FkUmVxdWVzdBIRCgl1cGxvYWRfaWQYASABKAkSIAoYZXhwZWN0ZWRfcGFyZW50X3JldmlzaW9uGAIgASgJEhgKEHJlcGxhY2VfcmV2aXNpb24YAyABKAkiPQoUQ29tbWl0VXBsb2FkUmVzcG9uc2USJQoFZW50cnkYASABKAsyFi5hcmNkb3MuZmlsZXMudjEuRW50cnkiKAoTQ2FuY2VsVXBsb2FkUmVxdWVzdBIRCgl1cGxvYWRfaWQYASABKAkiFgoUQ2FuY2VsVXBsb2FkUmVzcG9uc2UiQgoTUmVwbGFjZW1lbnRSZXF1aXJlZBIrCgVmaWxlcxgBIAMoCzIcLmFyY2Rvcy5maWxlcy52MS5SZXBsYWNlbWVudCItCgtSZXBsYWNlbWVudBIMCgRwYXRoGAEgASgJEhAKCHJldmlzaW9uGAIgASgJKlYKCUVudHJ5S2luZBIaChZFTlRSWV9LSU5EX1VOU1BFQ0lGSUVEEAASEwoPRU5UUllfS0lORF9GSUxFEAESGAoURU5UUllfS0lORF9ESVJFQ1RPUlkQAiqVAgoKQ2hhbmdlS2luZBIbChdDSEFOR0VfS0lORF9VTlNQRUNJRklFRBAAEhcKE0NIQU5HRV9LSU5EX0NSRUFURUQQARIVChFDSEFOR0VfS0lORF9NT1ZFRBACEhYKEkNIQU5HRV9LSU5EX0NPUElFRBADEhcKE0NIQU5HRV9LSU5EX1RSQVNIRUQQBBIYChRDSEFOR0VfS0lORF9SRVNUT1JFRBAFEhgKFENIQU5HRV9LSU5EX1VQTE9BREVEEAYSGAoUQ0hBTkdFX0tJTkRfTU9ESUZJRUQQBxIXChNDSEFOR0VfS0lORF9SRU1PVkVEEAgSIgoeQ0hBTkdFX0tJTkRfVklTSUJJTElUWV9DSEFOR0VEEAkypQcKC0ZpbGVTZXJ2aWNlElEKCEdldEVudHJ5EiAuYXJjZG9zLmZpbGVzLnYxLkdldEVudHJ5UmVxdWVzdBohLmFyY2Rvcy5maWxlcy52MS5HZXRFbnRyeVJlc3BvbnNlIgASWgoLTGlzdEVudHJpZXMSIy5hcmNkb3MuZmlsZXMudjEuTGlzdEVudHJpZXNSZXF1ZXN0GiQuYXJjZG9zLmZpbGVzLnYxLkxpc3RFbnRyaWVzUmVzcG9uc2UiABJmCg9DcmVhdGVEaXJlY3RvcnkSJy5hcmNkb3MuZmlsZXMudjEuQ3JlYXRlRGlyZWN0b3J5UmVxdWVzdBooLmFyY2Rvcy5maWxlcy52MS5DcmVhdGVEaXJlY3RvcnlSZXNwb25zZSIAElQKCU1vdmVFbnRyeRIhLmFyY2Rvcy5maWxlcy52MS5Nb3ZlRW50cnlSZXF1ZXN0GiIuYXJjZG9zLmZpbGVzLnYxLk1vdmVFbnRyeVJlc3BvbnNlIgASVAoJQ29weUVudHJ5EiEuYXJjZG9zLmZpbGVzLnYxLkNvcHlFbnRyeVJlcXVlc3QaIi5hcmNkb3MuZmlsZXMudjEuQ29weUVudHJ5UmVzcG9uc2UiABJXCgpUcmFzaEVudHJ5EiIuYXJjZG9zLmZpbGVzLnYxLlRyYXNoRW50cnlSZXF1ZXN0GiMuYXJjZG9zLmZpbGVzLnYxLlRyYXNoRW50cnlSZXNwb25zZSIAEl0KDFJlc3RvcmVFbnRyeRIkLmFyY2Rvcy5maWxlcy52MS5SZXN0b3JlRW50cnlSZXF1ZXN0GiUuYXJjZG9zLmZpbGVzLnYxLlJlc3RvcmVFbnRyeVJlc3BvbnNlIgASVAoJTGlzdFRyYXNoEiEuYXJjZG9zLmZpbGVzLnYxLkxpc3RUcmFzaFJlcXVlc3QaIi5hcmNkb3MuZmlsZXMudjEuTGlzdFRyYXNoUmVzcG9uc2UiABJaCgtMaXN0Q2hhbmdlcxIjLmFyY2Rvcy5maWxlcy52MS5MaXN0Q2hhbmdlc1JlcXVlc3QaJC5hcmNkb3MuZmlsZXMudjEuTGlzdENoYW5nZXNSZXNwb25zZSIAEmkKEFNldEVudHJpZXNIaWRkZW4SKC5hcmNkb3MuZmlsZXMudjEuU2V0RW50cmllc0hpZGRlblJlcXVlc3QaKS5hcmNkb3MuZmlsZXMudjEuU2V0RW50cmllc0hpZGRlblJlc3BvbnNlIgAygQMKD1RyYW5zZmVyU2VydmljZRJaCgtCZWdpblVwbG9hZBIjLmFyY2Rvcy5maWxlcy52MS5CZWdpblVwbG9hZFJlcXVlc3QaJC5hcmNkb3MuZmlsZXMudjEuQmVnaW5VcGxvYWRSZXNwb25zZSIAElQKCUdldFVwbG9hZBIhLmFyY2Rvcy5maWxlcy52MS5HZXRVcGxvYWRSZXF1ZXN0GiIuYXJjZG9zLmZpbGVzLnYxLkdldFVwbG9hZFJlc3BvbnNlIgASXQoMQ29tbWl0VXBsb2FkEiQuYXJjZG9zLmZpbGVzLnYxLkNvbW1pdFVwbG9hZFJlcXVlc3QaJS5hcmNkb3MuZmlsZXMudjEuQ29tbWl0VXBsb2FkUmVzcG9uc2UiABJdCgxDYW5jZWxVcGxvYWQSJC5hcmNkb3MuZmlsZXMudjEuQ2FuY2VsVXBsb2FkUmVxdWVzdBolLmFyY2Rvcy5maWxlcy52MS5DYW5jZWxVcGxvYWRSZXNwb25zZSIAMsECChBXb3Jrc3BhY2VTZXJ2aWNlEmMKDkxpc3RXb3Jrc3BhY2VzEiYuYXJjZG9zLmZpbGVzLnYxLkxpc3RXb3Jrc3BhY2VzUmVxdWVzdBonLmFyY2Rvcy5maWxlcy52MS5MaXN0V29ya3NwYWNlc1Jlc3BvbnNlIgASZgoPVW5sb2NrV29ya3NwYWNlEicuYXJjZG9zLmZpbGVzLnYxLlVubG9ja1dvcmtzcGFjZVJlcXVlc3QaKC5hcmNkb3MuZmlsZXMudjEuVW5sb2NrV29ya3NwYWNlUmVzcG9uc2UiABJgCg1Mb2NrV29ya3NwYWNlEiUuYXJjZG9zLmZpbGVzLnYxLkxvY2tXb3Jrc3BhY2VSZXF1ZXN0GiYuYXJjZG9zLmZpbGVzLnYxLkxvY2tXb3Jrc3BhY2VSZXNwb25zZSIAQhYKEmlvLmFyY2Rvcy5maWxlcy52MVABYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message arcdos.files.v1.Workspace
@@ -54,6 +54,8 @@ export type Workspace = Message<"arcdos.files.v1.Workspace"> & {
   capacityAvailable: boolean;
 
   /**
+   * Legacy field. The vault is no longer represented by a workspace.
+   *
    * @generated from field: bool secure = 8;
    */
   secure: boolean;
@@ -76,6 +78,8 @@ export const WorkspaceSchema: GenMessage<Workspace> = /*@__PURE__*/
  */
 export type ListWorkspacesRequest = Message<"arcdos.files.v1.ListWorkspacesRequest"> & {
   /**
+   * Legacy field. Workspace discovery no longer depends on the vault session.
+   *
    * @generated from field: string secure_session_token = 1;
    */
   secureSessionToken: string;
@@ -93,13 +97,13 @@ export const ListWorkspacesRequestSchema: GenMessage<ListWorkspacesRequest> = /*
  */
 export type ListWorkspacesResponse = Message<"arcdos.files.v1.ListWorkspacesResponse"> & {
   /**
-   * Locked workspace metadata is never included.
-   *
    * @generated from field: repeated arcdos.files.v1.Workspace workspaces = 1;
    */
   workspaces: Workspace[];
 
   /**
+   * Whether an operator has configured a vault password.
+   *
    * @generated from field: bool secure_workspace_enabled = 2;
    */
   secureWorkspaceEnabled: boolean;
@@ -134,6 +138,8 @@ export const UnlockWorkspaceRequestSchema: GenMessage<UnlockWorkspaceRequest> = 
  */
 export type UnlockWorkspaceResponse = Message<"arcdos.files.v1.UnlockWorkspaceResponse"> & {
   /**
+   * Legacy field. A vault session applies to the existing workspaces.
+   *
    * @generated from field: arcdos.files.v1.Workspace workspace = 1;
    */
   workspace?: Workspace | undefined;
@@ -233,6 +239,13 @@ export type Entry = Message<"arcdos.files.v1.Entry"> & {
    * @generated from field: bool trashed = 8;
    */
   trashed: boolean;
+
+  /**
+   * Hidden directly or through an ancestor. Visible only with a vault session.
+   *
+   * @generated from field: bool hidden = 9;
+   */
+  hidden: boolean;
 };
 
 /**
@@ -241,6 +254,41 @@ export type Entry = Message<"arcdos.files.v1.Entry"> & {
  */
 export const EntrySchema: GenMessage<Entry> = /*@__PURE__*/
   messageDesc(file_arcdos_files_v1_files, 7);
+
+/**
+ * @generated from message arcdos.files.v1.SetEntriesHiddenRequest
+ */
+export type SetEntriesHiddenRequest = Message<"arcdos.files.v1.SetEntriesHiddenRequest"> & {
+  /**
+   * @generated from field: repeated string entry_ids = 1;
+   */
+  entryIds: string[];
+
+  /**
+   * @generated from field: bool hidden = 2;
+   */
+  hidden: boolean;
+};
+
+/**
+ * Describes the message arcdos.files.v1.SetEntriesHiddenRequest.
+ * Use `create(SetEntriesHiddenRequestSchema)` to create a new message.
+ */
+export const SetEntriesHiddenRequestSchema: GenMessage<SetEntriesHiddenRequest> = /*@__PURE__*/
+  messageDesc(file_arcdos_files_v1_files, 8);
+
+/**
+ * @generated from message arcdos.files.v1.SetEntriesHiddenResponse
+ */
+export type SetEntriesHiddenResponse = Message<"arcdos.files.v1.SetEntriesHiddenResponse"> & {
+};
+
+/**
+ * Describes the message arcdos.files.v1.SetEntriesHiddenResponse.
+ * Use `create(SetEntriesHiddenResponseSchema)` to create a new message.
+ */
+export const SetEntriesHiddenResponseSchema: GenMessage<SetEntriesHiddenResponse> = /*@__PURE__*/
+  messageDesc(file_arcdos_files_v1_files, 9);
 
 /**
  * @generated from message arcdos.files.v1.GetEntryRequest
@@ -266,7 +314,7 @@ export type GetEntryRequest = Message<"arcdos.files.v1.GetEntryRequest"> & {
  * Use `create(GetEntryRequestSchema)` to create a new message.
  */
 export const GetEntryRequestSchema: GenMessage<GetEntryRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 8);
+  messageDesc(file_arcdos_files_v1_files, 10);
 
 /**
  * @generated from message arcdos.files.v1.GetEntryResponse
@@ -283,7 +331,7 @@ export type GetEntryResponse = Message<"arcdos.files.v1.GetEntryResponse"> & {
  * Use `create(GetEntryResponseSchema)` to create a new message.
  */
 export const GetEntryResponseSchema: GenMessage<GetEntryResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 9);
+  messageDesc(file_arcdos_files_v1_files, 11);
 
 /**
  * @generated from message arcdos.files.v1.ListEntriesRequest
@@ -312,7 +360,7 @@ export type ListEntriesRequest = Message<"arcdos.files.v1.ListEntriesRequest"> &
  * Use `create(ListEntriesRequestSchema)` to create a new message.
  */
 export const ListEntriesRequestSchema: GenMessage<ListEntriesRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 10);
+  messageDesc(file_arcdos_files_v1_files, 12);
 
 /**
  * @generated from message arcdos.files.v1.ListEntriesResponse
@@ -344,7 +392,7 @@ export type ListEntriesResponse = Message<"arcdos.files.v1.ListEntriesResponse">
  * Use `create(ListEntriesResponseSchema)` to create a new message.
  */
 export const ListEntriesResponseSchema: GenMessage<ListEntriesResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 11);
+  messageDesc(file_arcdos_files_v1_files, 13);
 
 /**
  * @generated from message arcdos.files.v1.CreateDirectoryRequest
@@ -371,7 +419,7 @@ export type CreateDirectoryRequest = Message<"arcdos.files.v1.CreateDirectoryReq
  * Use `create(CreateDirectoryRequestSchema)` to create a new message.
  */
 export const CreateDirectoryRequestSchema: GenMessage<CreateDirectoryRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 12);
+  messageDesc(file_arcdos_files_v1_files, 14);
 
 /**
  * @generated from message arcdos.files.v1.CreateDirectoryResponse
@@ -388,7 +436,7 @@ export type CreateDirectoryResponse = Message<"arcdos.files.v1.CreateDirectoryRe
  * Use `create(CreateDirectoryResponseSchema)` to create a new message.
  */
 export const CreateDirectoryResponseSchema: GenMessage<CreateDirectoryResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 13);
+  messageDesc(file_arcdos_files_v1_files, 15);
 
 /**
  * MoveEntryRequest renames or moves an entry and merges matching directories.
@@ -432,7 +480,7 @@ export type MoveEntryRequest = Message<"arcdos.files.v1.MoveEntryRequest"> & {
  * Use `create(MoveEntryRequestSchema)` to create a new message.
  */
 export const MoveEntryRequestSchema: GenMessage<MoveEntryRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 14);
+  messageDesc(file_arcdos_files_v1_files, 16);
 
 /**
  * @generated from message arcdos.files.v1.MoveEntryResponse
@@ -449,7 +497,7 @@ export type MoveEntryResponse = Message<"arcdos.files.v1.MoveEntryResponse"> & {
  * Use `create(MoveEntryResponseSchema)` to create a new message.
  */
 export const MoveEntryResponseSchema: GenMessage<MoveEntryResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 15);
+  messageDesc(file_arcdos_files_v1_files, 17);
 
 /**
  * CopyEntryRequest creates a new copy of a file.
@@ -493,7 +541,7 @@ export type CopyEntryRequest = Message<"arcdos.files.v1.CopyEntryRequest"> & {
  * Use `create(CopyEntryRequestSchema)` to create a new message.
  */
 export const CopyEntryRequestSchema: GenMessage<CopyEntryRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 16);
+  messageDesc(file_arcdos_files_v1_files, 18);
 
 /**
  * @generated from message arcdos.files.v1.CopyEntryResponse
@@ -510,7 +558,7 @@ export type CopyEntryResponse = Message<"arcdos.files.v1.CopyEntryResponse"> & {
  * Use `create(CopyEntryResponseSchema)` to create a new message.
  */
 export const CopyEntryResponseSchema: GenMessage<CopyEntryResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 17);
+  messageDesc(file_arcdos_files_v1_files, 19);
 
 /**
  * @generated from message arcdos.files.v1.TrashEntryRequest
@@ -532,7 +580,7 @@ export type TrashEntryRequest = Message<"arcdos.files.v1.TrashEntryRequest"> & {
  * Use `create(TrashEntryRequestSchema)` to create a new message.
  */
 export const TrashEntryRequestSchema: GenMessage<TrashEntryRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 18);
+  messageDesc(file_arcdos_files_v1_files, 20);
 
 /**
  * @generated from message arcdos.files.v1.TrashEntryResponse
@@ -549,7 +597,7 @@ export type TrashEntryResponse = Message<"arcdos.files.v1.TrashEntryResponse"> &
  * Use `create(TrashEntryResponseSchema)` to create a new message.
  */
 export const TrashEntryResponseSchema: GenMessage<TrashEntryResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 19);
+  messageDesc(file_arcdos_files_v1_files, 21);
 
 /**
  * RestoreEntryRequest returns a trashed entry to its original parent and name.
@@ -578,7 +626,7 @@ export type RestoreEntryRequest = Message<"arcdos.files.v1.RestoreEntryRequest">
  * Use `create(RestoreEntryRequestSchema)` to create a new message.
  */
 export const RestoreEntryRequestSchema: GenMessage<RestoreEntryRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 20);
+  messageDesc(file_arcdos_files_v1_files, 22);
 
 /**
  * @generated from message arcdos.files.v1.RestoreEntryResponse
@@ -595,7 +643,7 @@ export type RestoreEntryResponse = Message<"arcdos.files.v1.RestoreEntryResponse
  * Use `create(RestoreEntryResponseSchema)` to create a new message.
  */
 export const RestoreEntryResponseSchema: GenMessage<RestoreEntryResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 21);
+  messageDesc(file_arcdos_files_v1_files, 23);
 
 /**
  * @generated from message arcdos.files.v1.ListTrashRequest
@@ -617,7 +665,7 @@ export type ListTrashRequest = Message<"arcdos.files.v1.ListTrashRequest"> & {
  * Use `create(ListTrashRequestSchema)` to create a new message.
  */
 export const ListTrashRequestSchema: GenMessage<ListTrashRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 22);
+  messageDesc(file_arcdos_files_v1_files, 24);
 
 /**
  * @generated from message arcdos.files.v1.ListTrashResponse
@@ -647,7 +695,7 @@ export type ListTrashResponse = Message<"arcdos.files.v1.ListTrashResponse"> & {
  * Use `create(ListTrashResponseSchema)` to create a new message.
  */
 export const ListTrashResponseSchema: GenMessage<ListTrashResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 23);
+  messageDesc(file_arcdos_files_v1_files, 25);
 
 /**
  * @generated from message arcdos.files.v1.Change
@@ -679,7 +727,7 @@ export type Change = Message<"arcdos.files.v1.Change"> & {
  * Use `create(ChangeSchema)` to create a new message.
  */
 export const ChangeSchema: GenMessage<Change> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 24);
+  messageDesc(file_arcdos_files_v1_files, 26);
 
 /**
  * @generated from message arcdos.files.v1.ListChangesRequest
@@ -703,7 +751,7 @@ export type ListChangesRequest = Message<"arcdos.files.v1.ListChangesRequest"> &
  * Use `create(ListChangesRequestSchema)` to create a new message.
  */
 export const ListChangesRequestSchema: GenMessage<ListChangesRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 25);
+  messageDesc(file_arcdos_files_v1_files, 27);
 
 /**
  * @generated from message arcdos.files.v1.ListChangesResponse
@@ -727,7 +775,7 @@ export type ListChangesResponse = Message<"arcdos.files.v1.ListChangesResponse">
  * Use `create(ListChangesResponseSchema)` to create a new message.
  */
 export const ListChangesResponseSchema: GenMessage<ListChangesResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 26);
+  messageDesc(file_arcdos_files_v1_files, 28);
 
 /**
  * @generated from message arcdos.files.v1.Upload
@@ -756,7 +804,7 @@ export type Upload = Message<"arcdos.files.v1.Upload"> & {
  * Use `create(UploadSchema)` to create a new message.
  */
 export const UploadSchema: GenMessage<Upload> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 27);
+  messageDesc(file_arcdos_files_v1_files, 29);
 
 /**
  * @generated from message arcdos.files.v1.BeginUploadRequest
@@ -800,7 +848,7 @@ export type BeginUploadRequest = Message<"arcdos.files.v1.BeginUploadRequest"> &
  * Use `create(BeginUploadRequestSchema)` to create a new message.
  */
 export const BeginUploadRequestSchema: GenMessage<BeginUploadRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 28);
+  messageDesc(file_arcdos_files_v1_files, 30);
 
 /**
  * @generated from message arcdos.files.v1.BeginUploadResponse
@@ -817,7 +865,7 @@ export type BeginUploadResponse = Message<"arcdos.files.v1.BeginUploadResponse">
  * Use `create(BeginUploadResponseSchema)` to create a new message.
  */
 export const BeginUploadResponseSchema: GenMessage<BeginUploadResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 29);
+  messageDesc(file_arcdos_files_v1_files, 31);
 
 /**
  * @generated from message arcdos.files.v1.GetUploadRequest
@@ -834,7 +882,7 @@ export type GetUploadRequest = Message<"arcdos.files.v1.GetUploadRequest"> & {
  * Use `create(GetUploadRequestSchema)` to create a new message.
  */
 export const GetUploadRequestSchema: GenMessage<GetUploadRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 30);
+  messageDesc(file_arcdos_files_v1_files, 32);
 
 /**
  * @generated from message arcdos.files.v1.GetUploadResponse
@@ -851,7 +899,7 @@ export type GetUploadResponse = Message<"arcdos.files.v1.GetUploadResponse"> & {
  * Use `create(GetUploadResponseSchema)` to create a new message.
  */
 export const GetUploadResponseSchema: GenMessage<GetUploadResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 31);
+  messageDesc(file_arcdos_files_v1_files, 33);
 
 /**
  * @generated from message arcdos.files.v1.CommitUploadRequest
@@ -882,7 +930,7 @@ export type CommitUploadRequest = Message<"arcdos.files.v1.CommitUploadRequest">
  * Use `create(CommitUploadRequestSchema)` to create a new message.
  */
 export const CommitUploadRequestSchema: GenMessage<CommitUploadRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 32);
+  messageDesc(file_arcdos_files_v1_files, 34);
 
 /**
  * @generated from message arcdos.files.v1.CommitUploadResponse
@@ -899,7 +947,7 @@ export type CommitUploadResponse = Message<"arcdos.files.v1.CommitUploadResponse
  * Use `create(CommitUploadResponseSchema)` to create a new message.
  */
 export const CommitUploadResponseSchema: GenMessage<CommitUploadResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 33);
+  messageDesc(file_arcdos_files_v1_files, 35);
 
 /**
  * @generated from message arcdos.files.v1.CancelUploadRequest
@@ -916,7 +964,7 @@ export type CancelUploadRequest = Message<"arcdos.files.v1.CancelUploadRequest">
  * Use `create(CancelUploadRequestSchema)` to create a new message.
  */
 export const CancelUploadRequestSchema: GenMessage<CancelUploadRequest> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 34);
+  messageDesc(file_arcdos_files_v1_files, 36);
 
 /**
  * @generated from message arcdos.files.v1.CancelUploadResponse
@@ -929,7 +977,7 @@ export type CancelUploadResponse = Message<"arcdos.files.v1.CancelUploadResponse
  * Use `create(CancelUploadResponseSchema)` to create a new message.
  */
 export const CancelUploadResponseSchema: GenMessage<CancelUploadResponse> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 35);
+  messageDesc(file_arcdos_files_v1_files, 37);
 
 /**
  * Attached to already_exists when the operation can replace the listed files.
@@ -949,7 +997,7 @@ export type ReplacementRequired = Message<"arcdos.files.v1.ReplacementRequired">
  * Use `create(ReplacementRequiredSchema)` to create a new message.
  */
 export const ReplacementRequiredSchema: GenMessage<ReplacementRequired> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 36);
+  messageDesc(file_arcdos_files_v1_files, 38);
 
 /**
  * @generated from message arcdos.files.v1.Replacement
@@ -971,7 +1019,7 @@ export type Replacement = Message<"arcdos.files.v1.Replacement"> & {
  * Use `create(ReplacementSchema)` to create a new message.
  */
 export const ReplacementSchema: GenMessage<Replacement> = /*@__PURE__*/
-  messageDesc(file_arcdos_files_v1_files, 37);
+  messageDesc(file_arcdos_files_v1_files, 39);
 
 /**
  * @generated from enum arcdos.files.v1.EntryKind
@@ -1047,6 +1095,11 @@ export enum ChangeKind {
    * @generated from enum value: CHANGE_KIND_REMOVED = 8;
    */
   REMOVED = 8,
+
+  /**
+   * @generated from enum value: CHANGE_KIND_VISIBILITY_CHANGED = 9;
+   */
+  VISIBILITY_CHANGED = 9,
 }
 
 /**
@@ -1133,6 +1186,14 @@ export const FileService: GenService<{
     input: typeof ListChangesRequestSchema;
     output: typeof ListChangesResponseSchema;
   },
+  /**
+   * @generated from rpc arcdos.files.v1.FileService.SetEntriesHidden
+   */
+  setEntriesHidden: {
+    methodKind: "unary";
+    input: typeof SetEntriesHiddenRequestSchema;
+    output: typeof SetEntriesHiddenResponseSchema;
+  },
 }> = /*@__PURE__*/
   serviceDesc(file_arcdos_files_v1_files, 0);
 
@@ -1178,7 +1239,7 @@ export const TransferService: GenService<{
   serviceDesc(file_arcdos_files_v1_files, 1);
 
 /**
- * WorkspaceService discovers configured storage and unlocks the private workspace.
+ * WorkspaceService discovers configured storage and manages the vault session.
  *
  * @generated from service arcdos.files.v1.WorkspaceService
  */

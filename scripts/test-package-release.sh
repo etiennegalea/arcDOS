@@ -234,6 +234,8 @@ class ReleaseBundleTests(unittest.TestCase):
             "ARCDOS_AI_MODEL_DIR=/srv/arcdos/models/minilm": "ARCDOS_AI_MODEL_DIR=/srv/synthetic/custom-models",
             "ARCDOS_AI_TOKEN_PATH=/etc/arcdos/ai-token": "ARCDOS_AI_TOKEN_PATH=/etc/synthetic/custom-token",
             "ARCDOS_HOST_PORT=8081": "ARCDOS_HOST_PORT=18081",
+            "ARCDOS_WORKSPACES_CONFIG_PATH=/etc/arcdos/workspaces.json": "ARCDOS_WORKSPACES_CONFIG_PATH=/etc/synthetic/workspaces.json",
+            "ARCDOS_WORKSPACE_PASSWORD_HASH_PATH=/etc/arcdos/workspace-password.hash": "ARCDOS_WORKSPACE_PASSWORD_HASH_PATH=/etc/synthetic/vault-password.hash",
         }
         for old, new in replacements.items():
             settings = settings.replace(old, new)
@@ -285,9 +287,12 @@ class ReleaseBundleTests(unittest.TestCase):
                         self.assertTrue(mounts["/run/arcdos-mfa-signing-key"]["read_only"])
                         self.assertTrue(mounts["/run/arcdos-mfa-edge-token"]["read_only"])
                     if name == "server" and "workspaces" in overlays:
+                        self.assertEqual(service["environment"]["ARCDOS_WORKSPACES_FILE"], "/run/arcdos-workspaces.json")
                         self.assertTrue(mounts["/run/arcdos-workspace-password.hash"]["read_only"])
                         self.assertTrue(mounts["/run/arcdos-workspaces.json"]["read_only"])
-                        self.assertEqual(mounts["/workspaces/secure"]["source"], "/srv/arcdos/secure")
+                        self.assertEqual(mounts["/run/arcdos-workspace-password.hash"]["source"], "/etc/synthetic/vault-password.hash")
+                        self.assertEqual(mounts["/run/arcdos-workspaces.json"]["source"], "/etc/synthetic/workspaces.json")
+                        self.assertNotIn("/workspaces/secure", mounts)
                     if name == "ai-worker":
                         self.assertEqual(mounts["/models"]["source"], "/srv/synthetic/custom-models")
 

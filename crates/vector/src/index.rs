@@ -46,6 +46,36 @@ impl ExactIndex {
             .get(&key)
             .map(|&position| self.vectors[position].1.as_slice())
     }
+
+    pub(crate) fn search_where(
+        &self,
+        query: &[f32],
+        limit: usize,
+        mut include: impl FnMut(u64) -> bool,
+    ) -> Result<Vec<Neighbor>> {
+        check_limit(limit)?;
+        let query = normalized(query, self.dimensions)?;
+        let mut best = BinaryHeap::with_capacity(limit);
+        for (key, vector) in self.vectors.iter().filter(|(key, _)| include(*key)) {
+            let similarity = vector.iter().zip(&query).map(|(a, b)| a * b).sum::<f32>();
+            let candidate = Ranked(Neighbor {
+                key: *key,
+                distance: 1.0 - similarity.clamp(-1.0, 1.0),
+            });
+            if best.len() < limit {
+                best.push(candidate);
+            } else if let Some(mut worst) = best.peek_mut()
+                && candidate < *worst
+            {
+                *worst = candidate;
+            }
+        }
+        Ok(best
+            .into_sorted_vec()
+            .into_iter()
+            .map(|ranked| ranked.0)
+            .collect())
+    }
 }
 
 impl VectorIndex for ExactIndex {
@@ -68,28 +98,7 @@ impl VectorIndex for ExactIndex {
     }
 
     fn search(&self, query: &[f32], limit: usize) -> Result<Vec<Neighbor>> {
-        check_limit(limit)?;
-        let query = normalized(query, self.dimensions)?;
-        let mut best = BinaryHeap::with_capacity(limit);
-        for (key, vector) in &self.vectors {
-            let similarity = vector.iter().zip(&query).map(|(a, b)| a * b).sum::<f32>();
-            let candidate = Ranked(Neighbor {
-                key: *key,
-                distance: 1.0 - similarity.clamp(-1.0, 1.0),
-            });
-            if best.len() < limit {
-                best.push(candidate);
-            } else if let Some(mut worst) = best.peek_mut()
-                && candidate < *worst
-            {
-                *worst = candidate;
-            }
-        }
-        Ok(best
-            .into_sorted_vec()
-            .into_iter()
-            .map(|ranked| ranked.0)
-            .collect())
+        self.search_where(query, limit, |_| true)
     }
 }
 

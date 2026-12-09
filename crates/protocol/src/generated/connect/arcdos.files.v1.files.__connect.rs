@@ -70,6 +70,14 @@ pub type OwnedListChangesRequestView = ::buffa::view::OwnedView<
 pub type OwnedListChangesResponseView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::ListChangesResponseView<'static>,
 >;
+///Shorthand for `OwnedView<SetEntriesHiddenRequestView<'static>>`.
+pub type OwnedSetEntriesHiddenRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenRequestView<'static>,
+>;
+///Shorthand for `OwnedView<SetEntriesHiddenResponseView<'static>>`.
+pub type OwnedSetEntriesHiddenResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenResponseView<'static>,
+>;
 ///Shorthand for `OwnedView<BeginUploadRequestView<'static>>`.
 pub type OwnedBeginUploadRequestView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::BeginUploadRequestView<'static>,
@@ -432,6 +440,40 @@ for ::buffa::view::OwnedView<
         )
     }
 }
+impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::SetEntriesHiddenResponse>
+for crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::SetEntriesHiddenResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
 impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::BeginUploadResponse>
 for crate::proto::arcdos::files::v1::__buffa::view::BeginUploadResponseView<'_> {
     fn encode(
@@ -726,6 +768,12 @@ pub const FILE_SERVICE_LIST_CHANGES_SPEC: ::connectrpc::Spec = ::connectrpc::Spe
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `SetEntriesHidden` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.files.v1.FileService/SetEntriesHidden",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// FileService manages metadata and mutations on the shared filesystem.
 ///
 /// # Implementing handlers
@@ -981,6 +1029,29 @@ pub trait FileService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::arcdos::files::v1::ListChangesResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the SetEntriesHidden RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn set_entries_hidden<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::files::v1::SetEntriesHiddenRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::files::v1::SetEntriesHiddenResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -1277,6 +1348,35 @@ impl<S: FileService> FileServiceExt for S {
                 },
             )
             .with_spec(FILE_SERVICE_LIST_CHANGES_SPEC)
+            .route_view(
+                FILE_SERVICE_SERVICE_NAME,
+                "SetEntriesHidden",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::files::v1::SetEntriesHiddenRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.set_entries_hidden(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::files::v1::SetEntriesHiddenResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC)
     }
 }
 /// Type-inference marker used by [`Router::add_service`](::connectrpc::Router::add_service).
@@ -1383,6 +1483,12 @@ impl<T: FileService> ::connectrpc::Dispatcher for FileServiceServer<T> {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(FILE_SERVICE_LIST_CHANGES_SPEC),
+                )
+            }
+            "SetEntriesHidden" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC),
                 )
             }
             _ => None,
@@ -1595,6 +1701,28 @@ impl<T: FileService> ::connectrpc::Dispatcher for FileServiceServer<T> {
                         .await?
                         .encode::<
                             crate::proto::arcdos::files::v1::ListChangesResponse,
+                        >(format)
+                })
+            }
+            "SetEntriesHidden" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::files::v1::SetEntriesHiddenRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::files::v1::SetEntriesHiddenRequest,
+                    >::from_parts(&req, &body);
+                    svc.set_entries_hidden(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::files::v1::SetEntriesHiddenResponse,
                         >(format)
                 })
             }
@@ -2125,6 +2253,51 @@ where
                 &self.transport,
                 &self.config,
                 FILE_SERVICE_LIST_CHANGES_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the SetEntriesHidden RPC. Sends a request to /arcdos.files.v1.FileService/SetEntriesHidden.
+    pub async fn set_entries_hidden(
+        &self,
+        request: crate::proto::arcdos::files::v1::SetEntriesHiddenRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.set_entries_hidden_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the SetEntriesHidden RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn set_entries_hidden_with_options(
+        &self,
+        request: crate::proto::arcdos::files::v1::SetEntriesHiddenRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC
                     .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,
@@ -2959,7 +3132,7 @@ pub const WORKSPACE_SERVICE_LOCK_WORKSPACE_SPEC: ::connectrpc::Spec = ::connectr
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
-/// WorkspaceService discovers configured storage and unlocks the private workspace.
+/// WorkspaceService discovers configured storage and manages the vault session.
 ///
 /// # Implementing handlers
 ///

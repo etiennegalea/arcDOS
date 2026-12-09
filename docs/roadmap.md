@@ -27,7 +27,7 @@ Exit when the essential operations pass backend-only tests for symlink races, Un
 - [x] Use `/files` as the landing page, named file and folder routes, and `/status/` for health information.
 - [x] Provide file/folder details in a right drawer, background drag selection, and exact folder totals with selected counts.
 - [x] Expose the rubbish bin with restore and restart-safe automatic cleanup after 30 days.
-- [x] Add explicitly configured local workspaces, password-protected private storage, and per-filesystem usage indicators. Cloud provider connections are deferred at the user's request.
+- [x] Add configured local workspaces, a password-protected vault that hides items in place, and per-filesystem usage indicators. Cloud provider connections are deferred at the user's request.
 
 - Build accessible responsive browsing, breadcrumbs and history, sorting, filtering, multi-selection, keyboard actions, and drag-and-drop.
 - Add upload progress, file previews, recent files, favorites, and trash management.

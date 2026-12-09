@@ -36,232 +36,290 @@ async fn request(
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
+const WORKSPACES: &str = "/arcdos.files.v1.WorkspaceService";
+const FILES: &str = "/arcdos.files.v1.FileService";
+const TRANSFERS: &str = "/arcdos.files.v1.TransferService";
+
 #[tokio::test]
-async fn secure_workspace_is_hidden_isolated_and_revoked_across_all_data_routes() {
+async fn vault_hides_items_in_place_and_guards_metadata_and_transfers() {
     let root = tempdir().unwrap();
-    let public = root.path().join("public");
-    let secure = root.path().join("private");
-    let extra = root.path().join("archive");
-    for path in [&public, &secure, &extra] {
-        fs::create_dir(path).unwrap();
-    }
-    fs::create_dir(secure.join("files")).unwrap();
+    let drive = root.path().join("drive");
+    let archive = root.path().join("archive");
+    let legacy = root.path().join("legacy");
+    fs::create_dir_all(drive.join("files/private")).unwrap();
+    fs::create_dir_all(legacy.join("files")).unwrap();
+    fs::create_dir(&archive).unwrap();
+    fs::write(drive.join("files/private/existing.txt"), b"vault fixture").unwrap();
+    fs::write(drive.join("files/public.txt"), b"public fixture").unwrap();
+    fs::write(legacy.join("files/legacy.txt"), b"legacy fixture").unwrap();
+    let hash = root.path().join("password.hash");
+    let password = "synthetic-password-for-tests";
     fs::write(
-        secure.join("files/private-needle.txt"),
-        "confidential vault needle",
+        &hash,
+        arcdos_server::hash_workspace_password(password).unwrap(),
     )
     .unwrap();
-    let secret = root.path().join("password.hash");
-    fs::write(
-        &secret,
-        arcdos_server::hash_workspace_password("synthetic-password-for-tests").unwrap(),
+    fs::set_permissions(&hash, fs::Permissions::from_mode(0o600)).unwrap();
+    let app = arcdos_server::app_without_auth_with_workspaces(
+        &root.path().join("web"),
+        &drive,
+        WorkspaceConfig {
+            password_hash_file: Some(hash),
+            workspaces: vec![
+                WorkspaceMount {
+                    name: "Archive".into(),
+                    data_dir: archive,
+                    secure: false,
+                },
+                WorkspaceMount {
+                    name: "Former vault".into(),
+                    data_dir: legacy,
+                    secure: true,
+                },
+            ],
+        },
     )
     .unwrap();
-    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
-    let config = WorkspaceConfig {
-        password_hash_file: Some(secret),
-        workspaces: vec![
-            WorkspaceMount {
-                name: "Archive".into(),
-                data_dir: extra,
-                secure: false,
-            },
-            WorkspaceMount {
-                name: "Private family files".into(),
-                data_dir: secure,
-                secure: true,
-            },
-        ],
+    let call = |service: &str, method: &str, body, token| {
+        let path = format!("{service}/{method}");
+        let app = &app;
+        async move { request(app, &path, body, token).await }
     };
-    let app =
-        arcdos_server::app_without_auth_with_workspaces(&root.path().join("web"), &public, config)
-            .unwrap();
-    let list_path = "/arcdos.files.v1.WorkspaceService/ListWorkspaces";
-    let (status, locked) = request(&app, list_path, json!({}), None).await;
+
+    let (status, workspaces) = call(WORKSPACES, "ListWorkspaces", json!({}), None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(locked["workspaces"].as_array().unwrap().len(), 2);
-    assert_eq!(locked["secureWorkspaceEnabled"], true);
-    assert!(!locked.to_string().contains("Private family files"));
-    assert!(!locked.to_string().contains("private-needle"));
-    for workspace in locked["workspaces"].as_array().unwrap() {
+    let list = workspaces["workspaces"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[1]["name"], "Archive");
+    assert_eq!(workspaces["secureWorkspaceEnabled"], true);
+    for workspace in list {
         assert_eq!(workspace["capacityAvailable"], true);
         let total: u64 = workspace["totalBytes"].as_str().unwrap().parse().unwrap();
         let used: u64 = workspace["usedBytes"].as_str().unwrap().parse().unwrap();
         assert!(total > 0 && used <= total);
     }
+    assert_eq!(list[0]["storageId"], list[1]["storageId"]);
     assert_eq!(
-        locked["workspaces"][0]["storageId"],
-        locked["workspaces"][1]["storageId"]
+        call(
+            WORKSPACES,
+            "UnlockWorkspace",
+            json!({"password":"wrong"}),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
     );
-    let (status, _) = request(
-        &app,
-        "/arcdos.files.v1.WorkspaceService/UnlockWorkspace",
-        json!({"password":"wrong"}),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, unlocked) = request(
-        &app,
-        "/arcdos.files.v1.WorkspaceService/UnlockWorkspace",
-        json!({"password":"synthetic-password-for-tests"}),
+    let (status, unlocked) = call(
+        WORKSPACES,
+        "UnlockWorkspace",
+        json!({"password":password}),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let id = unlocked["workspace"]["workspaceId"].as_str().unwrap();
+    assert!(unlocked.get("workspace").is_none());
     let token = unlocked["sessionToken"].as_str().unwrap();
+    let authorized = Some(token);
     assert_eq!(token.len(), 64);
-    let prefix = format!("/_workspaces/{id}");
-    let (status, page) = request(
-        &app,
-        &format!("{prefix}/arcdos.files.v1.FileService/ListEntries"),
-        json!({}),
-        Some(token),
+    let (_, discovered) = call(
+        WORKSPACES,
+        "ListWorkspaces",
+        json!({"secureSessionToken":token}),
+        authorized,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(page["entries"][0]["name"], "private-needle.txt");
-    let file_id = page["entries"][0]["entryId"].as_str().unwrap();
-    let (status, _) = request(
-        &app,
-        "/arcdos.files.v1.FileService/GetEntry",
-        json!({"entryId":file_id}),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (_, public_search) = request(
-        &app,
-        "/arcdos.search.v1.SearchService/SearchFiles",
-        json!({"query":"private-needle"}),
-        None,
-    )
-    .await;
-    assert!(public_search["hits"].as_array().is_none_or(Vec::is_empty));
-    let (_, public_changes) = request(
-        &app,
-        "/arcdos.files.v1.FileService/ListChanges",
-        json!({}),
-        None,
-    )
-    .await;
-    assert!(!public_changes.to_string().contains(file_id));
-    let (_, visible) = request(&app, list_path, json!({"secureSessionToken":token}), None).await;
-    assert_eq!(visible["workspaces"].as_array().unwrap().len(), 3);
-    let (_, still_locked) = request(&app, list_path, json!({}), None).await;
-    assert_eq!(still_locked["workspaces"].as_array().unwrap().len(), 2);
+    assert_eq!(workspaces, discovered);
 
-    for (service, method) in [
-        ("arcdos.files.v1.FileService", "GetEntry"),
-        ("arcdos.files.v1.FileService", "ListEntries"),
-        ("arcdos.files.v1.FileService", "CreateDirectory"),
-        ("arcdos.files.v1.FileService", "CopyEntry"),
-        ("arcdos.files.v1.FileService", "MoveEntry"),
-        ("arcdos.files.v1.FileService", "TrashEntry"),
-        ("arcdos.files.v1.FileService", "RestoreEntry"),
-        ("arcdos.files.v1.FileService", "ListTrash"),
-        ("arcdos.files.v1.FileService", "ListChanges"),
-        ("arcdos.files.v1.TransferService", "BeginUpload"),
-        ("arcdos.files.v1.TransferService", "GetUpload"),
-        ("arcdos.files.v1.TransferService", "CommitUpload"),
-        ("arcdos.files.v1.TransferService", "CancelUpload"),
-        ("arcdos.search.v1.SearchService", "SearchFiles"),
-        ("arcdos.search.v1.SearchService", "GetIndexingStatus"),
-        ("arcdos.search.v1.SearchService", "SetTags"),
+    let (_, folder) = call(FILES, "GetEntry", json!({"path":["private"]}), None).await;
+    let folder_id = folder["entry"]["entryId"].as_str().unwrap();
+    let folder_revision = folder["entry"]["revision"].as_str().unwrap();
+    let (_, existing) = call(
+        FILES,
+        "GetEntry",
+        json!({"path":["private","existing.txt"]}),
+        None,
+    )
+    .await;
+    let existing = existing["entry"]["entryId"].as_str().unwrap();
+    let hide = json!({"entryIds":[folder_id],"hidden":true});
+    assert_eq!(
+        call(FILES, "SetEntriesHidden", hide.clone(), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(FILES, "SetEntriesHidden", hide, authorized).await.0,
+        StatusCode::OK
+    );
+    let (_, locked_page) = call(FILES, "ListEntries", json!({"pageSize":1}), None).await;
+    assert_eq!(locked_page["totalEntries"], "1");
+    assert_eq!(locked_page["entries"][0]["name"], "public.txt");
+    let (_, open_page) = call(FILES, "ListEntries", json!({}), authorized).await;
+    assert_eq!(open_page["totalEntries"], "2");
+    assert_eq!(open_page["entries"][0]["hidden"], true);
+
+    for body in [
+        json!({"entryId":existing}),
+        json!({"path":["private","existing.txt"]}),
     ] {
-        let (status, response) = request(
-            &app,
-            &format!("{prefix}/{service}/{method}"),
-            json!({}),
-            None,
-        )
-        .await;
         assert_eq!(
-            status,
-            StatusCode::UNAUTHORIZED,
-            "{service}/{method}: {response}"
+            call(FILES, "GetEntry", body, None).await.0,
+            StatusCode::NOT_FOUND
         );
-        assert!(!response.to_string().contains("private-needle"));
     }
-    let content = format!("{prefix}/api/files/v1/{file_id}/content");
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("PATCH")
-                .uri(format!("{prefix}/api/files/v1/uploads/unknown"))
-                .header("x-arcdos-request", "1")
-                .body(Body::empty())
-                .unwrap(),
+    let (_, changes) = call(FILES, "ListChanges", json!({}), None).await;
+    assert!(!changes.to_string().contains(existing));
+    assert!(!changes.to_string().contains(folder_id));
+
+    let begin = json!({
+        "parentId": folder_id,
+        "name": "upload.txt",
+        "expectedParentRevision": folder_revision,
+        "sizeBytes": "5",
+        "sha256": "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ="
+    });
+    assert_eq!(
+        call(TRANSFERS, "BeginUpload", begin.clone(), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, upload) = call(TRANSFERS, "BeginUpload", begin, authorized).await;
+    assert_eq!(status, StatusCode::OK, "{upload}");
+    let upload_id = upload["upload"]["uploadId"].as_str().unwrap();
+    for method in ["GetUpload", "CancelUpload", "CommitUpload"] {
+        assert_eq!(
+            call(TRANSFERS, method, json!({"uploadId":upload_id}), None)
+                .await
+                .0,
+            StatusCode::NOT_FOUND,
+            "{method}"
+        );
+    }
+    let chunk = || {
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/files/v1/uploads/{upload_id}"))
+            .header("x-arcdos-request", "1")
+            .header("content-length", "5")
+            .header("upload-offset", "0")
+    };
+    let patch = |req| app.clone().oneshot(req);
+    assert_eq!(
+        patch(chunk().body(Body::from("hello")).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND,
+    );
+    assert_eq!(
+        patch(
+            chunk()
+                .header("x-arcdos-workspace-token", token)
+                .body(Body::from("hello"))
+                .unwrap()
         )
         .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("GET")
-                .uri(&content)
-                .header("x-arcdos-workspace-token", token)
-                .header("x-arcdos-workspace-token", token)
-                .body(Body::empty())
-                .unwrap(),
+        .unwrap()
+        .status(),
+        StatusCode::NO_CONTENT,
+    );
+    let (status, upload) = call(
+        TRANSFERS,
+        "CommitUpload",
+        json!({"uploadId":upload_id}),
+        authorized,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{upload}");
+    assert_eq!(upload["entry"]["hidden"], true);
+    assert_eq!(
+        call(
+            TRANSFERS,
+            "CommitUpload",
+            json!({"uploadId":upload_id}),
+            None
         )
         .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, drive_root) = call(FILES, "GetEntry", json!({}), None).await;
+    let (status, moved) = call(
+        FILES,
+        "MoveEntry",
+        json!({
+            "entryId":upload["entry"]["entryId"],
+            "expectedRevision":upload["entry"]["revision"],
+            "destinationParentId":drive_root["entry"]["entryId"],
+            "expectedParentRevision":drive_root["entry"]["revision"],
+            "name":"upload.txt"
+        }),
+        authorized,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_ne!(moved["entry"]["hidden"], true);
+    assert_eq!(
+        call(FILES, "GetEntry", json!({"path":["upload.txt"]}), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    let content = |method: &str| {
+        Request::builder()
+            .method(method)
+            .uri(format!("/api/files/v1/{existing}/content"))
+    };
     for method in ["GET", "HEAD"] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(method)
-                    .uri(&content)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+        let response = patch(content(method).body(Body::empty()).unwrap())
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(&content)
-                .header("x-arcdos-workspace-token", token)
-                .body(Body::empty())
-                .unwrap(),
-        )
+    let download = || content("GET").header("x-arcdos-workspace-token", token);
+    let response = patch(
+        download()
+            .header("x-arcdos-workspace-token", token)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = patch(download().body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         &to_bytes(response.into_body(), 1024).await.unwrap()[..],
-        b"confidential vault needle"
+        b"vault fixture"
     );
-    let (status, _) = request(
-        &app,
-        "/arcdos.files.v1.WorkspaceService/LockWorkspace",
+    let opened = patch(download().body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let (status, _) = call(
+        WORKSPACES,
+        "LockWorkspace",
         json!({"sessionToken":token}),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _) = request(
-        &app,
-        &format!("{prefix}/arcdos.files.v1.FileService/ListEntries"),
-        json!({}),
-        Some(token),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(to_bytes(opened.into_body(), 1024).await.is_err());
+    let response = patch(download().body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        call(FILES, "ListEntries", json!({}), authorized).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (_, locked_again) = call(FILES, "ListEntries", json!({}), None).await;
+    assert_eq!(locked_again["totalEntries"], "2");
 }
 
 #[test]
-fn rejects_overlapping_roots_missing_passwords_and_weak_or_unbounded_hashes() {
+fn rejects_overlapping_roots_and_weak_or_unbounded_passwords() {
     let root = tempdir().unwrap();
     let public = root.path().join("public");
     fs::create_dir(&public).unwrap();
@@ -286,7 +344,7 @@ fn rejects_overlapping_roots_missing_passwords_and_weak_or_unbounded_hashes() {
 }
 
 #[test]
-fn rejects_missing_hash_insecure_hash_permissions_and_hashes_inside_storage() {
+fn rejects_insecure_hash_permissions_and_hashes_inside_storage() {
     let root = tempdir().unwrap();
     let public = root.path().join("public");
     let private = root.path().join("private");
@@ -302,9 +360,6 @@ fn rejects_missing_hash_insecure_hash_permissions_and_hashes_inside_storage() {
         }],
     };
     let web = root.path().join("web");
-    assert!(
-        arcdos_server::app_without_auth_with_workspaces(&web, &public, config.clone()).is_err()
-    );
     let hash =
         arcdos_server::hash_workspace_password("synthetic-password-for-permissions").unwrap();
     let path = root.path().join("password.hash");

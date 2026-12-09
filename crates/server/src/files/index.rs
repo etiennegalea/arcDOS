@@ -13,7 +13,7 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use super::{
     Error, Result,
-    catalog::{Area, Location},
+    catalog::{Area, Location, VISIBLE_ENTRY},
     extract_client::{self, ExtractClient, Passage},
     store::revision,
 };
@@ -335,11 +335,11 @@ impl Document {
 
 pub(super) fn schedule_extraction(conn: &Connection) -> Result<()> {
     conn.execute(
-        "INSERT INTO index_jobs (entry_id)
+        &format!("INSERT INTO index_jobs (entry_id)
          SELECT e.id FROM entries e JOIN search_state s ON s.entry_id=e.id
-         WHERE e.area=0 AND (s.extraction_version IS NULL OR s.extraction_version<>?1)
+         WHERE e.area=0 AND ({VISIBLE_ENTRY}) AND (s.extraction_version IS NULL OR s.extraction_version<>?1)
            AND (lower(e.path) GLOB '*.pdf' OR lower(e.path) GLOB '*.docx' OR lower(e.path) GLOB '*.xlsx')
-         ON CONFLICT(entry_id) DO NOTHING",
+         ON CONFLICT(entry_id) DO NOTHING"),
         [extract_client::VERSION],
     )?;
     Ok(())
@@ -440,18 +440,20 @@ pub(super) fn jobs(conn: &Connection, limit: usize) -> Result<Vec<Job>> {
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-pub(super) fn progress(conn: &Connection) -> Result<(u64, u64, bool)> {
-    let (total, pending, ready): (i64, i64, i64) = conn.query_row(
+pub(super) fn progress(conn: &Connection, vault_unlocked: bool) -> Result<(u64, u64, bool)> {
+    let sql = format!(
         "SELECT count(*), coalesce(sum(j.entry_id IS NOT NULL OR
                 s.indexed_revision IS NULL OR s.indexed_revision<>s.revision OR
                 s.indexed_path IS NULL OR s.indexed_path<>e.path), 0),
                 coalesce(sum(j.entry_id IS NOT NULL AND j.ready_at<=?1), 0)
          FROM search_state s JOIN entries e ON e.id=s.entry_id
          LEFT JOIN index_jobs j ON j.entry_id=s.entry_id
-         WHERE e.area=0 AND e.path<>''",
-        [now()],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+         WHERE e.area=0 AND e.path<>'' AND (?2 OR {VISIBLE_ENTRY})"
+    );
+    let (total, pending, ready): (i64, i64, i64) =
+        conn.query_row(&sql, params![now(), vault_unlocked], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
     Ok((total as u64, pending as u64, pending > 0 && ready == 0))
 }
 
@@ -580,6 +582,7 @@ pub(super) fn candidates(
     expression: &str,
     filters: &SearchFilter,
     count: usize,
+    vault_unlocked: bool,
 ) -> Result<Vec<Job>> {
     if expression.is_empty() && filters.is_empty() {
         return Ok(Vec::new());
@@ -601,6 +604,7 @@ pub(super) fn candidates(
     let sql = format!(
         "SELECT e.id, e.path, s.revision FROM {source}
          WHERE e.area=0 {keyword}
+           AND (?9 OR {VISIBLE_ENTRY})
            AND (?3='' OR instr(e.path, ?3)=1)
            AND (?4 IS NULL OR s.entry_kind=?4)
            AND (?5='[]' OR s.extension IN (SELECT value FROM json_each(?5)))
@@ -625,7 +629,8 @@ pub(super) fn candidates(
                 extensions,
                 tags,
                 filters.modified_from,
-                filters.modified_before
+                filters.modified_before,
+                vault_unlocked,
             ],
             |row| {
                 Ok(Job {

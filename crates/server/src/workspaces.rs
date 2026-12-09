@@ -14,13 +14,9 @@ use argon2::{
     Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version,
     password_hash::SaltString,
 };
-use axum::{
-    Router,
-    body::Body,
-    extract::{Request, State},
-    middleware::{self, Next},
-    response::Response as HttpResponse,
-};
+#[cfg(test)]
+use axum::body::Body;
+use axum::{Router, http::HeaderMap};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use connectrpc::{ConnectError, Limits, RequestContext, Response, ServiceRequest, ServiceResult};
 use serde::Deserialize;
@@ -31,7 +27,7 @@ use uuid::Uuid;
 use crate::{BoxError, auth, files};
 
 const SESSION_SECONDS: u32 = 900;
-const SESSION_HEADER: &str = "x-arcdos-workspace-token";
+pub(super) const SESSION_HEADER: &str = "x-arcdos-workspace-token";
 
 /// Administrator-owned configuration, stored outside every exposed storage root.
 #[derive(Clone, Default, Deserialize)]
@@ -83,19 +79,26 @@ impl WorkspaceConfig {
         if self.workspaces.len() > 15
             || self.workspaces.iter().filter(|mount| mount.secure).count() > 1
         {
-            return Err(invalid(
-                "configure at most 15 additional workspaces and one secure workspace",
-            ));
+            return Err(invalid("too many workspace mounts"));
         }
         let mut roots = vec![data.canonicalize()?];
-        for mount in &self.workspaces {
+        // Normal mounts come first so the router can use these validated paths.
+        for mount in self
+            .workspaces
+            .iter()
+            .filter(|mount| !mount.secure)
+            .chain(self.workspaces.iter().filter(|mount| mount.secure))
+        {
             if mount.name.trim().is_empty()
                 || mount.name.len() > 100
                 || mount.name.chars().any(char::is_control)
             {
                 return Err(invalid("workspace name is invalid"));
             }
-            let path = mount.data_dir.canonicalize()?;
+            let path = match mount.data_dir.canonicalize() {
+                Err(error) if mount.secure && error.kind() == io::ErrorKind::NotFound => continue,
+                result => result?,
+            };
             if roots
                 .iter()
                 .any(|root| path.starts_with(root) || root.starts_with(&path))
@@ -106,9 +109,6 @@ impl WorkspaceConfig {
             }
             roots.push(path);
         }
-        if self.password_hash_file.is_some() != self.workspaces.iter().any(|mount| mount.secure) {
-            return Err(invalid("a secure workspace requires a password hash file"));
-        }
         Ok(roots)
     }
 }
@@ -116,7 +116,6 @@ impl WorkspaceConfig {
 struct Workspace {
     id: String,
     name: String,
-    secure: bool,
     default: bool,
     storage: Arc<Root>,
 }
@@ -127,7 +126,6 @@ impl Workspace {
         pb::Workspace {
             workspace_id: self.id.clone(),
             name: self.name.clone(),
-            secure: self.secure,
             default_workspace: self.default,
             storage_id: usage
                 .map(|usage| {
@@ -143,7 +141,7 @@ impl Workspace {
     }
 }
 
-struct Gate {
+pub(super) struct Gate {
     hash: Arc<str>,
     sessions: Mutex<HashMap<[u8; 32], Instant>>,
     attempts: Mutex<(Instant, usize)>,
@@ -173,7 +171,7 @@ impl Gate {
         })
     }
 
-    fn valid(&self, token: &str) -> bool {
+    pub(super) fn valid(&self, token: &str) -> bool {
         if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return false;
         }
@@ -192,7 +190,7 @@ impl Gate {
             let mut attempts = self
                 .attempts
                 .lock()
-                .map_err(|_| ConnectError::internal("workspace unavailable"))?;
+                .map_err(|_| ConnectError::internal("vault unavailable"))?;
             if attempts.0.elapsed() >= Duration::from_secs(60) {
                 *attempts = (Instant::now(), 0);
             }
@@ -213,17 +211,15 @@ impl Gate {
                 .is_ok_and(|hash| argon().verify_password(password.as_bytes(), &hash).is_ok())
         })
         .await
-        .map_err(|_| ConnectError::internal("workspace unavailable"))?;
+        .map_err(|_| ConnectError::internal("vault unavailable"))?;
         if !verified {
-            return Err(ConnectError::permission_denied(
-                "Incorrect workspace password",
-            ));
+            return Err(ConnectError::permission_denied("Incorrect vault password"));
         }
         let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let mut sessions = self
             .sessions
             .lock()
-            .map_err(|_| ConnectError::internal("workspace unavailable"))?;
+            .map_err(|_| ConnectError::internal("vault unavailable"))?;
         sessions.retain(|_, expiry| *expiry > Instant::now());
         if sessions.len() >= 128 {
             return Err(ConnectError::resource_exhausted(
@@ -246,6 +242,11 @@ impl Gate {
 
 fn token_key(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
+}
+pub(super) fn vault_token(headers: &HeaderMap) -> Option<&str> {
+    let mut tokens = headers.get_all(SESSION_HEADER).iter();
+    let token = tokens.next()?.to_str().ok()?;
+    (token.len() == 64 && tokens.next().is_none()).then_some(token)
 }
 fn invalid(message: &'static str) -> io::Error {
     io::Error::other(message)
@@ -310,33 +311,33 @@ pub(super) fn router(web: &Path, data: &Path, config: WorkspaceConfig) -> Result
         }
         None => None,
     };
-    let default = files::open_workspace(web, data, false)?;
+    let default = files::open_workspace(web, &roots[0], gate.clone())?;
     let mut routes = default.router;
     let mut workspaces = vec![Workspace {
         id: default.id,
         name: "My files".into(),
-        secure: false,
         default: true,
         storage: default.storage,
     }];
-    for (index, mount) in config.workspaces.into_iter().enumerate() {
-        let opened = files::open_workspace(web, &roots[index + 1], mount.secure)?;
+    if config.workspaces.iter().any(|mount| mount.secure) {
+        tracing::warn!(
+            "Legacy vault storage is no longer served. See docs/deployment/workspaces.md for migration"
+        );
+    }
+    for (index, mount) in config
+        .workspaces
+        .into_iter()
+        .filter(|mount| !mount.secure)
+        .enumerate()
+    {
+        let opened = files::open_workspace(web, &roots[index + 1], gate.clone())?;
         if workspaces.iter().any(|workspace| workspace.id == opened.id) {
             return Err(invalid("workspace catalogs must have distinct root identities").into());
         }
-        let files = if mount.secure {
-            opened.router.route_layer(middleware::from_fn_with_state(
-                gate.clone().expect("validated secure workspace"),
-                protect,
-            ))
-        } else {
-            opened.router
-        };
-        routes = routes.nest(&format!("/_workspaces/{}", opened.id), files);
+        routes = routes.nest(&format!("/_workspaces/{}", opened.id), opened.router);
         workspaces.push(Workspace {
             id: opened.id,
             name: mount.name,
-            secure: mount.secure,
             default: false,
             storage: opened.storage,
         });
@@ -363,38 +364,15 @@ pub(super) fn router(web: &Path, data: &Path, config: WorkspaceConfig) -> Result
     }))
 }
 
-async fn protect(State(gate): State<Arc<Gate>>, request: Request, next: Next) -> HttpResponse {
-    let mut tokens = request.headers().get_all(SESSION_HEADER).iter();
-    let token = tokens.next().and_then(|value| value.to_str().ok());
-    if token.is_some_and(|token| gate.valid(token)) && tokens.next().is_none() {
-        next.run(request).await
-    } else {
-        ConnectError::unauthenticated("Secure workspace is locked")
-            .into_http_response(request.headers())
-            .map(Body::new)
-    }
-}
-
 #[allow(refining_impl_trait)]
 impl service::WorkspaceService for Registry {
     async fn list_workspaces(
         &self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, pb::ListWorkspacesRequest>,
+        _request: ServiceRequest<'_, pb::ListWorkspacesRequest>,
     ) -> ServiceResult<pb::ListWorkspacesResponse> {
         Response::ok(pb::ListWorkspacesResponse {
-            workspaces: self
-                .workspaces
-                .iter()
-                .filter(|space| {
-                    !space.secure
-                        || self
-                            .gate
-                            .as_ref()
-                            .is_some_and(|gate| gate.valid(request.secure_session_token))
-                })
-                .map(Workspace::message)
-                .collect(),
+            workspaces: self.workspaces.iter().map(Workspace::message).collect(),
             secure_workspace_enabled: self.gate.is_some(),
             ..Default::default()
         })
@@ -407,15 +385,9 @@ impl service::WorkspaceService for Registry {
         let gate = self
             .gate
             .as_ref()
-            .ok_or_else(|| ConnectError::not_found("secure workspace is not configured"))?;
+            .ok_or_else(|| ConnectError::not_found("vault is not configured"))?;
         let token = gate.unlock(request.password.to_owned()).await?;
         Response::ok(pb::UnlockWorkspaceResponse {
-            workspace: self
-                .workspaces
-                .iter()
-                .find(|space| space.secure)
-                .map(Workspace::message)
-                .into(),
             session_token: token,
             expires_in_seconds: SESSION_SECONDS,
             ..Default::default()

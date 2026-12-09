@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{PermissionsExt, symlink},
     path::PathBuf,
     time::{Duration, UNIX_EPOCH},
 };
@@ -53,11 +53,25 @@ impl Fixture {
 }
 
 async fn rpc(app: &Router, path: &str, payload: Value, token: Option<&str>) -> (StatusCode, Value) {
+    rpc_with_vault(app, path, payload, token, None).await
+}
+
+async fn rpc_with_vault(
+    app: &Router,
+    path: &str,
+    payload: Value,
+    token: Option<&str>,
+    vault: Option<&str>,
+) -> (StatusCode, Value) {
     let mut request = Request::post(path)
         .header(header::CONTENT_TYPE, "application/json")
-        .header("connect-protocol-version", "1");
+        .header("connect-protocol-version", "1")
+        .header("x-arcdos-request", "1");
     if let Some(token) = token {
         request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(vault) = vault {
+        request = request.header("x-arcdos-workspace-token", vault);
     }
     let response = app
         .clone()
@@ -104,6 +118,106 @@ async fn wait_for_hits(app: &Router, query: &str, count: usize) -> Value {
     })
     .await
     .unwrap_or_else(|_| panic!("search did not return {count} hits for {query:?}"))
+}
+
+#[tokio::test]
+async fn locked_vault_filters_search_maps_photos_counts_and_metadata_writes() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.files.join("private")).unwrap();
+    fs::write(
+        fixture.files.join("private/vaultneedle-private.jpg"),
+        "private",
+    )
+    .unwrap();
+    fs::write(fixture.files.join("vaultneedle-public.jpg"), "public").unwrap();
+    let password = "synthetic-vault-password-for-search-tests";
+    let hash_file = fixture.root.path().join("vault.hash");
+    fs::write(
+        &hash_file,
+        arcdos_server::hash_workspace_password(password).unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(&hash_file, fs::Permissions::from_mode(0o600)).unwrap();
+    let app = arcdos_server::app_without_auth_with_workspaces(
+        &fixture.root.path().join("web"),
+        &fixture.data,
+        arcdos_server::WorkspaceConfig {
+            password_hash_file: Some(hash_file),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let initial = wait_for_hits(&app, "vaultneedle", 2).await;
+    let private = hits(&initial)
+        .iter()
+        .find(|hit| hit["entry"]["name"] == "vaultneedle-private.jpg")
+        .unwrap();
+    let folder_id = &private["entry"]["parentId"];
+
+    let unlock = "/arcdos.files.v1.WorkspaceService/UnlockWorkspace";
+    let hide = "/arcdos.files.v1.FileService/SetEntriesHidden";
+    let lock = "/arcdos.files.v1.WorkspaceService/LockWorkspace";
+    let session = ok(&app, unlock, json!({"password": password})).await;
+    let vault = session["sessionToken"].as_str().unwrap();
+    let (status, response) = rpc_with_vault(
+        &app,
+        hide,
+        json!({"entryIds": [folder_id], "hidden": true}),
+        None,
+        Some(vault),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+
+    let locked = ok(&app, SEARCH, json!({"query": "vaultneedle", "limit": 1})).await;
+    assert_eq!(hits(&locked).len(), 1);
+    assert_eq!(hits(&locked)[0]["entry"]["name"], "vaultneedle-public.jpg");
+    assert_ne!(locked["hasMore"], true);
+    let scoped = json!({"query": "vaultneedle", "filters": {"folderId": folder_id}});
+    let (status, _) = rpc(&app, SEARCH, scoped.clone(), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, unlocked) = rpc_with_vault(&app, SEARCH, scoped, None, Some(vault)).await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    assert_eq!(hits(&unlocked).len(), 1);
+    assert_eq!(hits(&unlocked)[0]["entry"]["hidden"], true);
+
+    for photos_only in [false, true] {
+        let request = json!({"photosOnly": photos_only});
+        let public_map = ok(&app, VECTOR_FILES, request.clone()).await;
+        let files = public_map["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["entry"]["name"], "vaultneedle-public.jpg");
+        let (status, private_map) =
+            rpc_with_vault(&app, VECTOR_FILES, request, None, Some(vault)).await;
+        assert_eq!(status, StatusCode::OK, "{private_map}");
+        assert_eq!(private_map["files"].as_array().unwrap().len(), 2);
+    }
+    let status = ok(
+        &app,
+        "/arcdos.search.v1.SearchService/GetIndexingStatus",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status["totalItems"], "1");
+
+    let tags = tag_request(private, json!(["private label"]));
+    let (status, _) = rpc(&app, TAGS, tags.clone(), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = rpc_with_vault(&app, TAGS, tags, None, Some(vault)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    ok(&app, lock, json!({"sessionToken": vault})).await;
+    let (status, revoked) = rpc_with_vault(
+        &app,
+        VECTOR_FILES,
+        json!({"photosOnly": true}),
+        None,
+        Some(vault),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{revoked}");
+    let relocked = ok(&app, VECTOR_FILES, json!({"photosOnly": true})).await;
+    assert_eq!(relocked["files"].as_array().unwrap().len(), 1);
 }
 
 fn tag_request(hit: &Value, tags: Value) -> Value {

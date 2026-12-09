@@ -1,7 +1,7 @@
 <script module lang="ts">
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
 
-  export type EntryAction = 'preview' | 'rename' | 'trash';
+  export type EntryAction = 'preview' | 'rename' | 'trash' | 'hide' | 'unhide';
   type MenuAnchor = {
     anchor: HTMLElement;
     point?: { x: number; y: number };
@@ -14,9 +14,10 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
 
-  let { target, allowChanges, onAction, onCreate, onDismiss }: {
+  let { target, allowChanges, allowVisibilityChanges = false, onAction, onCreate, onDismiss }: {
     target: EntryMenuTarget | CanvasMenuTarget;
     allowChanges: boolean;
+    allowVisibilityChanges?: boolean;
     onAction: (action: EntryAction, entry: Entry) => void;
     onCreate?: (kind: 'create-folder' | 'create-file') => void;
     onDismiss: () => void;
@@ -73,6 +74,12 @@
     <button type="button" role="menuitem" tabindex="-1" onclick={() => choose('preview')}><Icon name="eye" size={16} /> Preview</button>
     <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges || target.entry.trashed}
       onclick={() => choose('rename')}><Icon name="rename" size={16} /> Rename</button>
+    {#if allowVisibilityChanges && !target.entry.trashed}
+      <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
+        onclick={() => choose(target.entry?.hidden ? 'unhide' : 'hide')}>
+        <Icon name={target.entry.hidden ? 'unlock' : 'lock'} size={16} />{target.entry.hidden ? 'Unhide' : 'Hide'}
+      </button>
+    {/if}
     <button type="button" role="menuitem" tabindex="-1" class="delete" disabled={!allowChanges || target.entry.trashed}
       onclick={() => choose('trash')}><Icon name="trash" size={16} /> Delete</button>
   {:else}

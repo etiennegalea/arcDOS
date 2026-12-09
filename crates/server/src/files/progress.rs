@@ -31,8 +31,8 @@ struct SemanticProgress {
     generation: u64,
 }
 
-// Updated by background workers. Reading status never acquires the catalog lock
-// or performs filesystem/model work, regardless of the number of browsers.
+// Updated by background workers. A snapshot can be read without performing
+// filesystem/model work or acquiring the catalog lock.
 #[derive(Clone)]
 pub(super) struct IndexingProgress(Arc<Mutex<State>>);
 

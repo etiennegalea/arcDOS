@@ -19,10 +19,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use arcdos_transfers::{TransferError, Uploads};
-use axum::{Router, http::StatusCode};
+use arcdos_transfers::{TransferError, Upload, Uploads};
+use axum::{
+    Router,
+    http::{HeaderMap, StatusCode},
+};
 use store::Store;
 use tokio::sync::Mutex;
+use uuid::Uuid;
+
+use crate::workspaces::{Gate, SESSION_HEADER, vault_token};
 
 pub(super) type Result<T> = std::result::Result<T, Error>;
 
@@ -42,6 +48,8 @@ pub(super) enum Error {
     Conflict(&'static str),
     #[error("storage access denied")]
     Forbidden,
+    #[error("vault is locked")]
+    VaultLocked,
     #[error("storage is full")]
     Exhausted,
     #[error("persistent state is inconsistent")]
@@ -63,6 +71,7 @@ impl Error {
                 StatusCode::CONFLICT
             }
             Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::VaultLocked => StatusCode::UNAUTHORIZED,
             Self::Exhausted => StatusCode::INSUFFICIENT_STORAGE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -76,6 +85,7 @@ impl Error {
             Self::ReplacementRequired(_) => "file replacement requires confirmation",
             Self::Stale => "revision or page token is stale",
             Self::Forbidden => "storage access denied",
+            Self::VaultLocked => "vault is locked",
             Self::Exhausted => "storage is full",
             _ => "storage operation failed",
         }
@@ -118,6 +128,7 @@ impl From<TransferError> for Error {
 pub(super) struct FileApi {
     store: Arc<Mutex<Store>>,
     uploads: Uploads,
+    vault: Option<Arc<Gate>>,
     semantic: Option<semantic::SemanticIndex>,
     image_semantic: Option<semantic::SemanticIndex>,
     indexing: progress::IndexingProgress,
@@ -125,7 +136,36 @@ pub(super) struct FileApi {
     _faces: Option<faces::FaceScanner>,
 }
 
+#[derive(Clone)]
+enum VaultAccess {
+    Locked,
+    Token(Arc<Gate>, String),
+    Invalid,
+}
+
+impl VaultAccess {
+    fn unlocked(&self) -> bool {
+        matches!(self, Self::Token(gate, token) if gate.valid(token))
+    }
+
+    fn validate(&self) -> Result<bool> {
+        match self {
+            Self::Locked => Ok(false),
+            _ if self.unlocked() => Ok(true),
+            _ => Err(Error::VaultLocked),
+        }
+    }
+}
+
 impl FileApi {
+    fn vault_access(&self, headers: &HeaderMap) -> VaultAccess {
+        match self.vault.as_ref().zip(vault_token(headers)) {
+            Some((gate, token)) => VaultAccess::Token(gate.clone(), token.to_owned()),
+            None if headers.contains_key(SESSION_HEADER) => VaultAccess::Invalid,
+            None => VaultAccess::Locked,
+        }
+    }
+
     async fn run<T: Send + 'static>(
         &self,
         operation: impl FnOnce(&Store) -> Result<T> + Send + 'static,
@@ -138,6 +178,33 @@ impl FileApi {
         .await
         .map_err(|_| Error::Inconsistent)?
     }
+
+    async fn run_visible<T: Send + 'static>(
+        &self,
+        headers: &HeaderMap,
+        operation: impl FnOnce(&Store) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.run_with_access(self.vault_access(headers), operation)
+            .await
+    }
+
+    async fn run_with_access<T: Send + 'static>(
+        &self,
+        access: VaultAccess,
+        operation: impl FnOnce(&Store) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.run(move |store| store.with_vault_access(access.validate()?, operation))
+            .await
+    }
+
+    async fn authorized_upload(&self, id: Uuid, access: VaultAccess) -> Result<Upload> {
+        access.validate()?;
+        let upload = self.uploads.status(id).await?;
+        let target = upload.target.clone();
+        self.run_with_access(access, move |store| store.authorize_upload_target(&target))
+            .await?;
+        Ok(upload)
+    }
 }
 
 pub(super) struct OpenedWorkspace {
@@ -146,16 +213,16 @@ pub(super) struct OpenedWorkspace {
     pub storage: Arc<arcdos_filesystem::Root>,
 }
 
-pub(super) fn open_workspace(web_dir: &Path, data: &Path, secure: bool) -> Result<OpenedWorkspace> {
-    let worker = if secure {
+pub(super) fn open_workspace(
+    web_dir: &Path,
+    data: &Path,
+    vault: Option<Arc<Gate>>,
+) -> Result<OpenedWorkspace> {
+    let worker = ai_client::AiClient::configured(web_dir, data).unwrap_or_else(|error| {
+        tracing::warn!(%error, "Local AI disabled");
         None
-    } else {
-        ai_client::AiClient::configured(web_dir, data).unwrap_or_else(|error| {
-            tracing::warn!(%error, "Local AI disabled");
-            None
-        })
-    };
-    build_workspace(web_dir, data, worker, secure)
+    });
+    build_workspace(web_dir, data, worker, vault)
 }
 
 #[cfg(test)]
@@ -164,16 +231,15 @@ fn router_with_worker(
     data: &Path,
     worker: Option<ai_client::AiClient>,
 ) -> Result<Router> {
-    build_workspace(web_dir, data, worker, false).map(|workspace| workspace.router)
+    build_workspace(web_dir, data, worker, None).map(|workspace| workspace.router)
 }
 
 fn build_workspace(
     web_dir: &Path,
     data: &Path,
     worker: Option<ai_client::AiClient>,
-    secure: bool,
+    vault: Option<Arc<Gate>>,
 ) -> Result<OpenedWorkspace> {
-    let worker = if secure { None } else { worker };
     let data_root = data.canonicalize()?;
     if let Ok(web) = web_dir.canonicalize()
         && (web.starts_with(&data_root) || data_root.starts_with(&web))
@@ -188,14 +254,11 @@ fn build_workspace(
     let storage = Arc::new(arcdos_filesystem::Root::open(&data_root)?);
     let store = Arc::new(Mutex::new(opened));
     let uploads = Uploads::open(&data_root.join("state/transfers"))?;
-    let extractor = if secure {
-        None
-    } else {
+    let extractor =
         extract_client::ExtractClient::configured(web_dir, data).unwrap_or_else(|error| {
             tracing::warn!(%error, "Document extraction disabled");
             None
-        })
-    };
+        });
     let indexing = progress::IndexingProgress::new();
     let observer = observer::Observer::start(
         data_root.join("files"),
@@ -209,6 +272,7 @@ fn build_workspace(
             .map(|worker| faces::FaceScanner::start(files.clone(), store.clone(), worker)),
         store,
         uploads,
+        vault,
         semantic: worker.clone().map(|worker| {
             semantic::SemanticIndex::start(
                 &data_root,

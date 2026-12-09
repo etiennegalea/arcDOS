@@ -1,15 +1,12 @@
-# Secure workspace and disk usage
+# Vault and local drives
 
-ArcDOS can expose several independently configured local workspaces. Each has its own files, catalog, search index, uploads and rubbish bin. A secure workspace additionally requires an operator-set password, even when Cloudflare Access is already signed in or authentication is disabled for testing. Cloud connections remain deferred.
+Each configured local drive has its own file catalog, search index, uploads and rubbish bin. The optional vault hides selected files and folders in their existing drive and requires an operator-set password in addition to the normal ArcDOS sign-in.
 
 The sidebar shows actual filesystem capacity, used bytes and a usage bar. Workspaces on the same filesystem share one disk card. Usage includes all contents of that filesystem, including other applications and reserved space; it is not the size of the selected folder. Only explicitly mounted storage is visible inside Docker. ArcDOS cannot discover unmounted Proxmox host disks.
 
-## Set up the secure workspace
-
-This feature requires a build containing the workspace changes; the earlier `v0.1.0` release does not include them. Do not place the secure directory inside the existing `/srv/arcdos/data` tree.
+## Set up the vault
 
 ```sh
-sudo install -d -o 10001 -g 10001 -m 0750 /srv/arcdos/secure
 sudo install -d -o root -g 10001 -m 0750 /etc/arcdos
 ```
 
@@ -31,7 +28,7 @@ Choose a strong, unique password of at least 12 characters. Generate its Argon2i
 
 ```sh
 sudo install -o 10001 -g 10001 -m 0600 /dev/null /etc/arcdos/workspace-password.hash
-read -r -s -p 'Secure workspace password: ' workspace_password
+read -r -s -p 'Vault password: ' workspace_password
 printf '\n'
 printf '%s' "$workspace_password" | sudo docker run --rm -i "$server_image" \
   hash-workspace-password | sudo tee /etc/arcdos/workspace-password.hash >/dev/null
@@ -39,7 +36,7 @@ unset workspace_password
 sudo install -o root -g 10001 -m 0640 deploy/workspaces.example.json /etc/arcdos/workspaces.json
 ```
 
-The configuration contains container paths. `deploy/compose.workspaces.yml` mounts both private files read-only and the secure data root read/write. Add this overlay to the same Compose command used for every subsequent operation:
+The configuration contains container paths. `deploy/compose.workspaces.yml` mounts the configuration and password hash read-only. Add this overlay to the same Compose command used for every subsequent operation:
 
 ```sh
 arcdos() {
@@ -51,11 +48,15 @@ arcdos config --quiet
 arcdos up --build --detach --wait
 ```
 
-Use the existing image-only release command with `--no-build` once a release containing the feature is available. The host paths can be overridden with `ARCDOS_SECURE_DATA_PATH`, `ARCDOS_WORKSPACES_CONFIG_PATH`, and `ARCDOS_WORKSPACE_PASSWORD_HASH_PATH` in `.env`. Keep credentials and configuration outside every exposed storage root. Keep Cloudflare Access enabled for real data and retain the existing loopback tunnel endpoint.
+Use the existing image-only release command with `--no-build` once a release containing the feature is available. The host paths can be overridden with `ARCDOS_WORKSPACES_CONFIG_PATH` and `ARCDOS_WORKSPACE_PASSWORD_HASH_PATH` in `.env`. Keep credentials and configuration outside every exposed storage root. Keep Cloudflare Access enabled for real data and retain the existing loopback tunnel endpoint.
 
-Select **Vault** and enter the preset password. Its name, files and capacity appear only after unlocking. Select **Vault** again to lock it. The session expires after 15 minutes. Leaving the app, reloading the page or restarting the server also requires unlocking again. Passwords and unlock tokens are never placed in URLs or browser storage. Secure recent/favorite preferences are kept only in memory. A password change takes effect after recreating the server and invalidates existing sessions.
+Select the lock icon at the top right and enter the preset password. In the file or folder menu, select **Hide** to require the vault for that item, or **Unhide** to clear its hidden setting. Items uploaded or moved into a hidden folder inherit its visibility. Moving items from a hidden folder to a visible folder makes them visible again. Individually hidden descendants keep their settings when their parent moves. Select the open lock to revoke the session. The session also expires after 15 minutes or when the server restarts. Reloading the page discards its unlock credentials. A password change takes effect after recreating the server.
 
-Protection is enforced for metadata, search, tags, change history, previews, direct downloads and uploads. The secure root is excluded from all ordinary workspaces and has independent state. Its document text is never sent to the embedding or extraction workers; native text keyword indexing remains local. This is application access control, not encryption at rest. The VM administrator and storage backups can still read plaintext files. Include the separate secure disk/directory and its private state in your backup plan.
+The server checks vault visibility for metadata, search, tags, the file map, Photos, the rubbish bin, direct downloads and uploads. The workspace also checks visibility before showing Favorites or Recent items. Hidden content is excluded from new requests to the extraction, embedding and face workers. Files and catalog state remain on the configured drive and are readable by the VM administrator and storage backups.
+
+## Bring over files from the former secure workspace
+
+The current server leaves former `secure: true` mounts unserved. Keep the existing password hash or set a new one. On the new server, unlock the vault, create a folder in the drive, hide it, and verify that it disappears when you lock the vault. Then copy the old workspace's live files into that folder through ArcDOS while unlocked or through the VM filesystem. Copy from the old mount's `files/` directory and keep its `state/` directory with the backup of the old workspace. The new drive assigns its own IDs, and the old workspace's tags and rubbish bin stay in its backup. Remove the former mount entry from the workspace config after verifying the copy.
 
 ## Add another local drive
 
@@ -72,10 +73,10 @@ services:
           create_host_path: false
 ```
 
-Append this entry to `workspaces` in `/etc/arcdos/workspaces.json`, retaining the secure entry and password setting:
+Append this entry to `workspaces` in `/etc/arcdos/workspaces.json`, retaining the password setting if the vault is enabled:
 
 ```json
-{"name": "Archive drive", "data_dir": "/workspaces/archive", "secure": false}
+{"name": "Archive drive", "data_dir": "/workspaces/archive"}
 ```
 
-Merge that local overlay after `compose.workspaces.yml`, then recreate the server. It appears as a workspace and, if it is a separate filesystem, as another disk card. At most 15 additional roots and one secure root are supported. Roots must be distinct siblings or unrelated paths; nested and duplicate roots fail startup. Each root's `files/` and `state/` must share a local Linux filesystem that supports ArcDOS operations. Files remain on their selected workspace; switching workspaces clears selections, clipboard, previews and transfer UI.
+Merge that local overlay after `compose.workspaces.yml`, then recreate the server. It appears as a workspace and, if it is a separate filesystem, as another disk card. Up to 15 additional workspace entries are supported. Roots must be distinct siblings or unrelated paths; nested and duplicate roots fail startup. Each root's `files/` and `state/` must share a local Linux filesystem that supports ArcDOS operations. Files remain on their selected workspace; switching workspaces clears selections, clipboard, previews and transfer UI.

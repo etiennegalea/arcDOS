@@ -1,5 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
+import { SvelteSet } from 'svelte/reactivity';
+import { ChangeKind, EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
 import { createFileClient, fileError, requireEntry, rpcOptions, type FileAuth, type FileClient, type WorkspaceScope } from './client';
 import { endSession, getSession, type Session } from './session';
 
@@ -79,14 +80,34 @@ export class Drive {
   #subscription?: AbortController;
   #auth?: FileAuth;
   #scope?: WorkspaceScope;
-  #preferences: string | null = PREFERENCES;
-  onWorkspaceLocked?: () => void;
+  #preferences = PREFERENCES;
+  #hiddenPreferenceIds = new SvelteSet<string>();
+  onVaultLocked?: () => void;
+  onVisibilityChange?: () => void;
 
-  selectWorkspace(workspace?: Workspace, token?: string) {
+  selectWorkspace(workspace?: Workspace) {
     const auth = this.#auth;
     if (!auth) return;
+    this.clearListing();
+    const id = workspace && !workspace.defaultWorkspace ? workspace.workspaceId : undefined;
+    this.#scope = { id, token: this.#scope?.token };
+    this.#preferences = id ? `${PREFERENCES}.${id}` : PREFERENCES;
+    this.recent = [];
+    this.favorites = [];
+    this.initialize();
+    this.#activate(this.#createClient(auth));
+  }
+
+  setVaultToken(token?: string) {
+    const auth = this.#auth;
+    if (!auth || token === this.#scope?.token) return;
+    this.clearListing();
+    this.#scope = { id: this.#scope?.id, token };
+    this.#activate(this.#createClient(auth));
+  }
+
+  clearListing() {
     this.#navigation?.abort();
-    this.#subscription?.abort();
     this.entries = [];
     this.folder = null;
     this.openedFile = null;
@@ -94,16 +115,14 @@ export class Drive {
     this.next = '';
     this.total = 0n;
     this.totalKnown = false;
-    this.#scope = workspace && !workspace.defaultWorkspace ? { id: workspace.workspaceId, token } : undefined;
-    this.#preferences = workspace?.secure ? null : workspace && !workspace.defaultWorkspace ? `${PREFERENCES}.${workspace.workspaceId}` : PREFERENCES;
-    this.recent = [];
-    this.favorites = [];
-    this.initialize();
-    this.#activate(this.#createClient(auth));
+    this.loading = false;
+    this.loadingMore = false;
+    this.error = '';
+    this.moreError = '';
+    this.changeNotice = 0;
   }
 
   initialize() {
-    if (!this.#preferences) return;
     try {
       const saved = JSON.parse(localStorage.getItem(this.#preferences) ?? 'null');
       if (!saved || typeof saved !== 'object') return;
@@ -122,6 +141,7 @@ export class Drive {
 
   toggleFavorite(entry: Entry) {
     if (entry.trashed) return;
+    this.#trackPreferenceVisibility(entry);
     this.favorites = this.favorites.includes(entry.entryId)
       ? this.favorites.filter((id) => id !== entry.entryId)
       : [entry.entryId, ...this.favorites].slice(0, MAX_FAVORITES);
@@ -130,15 +150,27 @@ export class Drive {
 
   remember(entry: Entry) {
     if (entry.kind !== EntryKind.FILE || entry.trashed) return;
+    this.#trackPreferenceVisibility(entry);
     this.recent = [entry.entryId, ...this.recent.filter((id) => id !== entry.entryId)].slice(0, MAX_RECENT);
     this.#save();
   }
 
+  #trackPreferenceVisibility(entry: Entry) {
+    if (entry.hidden) this.#hiddenPreferenceIds.add(entry.entryId);
+    else this.#hiddenPreferenceIds.delete(entry.entryId);
+  }
+
+  updatePreferenceVisibility(entries: Entry[], hidden: boolean) {
+    for (const entry of entries) this.#trackPreferenceVisibility({ ...entry, hidden });
+    this.#save();
+  }
+
   #save() {
-    if (!this.#preferences) return;
     try {
       localStorage.setItem(this.#preferences, JSON.stringify({
-        layout: this.layout, favorites: this.favorites, recent: this.recent
+        layout: this.layout,
+        favorites: this.favorites.filter((id) => !this.#hiddenPreferenceIds.has(id)),
+        recent: this.recent.filter((id) => !this.#hiddenPreferenceIds.has(id))
       }));
     } catch {
       // Preferences are optional when storage is disabled.
@@ -220,7 +252,7 @@ export class Drive {
     const scope = this.#scope;
     const client = createFileClient(window.location.origin, auth, () => {
       if (this.client !== client) return;
-      if (scope?.token && this.onWorkspaceLocked) { this.onWorkspaceLocked(); return; }
+      if (scope?.token && this.onVaultLocked) { this.onVaultLocked(); return; }
       this.disconnect();
       if (auth.mode === 'cloudflare' || auth.mode === 'oidc') {
         this.session = auth.mode === 'oidc' ? { mode: 'oidc' } : { mode: 'cloudflare' };
@@ -242,27 +274,17 @@ export class Drive {
     this.#auth = undefined;
     this.#scope = undefined;
     this.#preferences = PREFERENCES;
+    this.#hiddenPreferenceIds.clear();
     this.favorites = [];
     this.recent = [];
     this.#authRequest?.abort();
-    this.#navigation?.abort();
     this.#subscription?.abort();
     this.client = null;
-    this.folder = null;
-    this.breadcrumbs = [];
-    this.entries = [];
-    this.next = '';
-    this.total = 0n;
-    this.totalKnown = false;
-    this.error = '';
-    this.moreError = '';
+    this.clearListing();
     this.authError = '';
     this.checkingSession = false;
     this.connecting = false;
     this.signingOut = false;
-    this.loading = false;
-    this.loadingMore = false;
-    this.changeNotice = 0;
   }
 
   async open(location: Location, refresh = false) {
@@ -392,7 +414,9 @@ export class Drive {
             throw new Error('The server returned a change cursor that did not advance.');
           }
           const liveChanges = caughtUp && result.changes.length > 0;
-          if (liveChanges || (!caughtUp && !fullPage)) {
+          if (liveChanges && result.changes.some((change) => change.kind === ChangeKind.VISIBILITY_CHANGED)) {
+            this.onVisibilityChange?.();
+          } else if (liveChanges || (!caughtUp && !fullPage)) {
             const folder = this.folder;
             const location = this.location;
             if (!folder || location.section !== 'files') {

@@ -89,7 +89,7 @@ sudo env ARCDOS_AI_FACE_MATCHING=true bash scripts/prepare-semantic-search.sh
 
 Run the helper with the same `ARCDOS_AI_MODEL_DIR` and `ARCDOS_AI_TOKEN_PATH` values as Compose if you use custom paths. Compose mounts the model directory at `/models`. The helper creates `faces/` under that directory, verifies both ONNX files, and sets permissions for the worker's UID 10001.
 
-The optional worker processes supported raster photos in configured workspaces that use the AI overlay. Secure workspaces keep their existing inference boundary. Initial indexing runs in the background and can take time on a large library. Use **Refresh photos** in the Photos view to pick up completed scans.
+The optional worker processes visible raster photos in configured workspaces that use the AI overlay. Vault-hidden photos are skipped for new scans. Initial indexing runs in the background and can take time on a large library. Use **Refresh photos** in the Photos view to pick up completed scans.
 
 Use the **Face group** filter to browse matches. Open a photo and select a face in its preview to name its group, move the face to an existing group, start a separate group, or hide and restore the face. Named groups are also searchable from Photos and appear under **People and pets**. Pet names use the manual photo labels.
 

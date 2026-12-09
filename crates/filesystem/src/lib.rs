@@ -160,7 +160,7 @@ impl Root {
         after: Option<&str>,
         limit: usize,
     ) -> io::Result<Vec<NamedEntry>> {
-        self.list_page(path, after, limit, false)
+        self.list_page(path, after, limit, false, |_| true)
             .map(|(page, _)| page)
     }
 
@@ -172,7 +172,18 @@ impl Root {
         after: Option<&str>,
         limit: usize,
     ) -> io::Result<(Vec<NamedEntry>, u64)> {
-        self.list_page(path, after, limit, true)
+        self.list_counted_where(path, after, limit, |_| true)
+    }
+
+    /// Return one bounded page and count only entries accepted by the name filter.
+    pub fn list_counted_where(
+        &self,
+        path: &str,
+        after: Option<&str>,
+        limit: usize,
+        include: impl FnMut(&str) -> bool,
+    ) -> io::Result<(Vec<NamedEntry>, u64)> {
+        self.list_page(path, after, limit, true, include)
     }
 
     fn list_page(
@@ -181,6 +192,7 @@ impl Root {
         after: Option<&str>,
         limit: usize,
         count_all: bool,
+        mut include: impl FnMut(&str) -> bool,
     ) -> io::Result<(Vec<NamedEntry>, u64)> {
         if !(1..=MAX_LIST_LIMIT).contains(&limit) {
             return Err(io::Error::new(
@@ -199,7 +211,7 @@ impl Root {
             let Ok(name) = item.file_name().to_str() else {
                 continue;
             };
-            if !valid_name(name) {
+            if !valid_name(name) || !include(name) {
                 continue;
             }
             let skip = after.is_some_and(|after| name <= after)

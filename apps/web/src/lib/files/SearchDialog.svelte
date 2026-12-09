@@ -10,11 +10,12 @@
   import SearchGraph from './SearchGraph.svelte';
   import { searchableFileTypes } from './file-types';
 
-  let { client, folderId, semanticEnabled = $bindable(true), allowChanges, onAction, onOpen, onClose, onOpenMap }: {
+  let { client, folderId, semanticEnabled = $bindable(true), allowChanges, allowVisibilityChanges, onAction, onOpen, onClose, onOpenMap }: {
     client: FileClient;
     folderId: string;
     semanticEnabled?: boolean;
     allowChanges: boolean;
+    allowVisibilityChanges: boolean;
     onAction: (action: EntryAction, entry: Entry) => void;
     onOpen: (entry: Entry) => void;
     onClose: () => void;
@@ -397,7 +398,7 @@
   </div>
   {#if entryMenu}
     {#key entryMenu}
-      <EntryMenu target={entryMenu} {allowChanges} onDismiss={() => { entryMenu = undefined; }}
+      <EntryMenu target={entryMenu} {allowChanges} {allowVisibilityChanges} onDismiss={() => { entryMenu = undefined; }}
         onAction={(action, entry) => { modal.close(); onAction(action, entry); }} />
     {/key}
   {/if}

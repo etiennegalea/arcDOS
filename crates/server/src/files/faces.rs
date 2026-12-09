@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{
     Error, Result,
     ai_client::{AiClient, FACE_DIMENSIONS, FaceEmbedding},
-    catalog::{Action, record_change},
+    catalog::{Action, VISIBLE_ENTRY, record_change},
     index::{Job, normalized_photo_people},
     semantic::{ImageRead, read_image},
     store::{Store, parse_id},
@@ -117,18 +117,30 @@ async fn scan(
         })
         .await
         .map_err(|_| Error::Inconsistent)??;
-        let (digest, detections) = match image {
+        let (digest, detections, job) = match image {
             ImageRead::Stale => continue,
-            ImageRead::Unsupported => (None, Vec::new()),
-            ImageRead::Ready(bytes, digest) => match worker.embed_faces(bytes, model).await {
-                Ok(faces) => (Some(digest), faces),
-                Err(error) => {
-                    // Advance the cursor so a failing image cannot starve the rest of the library.
-                    tracing::debug!(%error, "face inference will retry");
-                    sleep(Duration::from_secs(2)).await;
+            ImageRead::Unsupported => (None, Vec::new(), job),
+            ImageRead::Ready(bytes, digest) => {
+                let guard = store.clone().lock_owned().await;
+                let (job, visible) = spawn_blocking(move || {
+                    let visible = guard.current_face_job(&job)?;
+                    Ok::<_, Error>((job, visible))
+                })
+                .await
+                .map_err(|_| Error::Inconsistent)??;
+                if !visible {
                     continue;
                 }
-            },
+                match worker.embed_faces(bytes, model).await {
+                    Ok(faces) => (Some(digest), faces, job),
+                    Err(error) => {
+                        // Advance the cursor so a failing image cannot starve the rest of the library.
+                        tracing::debug!(%error, "face inference will retry");
+                        sleep(Duration::from_secs(2)).await;
+                        continue;
+                    }
+                }
+            }
         };
         let model_key = model.to_owned();
         let guard = store.clone().lock_owned().await;
@@ -141,17 +153,19 @@ async fn scan(
 }
 
 pub(super) fn next_job(conn: &Connection, after: &str, model: &str) -> Result<Option<Job>> {
-    Ok(conn
-        .prepare_cached(
-            "SELECT e.id, e.path, s.revision
+    let sql = format!(
+        "SELECT e.id, e.path, s.revision
          FROM entries e JOIN search_state s ON s.entry_id=e.id
          LEFT JOIN face_scans scan ON scan.entry_id=e.id
          WHERE e.area=0 AND e.id>?1 AND e.path=s.indexed_path
            AND s.indexed_revision=s.revision AND s.entry_kind=1
            AND s.extension IN ('jpg','jpeg','png','webp','gif','bmp','tif','tiff','avif')
            AND (scan.entry_id IS NULL OR scan.revision<>s.revision OR scan.model<>?2)
-         ORDER BY e.id LIMIT 1",
-        )?
+           AND ({VISIBLE_ENTRY})
+         ORDER BY e.id LIMIT 1"
+    );
+    Ok(conn
+        .prepare_cached(&sql)?
         .query_row(params![after, model], |row| {
             Ok(Job {
                 id: row.get(0)?,
@@ -213,6 +227,7 @@ pub(super) fn correct(
     revision: &str,
     id: &str,
     correction: Correction,
+    vault_unlocked: bool,
 ) -> Result<Face> {
     let id = parse_id(id)?;
     let tx = conn.unchecked_transaction()?;
@@ -236,16 +251,18 @@ pub(super) fn correct(
         }
         Correction::Move(group) => {
             let group = parse_id(&group)?;
-            let name = tx
-                .query_row(
-                    "SELECT g.name FROM face_groups g WHERE g.id=?1 AND EXISTS (
+            let sql = format!(
+                "SELECT g.name FROM face_groups g WHERE g.id=?1 AND EXISTS (
                    SELECT 1 FROM photo_faces f JOIN entries e ON e.id=f.entry_id
                    JOIN search_state s ON s.entry_id=e.id
                    WHERE f.group_id=g.id AND e.area=0 AND f.revision=s.revision AND f.hidden=0
-                 )",
-                    [&group],
-                    |row| row.get::<_, String>(0),
-                )
+                     AND (?2 OR {VISIBLE_ENTRY})
+                 )"
+            );
+            let name = tx
+                .query_row(&sql, params![&group, vault_unlocked], |row| {
+                    row.get::<_, String>(0)
+                })
                 .optional()?
                 .ok_or(Error::NotFound)?;
             face.group_id = group;
@@ -272,17 +289,18 @@ pub(super) fn correct(
 type Prototype = (String, Vec<f32>);
 
 fn prototypes(conn: &Connection, model: &str, entry: &str) -> Result<Vec<Prototype>> {
-    let mut query = conn.prepare_cached(
+    let sql = format!(
         "SELECT g.id, sample.embedding
          FROM face_groups g JOIN photo_faces sample ON sample.ordinal=(
            SELECT f.ordinal FROM photo_faces f
            JOIN entries e ON e.id=f.entry_id JOIN search_state s ON s.entry_id=e.id
            WHERE f.group_id=g.id AND f.model=?1 AND f.hidden=0 AND f.entry_id<>?2
-             AND e.area=0 AND s.revision=f.revision
+             AND e.area=0 AND s.revision=f.revision AND ({VISIBLE_ENTRY})
            ORDER BY f.ordinal LIMIT 1
          )
-         ORDER BY (g.name<>'') DESC, g.id LIMIT ?3",
-    )?;
+         ORDER BY (g.name<>'') DESC, g.id LIMIT ?3"
+    );
+    let mut query = conn.prepare_cached(&sql)?;
     let mut rows = query.query(params![model, entry, MAX_GROUP_PROTOTYPES])?;
     let mut groups = Vec::new();
     while let Some(row) = rows.next()? {
@@ -436,7 +454,7 @@ mod tests {
         let id = Uuid::new_v4().to_string();
         let path = format!("{label}.jpg");
         conn.execute(
-            "INSERT INTO entries VALUES (?1,0,?2,'{}',NULL)",
+            "INSERT INTO entries (id, area, path, identity, origin) VALUES (?1,0,?2,'{}',NULL)",
             params![id, path],
         )
         .unwrap();
@@ -484,13 +502,14 @@ mod tests {
         assert_eq!(group[0].group_id, first.group_id);
         assert_ne!(group[0].group_id, group[1].group_id);
 
-        let split = correct(conn, &b.id, "r1", &second.id, Correction::Separate).unwrap();
+        let split = correct(conn, &b.id, "r1", &second.id, Correction::Separate, false).unwrap();
         let named = correct(
             conn,
             &b.id,
             "r1",
             &split.id,
             Correction::Name("Maya".into()),
+            false,
         )
         .unwrap();
         assert_eq!(named.name, "Maya");
@@ -517,5 +536,49 @@ mod tests {
         let occupied = HashSet::new();
         assert_eq!(match_group(&[1.0, 0.0], &groups, &occupied), None);
         assert_eq!(match_group(&[0.0, 1.0], &groups, &occupied), None);
+    }
+
+    #[test]
+    fn hidden_photos_are_skipped_and_their_groups_require_unlocking() {
+        let catalog = Catalog::open(std::path::Path::new(":memory:")).unwrap();
+        let conn = catalog.connection();
+        let public = fixture(conn, "public");
+        let private = fixture(conn, "private");
+        save(conn, &public, "v1", Some(&[1; 32]), vec![detection(0, 0.1)]).unwrap();
+        save(
+            conn,
+            &private,
+            "v1",
+            Some(&[2; 32]),
+            vec![detection(1, 0.1)],
+        )
+        .unwrap();
+        conn.execute("UPDATE entries SET hidden=1 WHERE id=?1", [&private.id])
+            .unwrap();
+        assert_eq!(next_job(conn, "", "v2").unwrap().unwrap().id, public.id);
+        assert!(next_job(conn, &public.id, "v2").unwrap().is_none());
+        let public_face = list(conn, &public.id, "r1").unwrap().pop().unwrap();
+        let private_face = list(conn, &private.id, "r1").unwrap().pop().unwrap();
+        assert!(matches!(
+            correct(
+                conn,
+                &public.id,
+                "r1",
+                &public_face.id,
+                Correction::Move(private_face.group_id.clone()),
+                false,
+            ),
+            Err(Error::NotFound)
+        ));
+        let moved = correct(
+            conn,
+            &public.id,
+            "r1",
+            &public_face.id,
+            Correction::Move(private_face.group_id.clone()),
+            true,
+        )
+        .unwrap();
+        assert_eq!(moved.group_id, private_face.group_id);
     }
 }

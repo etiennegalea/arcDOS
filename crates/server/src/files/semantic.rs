@@ -18,6 +18,7 @@ use tokio::{
 };
 
 use super::ai_client::{AiClient, AiError, EmbeddingModel, Embeddings, MAX_IMAGE_BYTES};
+use super::catalog::{HAS_HIDDEN_LIVE_ENTRIES, VISIBLE_ENTRY};
 use super::progress::IndexingProgress;
 use super::store::revision;
 
@@ -130,6 +131,53 @@ struct Published {
     topics: Option<TopicVectors>,
 }
 
+impl Published {
+    fn rank(
+        &self,
+        state: &Path,
+        query: &[f32],
+        limit: usize,
+        vault_unlocked: bool,
+    ) -> Result<Vec<(Match, &[f32])>> {
+        let index = self.index.as_ref().ok_or(SemanticError::Unavailable)?;
+        let hidden = if vault_unlocked {
+            HashSet::new()
+        } else {
+            hidden_snapshot_ids(state, index)?
+        };
+        if hidden.is_empty() {
+            return Ok(index.search_with_vectors(query, limit)?);
+        }
+        Ok(index
+            .search_with_vectors_where(query, limit, |source| !hidden.contains(&source.file_id))?)
+    }
+}
+
+fn hidden_snapshot_ids(state: &Path, index: &Snapshot<ExactIndex>) -> Result<HashSet<String>> {
+    // Load only IDs represented by the bounded snapshot, even if a large folder is hidden.
+    let catalog = Connection::open_with_flags(
+        state.join("metadata.db"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    catalog.busy_timeout(Duration::from_millis(250))?;
+    if !catalog.query_row(HAS_HIDDEN_LIVE_ENTRIES, [], |row| row.get::<_, bool>(0))? {
+        return Ok(HashSet::new());
+    }
+    let ids: HashSet<_> = index
+        .sources()
+        .map(|source| source.file_id.as_str())
+        .collect();
+    let encoded = serde_json::to_string(&ids).map_err(|_| SemanticError::Unavailable)?;
+    let sql = format!(
+        "SELECT e.id FROM json_each(?1) ids CROSS JOIN entries e
+         WHERE e.id=ids.value AND e.area=0 AND NOT ({VISIBLE_ENTRY})"
+    );
+    let mut statement = catalog.prepare(&sql)?;
+    Ok(statement
+        .query_map([encoded], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 #[derive(Default)]
 pub(super) struct Candidate {
     pub id: String,
@@ -188,7 +236,12 @@ impl SemanticIndex {
         }
     }
 
-    pub async fn candidates(&self, query: String, limit: usize) -> Result<Vec<Candidate>> {
+    pub async fn candidates(
+        &self,
+        query: String,
+        limit: usize,
+        vault_unlocked: bool,
+    ) -> Result<Vec<Candidate>> {
         let permit = self
             .search_slot
             .clone()
@@ -203,6 +256,7 @@ impl SemanticIndex {
             .cloned()
             .ok_or(SemanticError::Unavailable)?;
         let kind = self.kind;
+        let state = self.state.clone();
         let embeddings = self.worker.embed(kind, &[query]).await?;
         if !same_model(&published.model, published.dimensions, &embeddings, 1) {
             return Err(SemanticError::ModelChanged);
@@ -212,10 +266,12 @@ impl SemanticIndex {
             let mut seen = HashSet::new();
             let model_id = model_id(&published.model);
             Ok(published
-                .index
-                .as_ref()
-                .ok_or(SemanticError::Unavailable)?
-                .search_with_vectors(&embeddings.vectors[0], limit.clamp(1, 100))?
+                .rank(
+                    &state,
+                    &embeddings.vectors[0],
+                    limit.clamp(1, 100),
+                    vault_unlocked,
+                )?
                 .into_iter()
                 .take_while(|(hit, _)| hit.distance <= 1.0 - kind.minimum_similarity())
                 .filter_map(|(hit, vector)| {
@@ -262,7 +318,12 @@ impl SemanticIndex {
         })
     }
 
-    pub async fn image_neighbors(&self, id: String, revision: String) -> Result<Vec<Match>> {
+    pub async fn image_neighbors(
+        &self,
+        id: String,
+        revision: String,
+        vault_unlocked: bool,
+    ) -> Result<Vec<Match>> {
         let permit = self
             .neighbors_slot
             .clone()
@@ -278,15 +339,16 @@ impl SemanticIndex {
             return Ok(Vec::new());
         };
         let source = self.source(&published)?;
+        let state = self.state.clone();
         spawn_blocking(move || {
             let _permit = permit;
-            let index = published.index.as_ref().ok_or(SemanticError::Unavailable)?;
             let Some(vector) = source.open()?.file_vector(&id, &revision, None)? else {
                 return Ok(Vec::new());
             };
-            Ok(index
-                .search(&vector, 32)?
+            Ok(published
+                .rank(&state, &vector, 32, vault_unlocked)?
                 .into_iter()
+                .map(|(hit, _)| hit)
                 .take_while(|hit| hit.distance <= 1.0 - MAP_IMAGE_LINK_MINIMUM)
                 .filter(|hit| hit.source.file_id != id)
                 .collect())
@@ -635,6 +697,9 @@ async fn process_job(
     job: Job,
 ) -> Result<bool> {
     if job.content_hash.is_some() {
+        let Some(job) = current_job(db, job).await? else {
+            return Ok(false);
+        };
         let embeddings = worker.embed(EmbeddingKind::Text, &job.texts).await?;
         if !same_model(&model.model, model.dimensions, &embeddings, job.texts.len()) {
             return Err(SemanticError::ModelChanged);
@@ -643,17 +708,20 @@ async fn process_job(
     }
 
     let read_root = root.clone();
-    let (mut job, bytes) = spawn_blocking(move || {
+    let (job, bytes) = spawn_blocking(move || {
         let bytes = read_image(&read_root, &job.id, &job.path, &job.revision)?;
         Ok::<_, io::Error>((job, bytes))
     })
     .await??;
-    let embeddings = match bytes {
+    let (job, embeddings) = match bytes {
         ImageRead::Stale => return Ok(false),
-        ImageRead::Unsupported => None,
+        ImageRead::Unsupported => (job, None),
         ImageRead::Ready(bytes, digest) => {
+            let Some(mut job) = current_job(db, job).await? else {
+                return Ok(false);
+            };
             job.image_hash = Some(digest);
-            worker.embed_image(bytes).await?
+            (job, worker.embed_image(bytes).await?)
         }
     };
     if embeddings
@@ -672,14 +740,19 @@ async fn process_job(
         }
         match embeddings {
             Some(result) => db.save(job, result.vectors),
-            None => {
+            None if db.is_current(&job)? => {
                 db.reject_image(&job)?;
                 db.embeddings.remove_file(&job.id)?;
                 Ok(true)
             }
+            None => Ok(false),
         }
     })
     .await
+}
+
+async fn current_job(db: &Arc<Mutex<IndexDb>>, job: Job) -> Result<Option<Job>> {
+    with_db(db, move |db| Ok(db.is_current(&job)?.then_some(job))).await
 }
 
 pub(super) enum ImageRead {
@@ -780,13 +853,15 @@ impl IndexDb {
 
     fn next(&mut self) -> Result<(Option<Job>, bool, bool)> {
         let pruned = self.prune()?;
-        let mut page = self.catalog.prepare_cached(
+        let sql = format!(
             "SELECT s.entry_id, s.revision,
-                    (e.area=0 AND e.path=s.indexed_path AND s.indexed_revision=s.revision) IS TRUE,
+                    (e.area=0 AND e.path=s.indexed_path AND s.indexed_revision=s.revision
+                     AND ({VISIBLE_ENTRY})) IS TRUE,
                     s.content_sha256, e.path, s.extension
              FROM search_state s JOIN entries e ON e.id=s.entry_id
-             WHERE s.entry_id>?1 ORDER BY s.entry_id LIMIT ?2",
-        )?;
+             WHERE s.entry_id>?1 ORDER BY s.entry_id LIMIT ?2"
+        );
+        let mut page = self.catalog.prepare_cached(&sql)?;
         let mut rows = page.query(params![self.after, PAGE as i64])?;
         let mut count = 0;
         while let Some(row) = rows.next()? {
@@ -863,19 +938,18 @@ impl IndexDb {
     }
 
     fn is_current(&self, job: &Job) -> Result<bool> {
-        Ok(self
-            .catalog
-            .prepare_cached(
-                "SELECT EXISTS (
-                SELECT 1 FROM search_state s JOIN entries e ON e.id=s.entry_id
-                WHERE s.entry_id=?1 AND e.area=0 AND e.path=s.indexed_path AND e.path=?4
-                  AND s.revision=?2 AND s.indexed_revision=?2 AND s.content_sha256 IS ?3
-            )",
-            )?
-            .query_row(
-                params![job.id, job.revision, job.content_hash, job.path],
-                |row| row.get(0),
-            )?)
+        let sql = format!(
+            "SELECT EXISTS (
+               SELECT 1 FROM search_state s JOIN entries e ON e.id=s.entry_id
+               WHERE s.entry_id=?1 AND e.area=0 AND e.path=s.indexed_path AND e.path=?4
+                 AND s.revision=?2 AND s.indexed_revision=?2 AND s.content_sha256 IS ?3
+                 AND ({VISIBLE_ENTRY})
+             )"
+        );
+        Ok(self.catalog.prepare_cached(&sql)?.query_row(
+            params![job.id, job.revision, job.content_hash, job.path],
+            |row| row.get(0),
+        )?)
     }
 
     fn rejection_model(&self) -> String {
@@ -1003,6 +1077,75 @@ mod tests {
 
     use super::*;
     use crate::files::{index::Document, store::Store};
+
+    #[test]
+    fn hidden_snapshot_sources_do_not_use_the_visible_result_limit() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path()).unwrap();
+        let state = data.path().join("state");
+        let mut db = IndexDb::open(&state, "test-model".into(), 2, EmbeddingKind::Image).unwrap();
+        let mut files = Vec::new();
+        for (name, embedding) in [("private.jpg", [1.0, 0.0]), ("public.jpg", [0.8, 0.6])] {
+            fs::write(data.path().join("files").join(name), "synthetic").unwrap();
+            let file = store.get_path("", &[name.to_owned()]).unwrap();
+            db.embeddings
+                .replace_file(
+                    &db.model,
+                    &file.id,
+                    &file.revision,
+                    &[Chunk {
+                        position: 0,
+                        content_hash: [1; 32],
+                        embedding: &embedding,
+                    }],
+                )
+                .unwrap();
+            files.push(file.id);
+        }
+        let snapshot = db.snapshot().unwrap();
+        store.set_entries_hidden(&files[..1], true).unwrap();
+        let unlocked = snapshot.rank(&state, &[1.0, 0.0], 1, true).unwrap();
+        assert_eq!(unlocked[0].0.source.file_id, files[0]);
+        let locked = snapshot.rank(&state, &[1.0, 0.0], 1, false).unwrap();
+        assert_eq!(locked[0].0.source.file_id, files[1]);
+    }
+
+    #[test]
+    fn hidden_entries_are_not_sent_for_new_embeddings() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path()).unwrap();
+        fs::create_dir(data.path().join("files/private")).unwrap();
+        fs::write(data.path().join("files/private/notes.txt"), "orchard").unwrap();
+        let folder = store.get_path("", &["private".to_owned()]).unwrap();
+        store.observe_path("private/notes.txt").unwrap();
+        let batch = store
+            .index_jobs(10)
+            .unwrap()
+            .into_iter()
+            .map(|job| {
+                let text = Document::read(&store.files_root(), &job, None).unwrap();
+                (job, text)
+            })
+            .collect();
+        store.write_index_batch(batch).unwrap();
+        let mut db = IndexDb::open(
+            &data.path().join("state"),
+            "test-model".to_owned(),
+            2,
+            EmbeddingKind::Text,
+        )
+        .unwrap();
+        let selected = db.next().unwrap().0.unwrap();
+        store
+            .set_entries_hidden(std::slice::from_ref(&folder.id), true)
+            .unwrap();
+        assert!(!db.is_current(&selected).unwrap());
+        assert!(!db.save(selected, vec![vec![1.0, 0.0]]).unwrap());
+        db.after.clear();
+        assert!(db.next().unwrap().0.is_none());
+        store.set_entries_hidden(&[folder.id], false).unwrap();
+        assert_eq!(db.next().unwrap().0.unwrap().texts, ["orchard"]);
+    }
 
     #[test]
     fn resumes_indexing_and_discards_stale_work() {

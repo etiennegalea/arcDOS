@@ -17,6 +17,12 @@ Use the generated clients for `arcdos.files.v1.FileService` and `arcdos.files.v1
 - A folder merge can review up to 100 file replacements in one request.
 - Persist the `next_sequence` from `ListChanges` and send it as `after_sequence` on the next call. This journal records ArcDOS mutations and observed external changes. Listings and metadata reads consult the live filesystem. [Keyword search and indexing](search-v1.md)
 
+## Vault
+
+When `ListWorkspaces` reports `secure_workspace_enabled`, use `WorkspaceService.UnlockWorkspace` with the vault password. Hold the returned session token in memory and send it as `X-ArcDOS-Workspace-Token` on metadata, search and transfer requests that need hidden items. Requests with no token see the locked view. Requests with a supplied invalid or expired token return unauthenticated. Use `LockWorkspace` to revoke the token and discard it.
+
+`SetEntriesHidden` sets or clears the explicit hidden flag on up to 500 live entries in the selected workspace. `Entry.hidden` also reflects hidden ancestors. Locked listings, totals and journal entries omit hidden items. A `VISIBILITY_CHANGED` journal event identifies the workspace root and signals that clients should refresh cached views.
+
 ## Rubbish bin
 
 The **Rubbish bin** uses `TrashEntry`, `ListTrash`, and `RestoreEntry`. Items remain restorable for 30 days from the time they were moved into the bin. Source modification times do not set the deadline. The server persists deadlines and resumes background cleanup after a restart. Restoring an item before cleanup removes it from the expiry queue; trashing it again starts a new 30-day period.

@@ -18,6 +18,7 @@
   import SearchDialog from './SearchDialog.svelte';
   import { loadThumbnail } from './thumbnail-frame';
   import TransferPanel from './TransferPanel.svelte';
+  import VaultToggle from './VaultToggle.svelte';
   import VectorMapDialog from './VectorMapDialog.svelte';
   import WorkspaceStatus from './WorkspaceStatus.svelte';
   import WorkspaceStorage from './WorkspaceStorage.svelte';
@@ -32,6 +33,7 @@
   const minPreviewWidth = 224;
   const maxPreviewWidth = 640;
   const minFileListWidth = 240;
+  const visibilityBatchSize = 500;
   const sections = [
     { id: 'files', label: 'My files', icon: 'folder' },
     { id: 'photos', label: 'Photos', icon: 'image' },
@@ -70,7 +72,9 @@
   let jobs = $state.raw<readonly TransferJob[]>([]);
   let transferCounts = $state.raw<TransferCounts>({ completed: 0, total: 0 });
   let activeWorkspace = $state.raw<Workspace | undefined>();
-  let storagePanel = $state<{ lock(): void }>();
+  let vaultEnabled = $state(false);
+  let vaultUnlocked = $state(false);
+  let vaultToggle = $state<{ lock(): void }>();
   let photosGallery = $state<ReturnType<typeof PhotosGallery>>();
   let activeOperation: AbortController | undefined;
   let navigation: AbortController | undefined;
@@ -96,6 +100,9 @@
     filter, sort, section
   ));
   const selection = $derived([...selected].map((id) => lookup.get(id)).filter((entry): entry is Entry => Boolean(entry)));
+  const canSetHidden = $derived(vaultUnlocked && !operationBusy && !drive.folder?.hidden);
+  const canHideSelection = $derived(canSetHidden && selection.some((entry) => !entry.hidden));
+  const canUnhideSelection = $derived(canSetHidden && selection.some((entry) => entry.hidden));
   const writable = $derived(section === 'files' && drive.folder !== null && !operationBusy);
   const dialogTitle = $derived(dialog?.kind === 'create-folder' ? 'New folder'
     : dialog?.kind === 'create-file' ? 'Create file'
@@ -108,14 +115,23 @@
   onMount(() => {
     sidebarWidth = readPaneWidth(sidebarPreference, minSidebarWidth, maxSidebarWidth);
     previewWidth = readPaneWidth(previewPreference, minPreviewWidth, maxPreviewWidth);
-    drive.onWorkspaceLocked = () => {
-      storagePanel?.lock();
-      if (activeWorkspace?.secure) void chooseWorkspace();
+    drive.onVaultLocked = () => vaultToggle?.lock();
+    drive.onVisibilityChange = () => {
+      if (vaultUnlocked) {
+        void drive.refresh();
+        photosGallery?.refresh();
+      } else {
+        clearWorkspace();
+        drive.clearListing();
+        photosGallery?.refresh();
+        void drive.refresh();
+      }
     };
     drive.initialize();
     void drive.loadSession();
     return () => {
-      drive.onWorkspaceLocked = undefined;
+      drive.onVaultLocked = undefined;
+      drive.onVisibilityChange = undefined;
       drive.disconnect();
       clearWorkspace();
     };
@@ -123,7 +139,12 @@
 
   $effect(() => {
     if (!drive.client) {
-      untrack(() => { clearWorkspace(); activeWorkspace = undefined; });
+      untrack(() => {
+        clearWorkspace();
+        activeWorkspace = undefined;
+        vaultEnabled = false;
+        vaultUnlocked = false;
+      });
       return;
     }
     const url = page.shallow?.url ?? page.url;
@@ -132,10 +153,7 @@
       || (!workspaceId && activeWorkspace && !activeWorkspace.defaultWorkspace)) {
       untrack(() => {
         clearWorkspace();
-        drive.entries = [];
-        drive.folder = null;
-        drive.openedFile = null;
-        drive.breadcrumbs = [];
+        drive.clearListing();
       });
       return;
     }
@@ -169,12 +187,15 @@
     queue.dispose();
     clearSelection();
     token = '';
+    filter = '';
     searchOpen = false;
     vectorMapOpen = false;
     entryMenu = undefined;
     clipboard = null;
     preview = null;
     dialog = null;
+    dialogName = '';
+    dialogError = '';
     operationBusy = false;
     notice = undefined;
   }
@@ -183,18 +204,35 @@
     notice = { message, warning };
   }
 
-  async function chooseWorkspace(workspace?: Workspace, sessionToken?: string, updateUrl = true) {
-    if (activeWorkspace?.workspaceId === workspace?.workspaceId) return;
+  async function chooseWorkspace(workspace: Workspace, updateUrl = true) {
+    if (activeWorkspace?.workspaceId === workspace.workspaceId) return;
     clearWorkspace();
     activeWorkspace = workspace;
-    drive.selectWorkspace(workspace, sessionToken);
-    if (updateUrl) {
-      const url = new URL(resolve('files/'), window.location.origin);
-      if (workspace && !workspace.defaultWorkspace) url.searchParams.set('workspace', workspace.workspaceId);
-      // The path is resolved above, before URLSearchParams adds workspace context.
-      // eslint-disable-next-line svelte/no-navigation-without-resolve
-      await goto(url);
-    }
+    drive.selectWorkspace(workspace);
+    if (updateUrl) await navigateToPath('files', []);
+  }
+
+  function changeVaultAccess(token?: string) {
+    const hiddenLocation = !token && (drive.folder?.hidden || drive.openedFile?.hidden);
+    const safePath = hiddenLocation
+      ? drive.breadcrumbs.slice(1).filter((entry) => !entry.hidden).map((entry) => entry.name)
+      : undefined;
+    clearWorkspace();
+    drive.setVaultToken(token);
+    vaultUnlocked = Boolean(token);
+    if (safePath) void navigateToPath('files', safePath, true).catch((error) => notify(fileError(error), true));
+  }
+
+  async function navigateToPath(destination: Section, names: string[], replaceState = false) {
+    const path = names.length
+      ? resolve('/files/[...path]', { path: names.map(encodeURIComponent).join('/') })
+      : resolve('files/');
+    const url = new URL(path, window.location.origin);
+    if (destination !== 'files') url.searchParams.set('view', destination);
+    if (activeWorkspace && !activeWorkspace.defaultWorkspace) url.searchParams.set('workspace', activeWorkspace.workspaceId);
+    // Both path branches use resolve() above; only query parameters change here.
+    // eslint-disable-next-line svelte/no-navigation-without-resolve
+    if (url.pathname !== page.url.pathname || url.search !== page.url.search) await goto(url, { replaceState });
   }
 
   async function navigate(destination: Section, entry?: Entry, replaceState = false) {
@@ -208,15 +246,7 @@
     try {
       const names = destination === 'files' && entry ? await drive.pathFor(entry, request.signal) : [];
       if (request.signal.aborted) return;
-      const path = names.length
-        ? resolve('/files/[...path]', { path: names.map(encodeURIComponent).join('/') })
-        : resolve('files/');
-      const url = new URL(path, window.location.origin);
-      if (destination !== 'files') url.searchParams.set('view', destination);
-      if (activeWorkspace && !activeWorkspace.defaultWorkspace) url.searchParams.set('workspace', activeWorkspace.workspaceId);
-      // Both path branches use resolve() above; only query parameters change here.
-      // eslint-disable-next-line svelte/no-navigation-without-resolve
-      if (url.pathname !== page.url.pathname || url.search !== page.url.search) await goto(url, { replaceState });
+      await navigateToPath(destination, names, replaceState);
     } catch (error) {
       if (!request.signal.aborted) notify(fileError(error), true);
     }
@@ -260,6 +290,7 @@
     entryMenu = undefined;
     searchOpen = false;
     if (action === 'preview') inspectEntry(entry);
+    else if (action === 'hide' || action === 'unhide') void setHidden([entry], action === 'hide');
     else if (!entry.trashed && !operationBusy) {
       pickDialog(action === 'rename' ? { kind: 'rename', entry } : { kind: 'trash', entries: [entry] });
     }
@@ -333,6 +364,26 @@
     } finally {
       if (!operation.signal.aborted) operationBusy = false;
     }
+  }
+
+  async function setHidden(entries: Entry[], hidden: boolean) {
+    if (!vaultUnlocked) return;
+    const items = entries.filter((entry) => entry.hidden !== hidden && !entry.trashed);
+    if (!items.length) return;
+    const done = await runOperation(async (client, signal) => {
+      for (let offset = 0; offset < items.length; offset += visibilityBatchSize) {
+        const batch = items.slice(offset, offset + visibilityBatchSize);
+        try {
+          await client.files.setEntriesHidden({ entryIds: batch.map((entry) => entry.entryId), hidden }, rpcOptions(signal));
+          signal.throwIfAborted();
+          drive.updatePreferenceVisibility(batch, hidden);
+        } catch (error) {
+          if (offset) throw new Error(`Visibility changed for ${offset} of ${items.length} items. ${fileError(error)}`, { cause: error });
+          throw error;
+        }
+      }
+    }, hidden ? 'Hidden while the vault is locked.' : 'Visible while the vault is locked.');
+    if (done) preview = null;
   }
 
   async function submitDialog(event: SubmitEvent) {
@@ -596,7 +647,7 @@
         {/each}
       </nav>
       <WorkspaceStorage client={drive.client} selectedId={activeWorkspace?.workspaceId}
-        onSelect={chooseWorkspace} bind:this={storagePanel} />
+        onSelect={chooseWorkspace} bind:vaultEnabled />
       <div class="drive-sidebar-foot">
         {#if account}
           <span class="drive-account" title={account.name}>{account.name}</span>
@@ -642,6 +693,9 @@
           <TransferPanel {jobs} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
         {/if}
         <ThemeControl />
+        {#if vaultEnabled}
+          <VaultToggle client={drive.client} onTokenChange={changeVaultAccess} bind:this={vaultToggle} />
+        {/if}
         {#if drive.session?.mode !== 'disabled'}
           <button class="drive-mobile-disconnect" type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
             {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
@@ -668,8 +722,10 @@
         </div>
 
         {#if section === 'photos'}
-          <PhotosGallery client={drive.client} loadThumbnail={thumbnails} onDownload={download}
-            bind:this={photosGallery} />
+          {#key drive.client}
+            <PhotosGallery client={drive.client} loadThumbnail={thumbnails} onDownload={download}
+              bind:this={photosGallery} />
+          {/key}
           <footer class="drive-footer"><IndexingStatus client={drive.client} /></footer>
         {:else}
         {#if section === 'trash'}
@@ -687,6 +743,12 @@
                   {#if selection[0].kind === EntryKind.FILE}
                     <button type="button" onclick={() => download(selection[0])}>Download</button>
                   {/if}
+                {/if}
+                {#if canHideSelection}
+                  <button type="button" onclick={() => setHidden(selection, true)}>Hide</button>
+                {/if}
+                {#if canUnhideSelection}
+                  <button type="button" onclick={() => setHidden(selection, false)}>Unhide</button>
                 {/if}
                 <button type="button" disabled={operationBusy || !selection.some((entry) => entry.kind === EntryKind.FILE)} onclick={() => stash('copy')}>Copy</button>
                 <button type="button" disabled={operationBusy} onclick={() => stash('move')}>Cut</button>
@@ -761,14 +823,15 @@
     {/if}
     {#if entryMenu}
       {#key entryMenu}
-        <EntryMenu target={entryMenu} allowChanges={entryMenu.entry ? !operationBusy : writable} onAction={runEntryAction}
+        <EntryMenu target={entryMenu} allowChanges={entryMenu.entry ? !operationBusy : writable}
+          allowVisibilityChanges={canSetHidden} onAction={runEntryAction}
           onCreate={(kind) => { if (writable) pickDialog({ kind }); }}
           onDismiss={() => { entryMenu = undefined; }} />
       {/key}
     {/if}
     {#if searchOpen}
       <SearchDialog client={drive.client} folderId={section === 'files' ? drive.location.folderId : ''}
-        bind:semanticEnabled allowChanges={!operationBusy} onAction={runEntryAction}
+        bind:semanticEnabled allowChanges={!operationBusy} allowVisibilityChanges={vaultUnlocked} onAction={runEntryAction}
         onClose={() => { searchOpen = false; }} onOpen={openEntry} onOpenMap={openVectorMap} />
     {/if}
     {#if vectorMapOpen}

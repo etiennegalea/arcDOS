@@ -480,6 +480,7 @@
               type="button"
               class="entry-name"
               aria-label={entry.name}
+              aria-describedby={entry.hidden ? `entry-hidden-${entry.entryId}` : undefined}
               aria-pressed={marked}
               aria-haspopup={onContext ? 'menu' : undefined}
               title={entry.name}
@@ -497,7 +498,15 @@
                   <Icon name={icon} size={view === 'grid' ? 33 : 18} />
                 {/if}
               </span>
-              <span class="entry-title">{entry.name}</span>
+              <span class="entry-title-line">
+                <span class="entry-title">{entry.name}</span>
+                {#if entry.hidden}
+                  <span class="entry-hidden" title="Hidden">
+                    <Icon name="lock" size={13} />
+                    <span class="drive-sr-only" id={`entry-hidden-${entry.entryId}`}>Hidden</span>
+                  </span>
+                {/if}
+              </span>
             </button>
             <span class="modified" title={dateLabel(entry)}>{dateLabel(entry)}</span>
             <span class="size">{sizeLabel(entry)}</span>
@@ -656,6 +665,9 @@
 
   .entry-icon.folder-icon { color: var(--drive-accent, #3b6e52); }
   .entry-icon.image-icon { color: var(--drive-image, #4e678a); }
+
+  .entry-title-line { display: flex; align-items: center; gap: 0.3rem; min-width: 0; }
+  .entry-hidden { display: inline-flex; flex: none; color: var(--drive-vault-accent); }
 
   .entry-title {
     overflow: hidden;

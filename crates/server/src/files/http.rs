@@ -41,10 +41,17 @@ async fn download(
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    let (file, resource) = match api.run(move |store| store.download(&entry_id)).await {
+    let access = api.vault_access(&headers);
+    let (file, resource) = match api
+        .run_with_access(access.clone(), move |store| store.download(&entry_id))
+        .await
+    {
         Ok(opened) => opened,
         Err(error) => return error_response(error),
     };
+    if resource.hidden && !access.unlocked() {
+        return error_response(Error::VaultLocked);
+    }
     let size = resource.entry.size;
     let tag = etag(&resource.revision);
     let (status, start, length, content_range) =
@@ -71,10 +78,22 @@ async fn download(
         if start != 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
             return http_error(StatusCode::INTERNAL_SERVER_ERROR, "Could not seek the file");
         }
-        Body::from_stream(ReaderStream::with_capacity(
-            file.take(length),
-            READ_BUFFER_BYTES,
-        ))
+        let hidden = resource.hidden;
+        Body::from_stream(
+            ReaderStream::with_capacity(file.take(length), READ_BUFFER_BYTES).and_then(
+                move |chunk| {
+                    let result = if hidden && !access.unlocked() {
+                        Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "vault is locked",
+                        ))
+                    } else {
+                        Ok(chunk)
+                    };
+                    std::future::ready(result)
+                },
+            ),
+        )
     };
 
     let mut response = Response::new(body);
@@ -118,6 +137,9 @@ async fn append_upload(
     };
     if length > MAX_CHUNK_BYTES {
         return http_error(StatusCode::PAYLOAD_TOO_LARGE, "Upload chunk is too large");
+    }
+    if let Err(error) = api.authorized_upload(id, api.vault_access(&headers)).await {
+        return error_response(error);
     }
 
     let reader = StreamReader::new(body.into_data_stream().map_err(io::Error::other));

@@ -9,7 +9,7 @@ use arcdos_protocol::{connect::arcdos::files::v1 as service, proto::arcdos::file
 use arcdos_protocol::{
     connect::arcdos::search::v1 as search_service, proto::arcdos::search::v1 as search_pb,
 };
-use arcdos_transfers::{TransferError, Upload, UploadSpec};
+use arcdos_transfers::{Upload, UploadSpec};
 use buffa_types::google::protobuf::Timestamp;
 use connectrpc::{
     ConnectError, ErrorDetail, Limits, RequestContext, Response, ServiceRequest, ServiceResult,
@@ -17,7 +17,7 @@ use connectrpc::{
 use uuid::Uuid;
 
 use super::{
-    Error, FileApi, Result,
+    Error, FileApi, Result, VaultAccess,
     catalog::Change,
     faces::{Correction, Face},
     index,
@@ -36,6 +36,7 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
         service::FILE_SERVICE_RESTORE_ENTRY_SPEC.procedure,
         service::FILE_SERVICE_LIST_TRASH_SPEC.procedure,
         service::FILE_SERVICE_LIST_CHANGES_SPEC.procedure,
+        service::FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC.procedure,
         service::TRANSFER_SERVICE_BEGIN_UPLOAD_SPEC.procedure,
         service::TRANSFER_SERVICE_GET_UPLOAD_SPEC.procedure,
         service::TRANSFER_SERVICE_COMMIT_UPLOAD_SPEC.procedure,
@@ -59,6 +60,11 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
     let connect = procedures
         .iter()
         .fold(connect, |router, procedure| {
+            let limits = if *procedure == service::FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC.procedure {
+                limits.with_max_request_body_size(32 * 1024)
+            } else {
+                limits
+            };
             router.with_route_limits(procedure, limits)
         })
         .into_axum_service();
@@ -73,7 +79,7 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
 impl search_service::SearchService for FileApi {
     async fn search_files(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, search_pb::SearchFilesRequest>,
     ) -> ServiceResult<search_pb::SearchFilesResponse> {
         let request = request.to_owned_message();
@@ -106,6 +112,8 @@ impl search_service::SearchService for FileApi {
         } else {
             100
         };
+        let access = self.vault_access(ctx.headers());
+        let vault_unlocked = access.validate()?;
         let candidates = if request.semantic_enabled.unwrap_or(true)
             && !expression.is_empty()
             && kind != Some(2)
@@ -121,16 +129,17 @@ impl search_service::SearchService for FileApi {
                 search_candidates(
                     self.semantic.as_ref(),
                     request.query.clone(),
-                    candidate_limit
+                    candidate_limit,
+                    vault_unlocked,
                 ),
-                search_candidates(image, request.query, candidate_limit),
+                search_candidates(image, request.query, candidate_limit, vault_unlocked),
             );
             [text, image]
         } else {
             [Vec::new(), Vec::new()]
         };
         let (hits, has_more) = self
-            .run(move |store| {
+            .run_with_access(access.clone(), move |store| {
                 filters.folder_prefix = store.search_folder_prefix(&scope)?;
                 let (hits, has_more) = store.search(&expression, &filters, limit)?;
                 if candidates.iter().all(Vec::is_empty) {
@@ -158,6 +167,7 @@ impl search_service::SearchService for FileApi {
         })
         .await
         .map_err(|_| Error::Inconsistent)?;
+        access.validate()?;
         Response::ok(search_pb::SearchFilesResponse {
             hits: hits
                 .into_iter()
@@ -187,10 +197,22 @@ impl search_service::SearchService for FileApi {
 
     async fn get_indexing_status(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         _request: ServiceRequest<'_, search_pb::GetIndexingStatusRequest>,
     ) -> ServiceResult<search_pb::GetIndexingStatusResponse> {
-        let progress = self.indexing.snapshot();
+        let mut progress = self.indexing.snapshot();
+        let access = self.vault_access(ctx.headers());
+        if !access.validate()?
+            && let Some((total, pending, waiting)) = self
+                .run_with_access(access, |store| store.visible_indexing_progress())
+                .await?
+        {
+            progress.total_items = total;
+            progress.pending_items = pending;
+            progress.completed_items = total.saturating_sub(pending);
+            progress.retrying = waiting;
+            progress.semantic_active = false;
+        }
         Response::ok(search_pb::GetIndexingStatusResponse {
             scanning: progress.scanning,
             pending_items: progress.pending_items,
@@ -204,12 +226,12 @@ impl search_service::SearchService for FileApi {
 
     async fn set_tags(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, search_pb::SetTagsRequest>,
     ) -> ServiceResult<search_pb::SetTagsResponse> {
         let request = request.to_owned_message();
         let tags = self
-            .run(move |store| {
+            .run_visible(ctx.headers(), move |store| {
                 store.set_tags(&request.entry_id, &request.expected_revision, request.tags)
             })
             .await?;
@@ -221,10 +243,11 @@ impl search_service::SearchService for FileApi {
 
     async fn list_vector_files(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, search_pb::ListVectorFilesRequest>,
     ) -> ServiceResult<search_pb::ListVectorFilesResponse> {
         let request = request.to_owned_message();
+        let access = self.vault_access(ctx.headers());
         let text = self
             .semantic
             .as_ref()
@@ -234,7 +257,9 @@ impl search_service::SearchService for FileApi {
             .as_ref()
             .and_then(SemanticIndex::vector_source);
         let (files, next_page_token) = self
-            .run(move |store| store.vector_files(&request.page_token, request.photos_only))
+            .run_with_access(access.clone(), move |store| {
+                store.vector_files(&request.page_token, request.photos_only)
+            })
             .await?;
         let files = tokio::task::spawn_blocking(move || {
             let text = text.as_ref().map(|source| source.open()).transpose()?;
@@ -294,6 +319,7 @@ impl search_service::SearchService for FileApi {
             tracing::debug!(%error, "could not read workspace vector data");
             Error::Inconsistent
         })?;
+        access.validate()?;
         Response::ok(search_pb::ListVectorFilesResponse {
             files,
             next_page_token,
@@ -303,7 +329,7 @@ impl search_service::SearchService for FileApi {
 
     async fn get_image_neighbors(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, search_pb::GetImageNeighborsRequest>,
     ) -> ServiceResult<search_pb::GetImageNeighborsResponse> {
         let request = request.to_owned_message();
@@ -311,13 +337,24 @@ impl search_service::SearchService for FileApi {
         if request.revision.is_empty() || request.revision.len() > 128 {
             return Err(Error::Invalid("invalid image revision").into());
         }
+        let access = self.vault_access(ctx.headers());
+        let vault_unlocked = access.validate()?;
         let Some(index) = &self.image_semantic else {
             return Response::ok(search_pb::GetImageNeighborsResponse::default());
         };
         let revision = request.revision;
+        let (source_id, source_revision) = (id.clone(), revision.clone());
+        if !self
+            .run_with_access(access.clone(), move |store| {
+                store.has_current_image(&source_id, &source_revision)
+            })
+            .await?
+        {
+            return Response::ok(search_pb::GetImageNeighborsResponse::default());
+        }
         let matches = tokio::time::timeout(
             Duration::from_secs(1),
-            index.image_neighbors(id.clone(), revision.clone()),
+            index.image_neighbors(id.clone(), revision.clone(), vault_unlocked),
         )
         .await
         .map_err(|_| ConnectError::unavailable("image connections are busy"))?
@@ -326,7 +363,9 @@ impl search_service::SearchService for FileApi {
             ConnectError::unavailable("image connections are unavailable")
         })?;
         let matches = self
-            .run(move |store| store.current_image_neighbors(&id, &revision, matches))
+            .run_with_access(access, move |store| {
+                store.current_image_neighbors(&id, &revision, matches)
+            })
             .await?;
         Response::ok(search_pb::GetImageNeighborsResponse {
             neighbors: matches
@@ -344,7 +383,7 @@ impl search_service::SearchService for FileApi {
 
     async fn set_image_topics(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, search_pb::SetImageTopicsRequest>,
     ) -> ServiceResult<search_pb::SetImageTopicsResponse> {
         let request = request.to_owned_message();
@@ -354,7 +393,9 @@ impl search_service::SearchService for FileApi {
             .map(|target| (target.entry_id, target.expected_revision))
             .collect();
         let topic = self
-            .run(move |store| store.set_image_topics(targets, request.topic))
+            .run_visible(ctx.headers(), move |store| {
+                store.set_image_topics(targets, request.topic)
+            })
             .await?;
         Response::ok(search_pb::SetImageTopicsResponse {
             topic,
@@ -364,12 +405,12 @@ impl search_service::SearchService for FileApi {
 
     async fn set_photo_people(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, search_pb::SetPhotoPeopleRequest>,
     ) -> ServiceResult<search_pb::SetPhotoPeopleResponse> {
         let request = request.to_owned_message();
         let people = self
-            .run(move |store| {
+            .run_visible(ctx.headers(), move |store| {
                 store.set_photo_people(
                     &request.entry_id,
                     &request.expected_revision,
@@ -385,7 +426,7 @@ impl search_service::SearchService for FileApi {
 
     async fn update_photo_face(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, search_pb::UpdatePhotoFaceRequest>,
     ) -> ServiceResult<search_pb::UpdatePhotoFaceResponse> {
         use search_pb::update_photo_face_request::Change;
@@ -398,7 +439,7 @@ impl search_service::SearchService for FileApi {
             _ => return Err(Error::Invalid("choose a face correction").into()),
         };
         let face = self
-            .run(move |store| {
+            .run_visible(ctx.headers(), move |store| {
                 store.correct_photo_face(
                     &request.entry_id,
                     &request.expected_revision,
@@ -453,15 +494,19 @@ async fn search_candidates(
     index: Option<&SemanticIndex>,
     query: String,
     limit: usize,
+    vault_unlocked: bool,
 ) -> Vec<Candidate> {
     let Some(index) = index else {
         return Vec::new();
     };
-    tokio::time::timeout(Duration::from_secs(1), index.candidates(query, limit))
-        .await
-        .ok()
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default()
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        index.candidates(query, limit, vault_unlocked),
+    )
+    .await
+    .ok()
+    .and_then(std::result::Result::ok)
+    .unwrap_or_default()
 }
 
 fn merge_search(
@@ -546,12 +591,14 @@ fn search_links(hits: &[SearchHit]) -> Vec<search_pb::SearchLink> {
 impl service::FileService for FileApi {
     async fn get_entry(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::GetEntryRequest>,
     ) -> ServiceResult<pb::GetEntryResponse> {
         let request = request.to_owned_message();
         let entry = self
-            .run(move |store| store.get_path(&request.entry_id, &request.path))
+            .run_visible(ctx.headers(), move |store| {
+                store.get_path(&request.entry_id, &request.path)
+            })
             .await?;
         Response::ok(pb::GetEntryResponse {
             entry: to_entry(entry).into(),
@@ -561,12 +608,12 @@ impl service::FileService for FileApi {
 
     async fn list_entries(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::ListEntriesRequest>,
     ) -> ServiceResult<pb::ListEntriesResponse> {
         let request = request.to_owned_message();
         let page = self
-            .run(move |store| {
+            .run_visible(ctx.headers(), move |store| {
                 store.list(&request.parent_id, request.page_size, &request.page_token)
             })
             .await?;
@@ -580,12 +627,12 @@ impl service::FileService for FileApi {
 
     async fn create_directory(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::CreateDirectoryRequest>,
     ) -> ServiceResult<pb::CreateDirectoryResponse> {
         let request = request.to_owned_message();
         let entry = self
-            .run(move |store| {
+            .run_visible(ctx.headers(), move |store| {
                 store.create_directory(
                     &request.parent_id,
                     &request.name,
@@ -601,12 +648,12 @@ impl service::FileService for FileApi {
 
     async fn move_entry(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::MoveEntryRequest>,
     ) -> ServiceResult<pb::MoveEntryResponse> {
         let request = request.to_owned_message();
         let entry = self
-            .run(move |store| {
+            .run_visible(ctx.headers(), move |store| {
                 store.move_entry(
                     &request.entry_id,
                     &request.expected_revision,
@@ -625,12 +672,12 @@ impl service::FileService for FileApi {
 
     async fn copy_entry(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::CopyEntryRequest>,
     ) -> ServiceResult<pb::CopyEntryResponse> {
         let request = request.to_owned_message();
         let job = self
-            .run(move |store| {
+            .run_visible(ctx.headers(), move |store| {
                 store.plan_copy(
                     &request.entry_id,
                     &request.expected_revision,
@@ -644,7 +691,9 @@ impl service::FileService for FileApi {
         let job = tokio::task::spawn_blocking(move || job.copy())
             .await
             .map_err(|_| Error::Inconsistent)??;
-        let entry = self.run(move |store| store.finish_copy(job)).await?;
+        let entry = self
+            .run_visible(ctx.headers(), move |store| store.finish_copy(job))
+            .await?;
         Response::ok(pb::CopyEntryResponse {
             entry: to_entry(entry).into(),
             ..Default::default()
@@ -653,12 +702,14 @@ impl service::FileService for FileApi {
 
     async fn trash_entry(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::TrashEntryRequest>,
     ) -> ServiceResult<pb::TrashEntryResponse> {
         let request = request.to_owned_message();
         let entry = self
-            .run(move |store| store.trash(&request.entry_id, &request.expected_revision))
+            .run_visible(ctx.headers(), move |store| {
+                store.trash(&request.entry_id, &request.expected_revision)
+            })
             .await?;
         Response::ok(pb::TrashEntryResponse {
             entry: to_entry(entry).into(),
@@ -668,12 +719,12 @@ impl service::FileService for FileApi {
 
     async fn restore_entry(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::RestoreEntryRequest>,
     ) -> ServiceResult<pb::RestoreEntryResponse> {
         let request = request.to_owned_message();
         let entry = self
-            .run(move |store| {
+            .run_visible(ctx.headers(), move |store| {
                 store.restore(
                     &request.entry_id,
                     &request.expected_revision,
@@ -689,12 +740,14 @@ impl service::FileService for FileApi {
 
     async fn list_trash(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::ListTrashRequest>,
     ) -> ServiceResult<pb::ListTrashResponse> {
         let request = request.to_owned_message();
         let page = self
-            .run(move |store| store.list_trash(request.page_size, &request.page_token))
+            .run_visible(ctx.headers(), move |store| {
+                store.list_trash(request.page_size, &request.page_token)
+            })
             .await?;
         Response::ok(pb::ListTrashResponse {
             entries: page.entries.into_iter().map(to_entry).collect(),
@@ -706,11 +759,13 @@ impl service::FileService for FileApi {
 
     async fn list_changes(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::ListChangesRequest>,
     ) -> ServiceResult<pb::ListChangesResponse> {
         let (after, size) = (request.after_sequence, request.page_size);
-        let changes = self.run(move |store| store.changes(after, size)).await?;
+        let changes = self
+            .run_visible(ctx.headers(), move |store| store.changes(after, size))
+            .await?;
         let next_sequence = changes.last().map_or(after, |change| change.sequence);
         Response::ok(pb::ListChangesResponse {
             changes: changes.into_iter().map(to_change).collect(),
@@ -718,13 +773,29 @@ impl service::FileService for FileApi {
             ..Default::default()
         })
     }
+
+    async fn set_entries_hidden(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, pb::SetEntriesHiddenRequest>,
+    ) -> ServiceResult<pb::SetEntriesHiddenResponse> {
+        let request = request.to_owned_message();
+        self.run_visible(ctx.headers(), move |store| {
+            if !store.vault_unlocked() {
+                return Err(Error::VaultLocked);
+            }
+            store.set_entries_hidden(&request.entry_ids, request.hidden)
+        })
+        .await?;
+        Response::ok(pb::SetEntriesHiddenResponse::default())
+    }
 }
 
 #[allow(refining_impl_trait)]
 impl service::TransferService for FileApi {
     async fn begin_upload(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::BeginUploadRequest>,
     ) -> ServiceResult<pb::BeginUploadResponse> {
         let digest = request
@@ -734,7 +805,7 @@ impl service::TransferService for FileApi {
         let length = request.size_bytes;
         let request = request.to_owned_message();
         let target = self
-            .run(move |store| {
+            .run_visible(ctx.headers(), move |store| {
                 store.upload_target(
                     &request.parent_id,
                     &request.name,
@@ -760,11 +831,13 @@ impl service::TransferService for FileApi {
 
     async fn get_upload(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::GetUploadRequest>,
     ) -> ServiceResult<pb::GetUploadResponse> {
         let id = upload_id(request.upload_id)?;
-        let upload = self.uploads.status(id).await.map_err(Error::from)?;
+        let upload = self
+            .authorized_upload(id, self.vault_access(ctx.headers()))
+            .await?;
         Response::ok(pb::GetUploadResponse {
             upload: to_upload(upload).into(),
             ..Default::default()
@@ -773,13 +846,15 @@ impl service::TransferService for FileApi {
 
     async fn commit_upload(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::CommitUploadRequest>,
     ) -> ServiceResult<pb::CommitUploadResponse> {
         let id = upload_id(request.upload_id)?;
         let expected = request.expected_parent_revision.to_owned();
         let replacement = request.replace_revision.to_owned();
-        let entry = self.commit(id, expected, replacement).await?;
+        let entry = self
+            .commit(id, expected, replacement, self.vault_access(ctx.headers()))
+            .await?;
         Response::ok(pb::CommitUploadResponse {
             entry: to_entry(entry).into(),
             ..Default::default()
@@ -788,29 +863,43 @@ impl service::TransferService for FileApi {
 
     async fn cancel_upload(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::CancelUploadRequest>,
     ) -> ServiceResult<pb::CancelUploadResponse> {
         let id = upload_id(request.upload_id)?;
+        self.authorized_upload(id, self.vault_access(ctx.headers()))
+            .await?;
         self.uploads.cancel(id).await.map_err(Error::from)?;
         Response::ok(pb::CancelUploadResponse::default())
     }
 }
 
 impl FileApi {
-    async fn commit(&self, id: Uuid, expected: String, replacement: String) -> Result<Resource> {
+    async fn commit(
+        &self,
+        id: Uuid,
+        expected: String,
+        replacement: String,
+        access: VaultAccess,
+    ) -> Result<Resource> {
         let upload_id = id.to_string();
-        let prepared = match self.uploads.prepare_commit(id).await {
+        let result = match self.authorized_upload(id, access.clone()).await {
+            Ok(_) => self.uploads.prepare_commit(id).await.map_err(Error::from),
+            Err(error) => Err(error),
+        };
+        let prepared = match result {
             Ok(prepared) => prepared,
-            Err(TransferError::NotFound) => {
+            Err(Error::NotFound) => {
                 return self
-                    .run(move |store| store.committed_upload(&upload_id)?.ok_or(Error::NotFound))
+                    .run_with_access(access, move |store| {
+                        store.committed_upload(&upload_id)?.ok_or(Error::NotFound)
+                    })
                     .await;
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         };
         let (entry, prepared) = self
-            .run(move |store| {
+            .run_with_access(access, move |store| {
                 let entry = if prepared.is_staged() {
                     let target = &prepared.upload().target;
                     let expected = if expected.is_empty() {
@@ -866,6 +955,7 @@ fn to_entry(resource: Resource) -> pb::Entry {
         revision: resource.revision,
         modified_at: timestamp(resource.entry.mtime_sec, resource.entry.mtime_nsec as i32).into(),
         trashed,
+        hidden: resource.hidden,
         ..Default::default()
     }
 }
@@ -880,6 +970,7 @@ fn to_change(change: Change) -> pb::Change {
         6 => pb::ChangeKind::Uploaded,
         7 => pb::ChangeKind::Modified,
         8 => pb::ChangeKind::Removed,
+        9 => pb::ChangeKind::VisibilityChanged,
         _ => pb::ChangeKind::Unspecified,
     };
     pb::Change {
@@ -935,6 +1026,7 @@ impl From<Error> for ConnectError {
             Error::Stale => Self::aborted(message),
             Error::Conflict(_) => Self::failed_precondition(message),
             Error::Forbidden => Self::permission_denied(message),
+            Error::VaultLocked => Self::unauthenticated(message),
             Error::Exhausted => Self::resource_exhausted(message),
             _ => Self::internal(message).with_source(error),
         }

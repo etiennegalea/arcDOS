@@ -18,12 +18,12 @@ export type FileAuth =
   | { mode: 'oidc'; csrf: string }
   | { mode: 'disabled' };
 
-export interface WorkspaceScope { id: string; token?: string }
+export interface WorkspaceScope { id?: string; token?: string }
 
 export function createFileClient(origin: string, auth: FileAuth, onUnauthenticated: () => void, scope?: WorkspaceScope): FileClient {
   const credentials: RequestCredentials = auth.mode === 'development' ? 'omit' : 'same-origin';
   const options: RequestInit = { credentials, mode: 'same-origin', cache: 'no-store', redirect: 'error' };
-  const prefix = scope ? `/_workspaces/${encodeURIComponent(scope.id)}` : '';
+  const prefix = scope?.id ? `/_workspaces/${encodeURIComponent(scope.id)}` : '';
   function makeTransport(baseUrl: string) { return createConnectTransport({
     baseUrl,
     useBinaryFormat: true,

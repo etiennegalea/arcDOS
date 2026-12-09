@@ -4,7 +4,7 @@ Open `/files`, the landing page. With `ARCDOS_AUTH_ENABLED=false` and a data roo
 
 ## Browse and organize
 
-The storage sidebar shows the total and used capacity of configured filesystems. Select another configured workspace to browse its files. **Unlock secure workspace** requires the preset password; **Lock secure workspace** clears its visible files and revokes that session. Unlock sessions last 15 minutes and are not saved across reloads. [Setup](deployment/workspaces.md)
+The storage sidebar shows the capacity of configured drives. The lock icon at the top right controls the vault. Enter the preset password to see hidden files and folders in their usual locations. While unlocked, use **Hide** or **Unhide** in the item menu. Items inside a hidden folder inherit its visibility. Moving an item out of a hidden folder into a visible one makes it visible again. Select the open lock to lock the vault. Unlock sessions last 15 minutes and end when the page reloads. [Vault setup](deployment/workspaces.md)
 
 - Single-click a folder to select it or a file to preview it. Double-click or press Enter to open an entry at its named URL, such as `/files/Projects/Notes.txt`. Right-click an entry or press Shift+F10 for **Preview**, **Rename**, or **Delete**. **Delete** opens the rubbish bin confirmation. Renaming or moving an item changes its URL.
 - Drag the sidebar divider left or right to resize it on desktop, or focus it and use the arrow keys. The browser remembers the width.

@@ -163,6 +163,7 @@ pub enum ChangeKind {
     CHANGE_KIND_UPLOADED = 6i32,
     CHANGE_KIND_MODIFIED = 7i32,
     CHANGE_KIND_REMOVED = 8i32,
+    CHANGE_KIND_VISIBILITY_CHANGED = 9i32,
 }
 impl ChangeKind {
     ///Idiomatic alias for [`Self::CHANGE_KIND_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -192,6 +193,9 @@ impl ChangeKind {
     ///Idiomatic alias for [`Self::CHANGE_KIND_REMOVED`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Removed: Self = Self::CHANGE_KIND_REMOVED;
+    ///Idiomatic alias for [`Self::CHANGE_KIND_VISIBILITY_CHANGED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const VisibilityChanged: Self = Self::CHANGE_KIND_VISIBILITY_CHANGED;
 }
 impl ::core::default::Default for ChangeKind {
     fn default() -> Self {
@@ -296,6 +300,7 @@ impl ::buffa::Enumeration for ChangeKind {
             6i32 => ::core::option::Option::Some(Self::CHANGE_KIND_UPLOADED),
             7i32 => ::core::option::Option::Some(Self::CHANGE_KIND_MODIFIED),
             8i32 => ::core::option::Option::Some(Self::CHANGE_KIND_REMOVED),
+            9i32 => ::core::option::Option::Some(Self::CHANGE_KIND_VISIBILITY_CHANGED),
             _ => ::core::option::Option::None,
         }
     }
@@ -313,6 +318,7 @@ impl ::buffa::Enumeration for ChangeKind {
             Self::CHANGE_KIND_UPLOADED => "CHANGE_KIND_UPLOADED",
             Self::CHANGE_KIND_MODIFIED => "CHANGE_KIND_MODIFIED",
             Self::CHANGE_KIND_REMOVED => "CHANGE_KIND_REMOVED",
+            Self::CHANGE_KIND_VISIBILITY_CHANGED => "CHANGE_KIND_VISIBILITY_CHANGED",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -342,6 +348,9 @@ impl ::buffa::Enumeration for ChangeKind {
             "CHANGE_KIND_REMOVED" => {
                 ::core::option::Option::Some(Self::CHANGE_KIND_REMOVED)
             }
+            "CHANGE_KIND_VISIBILITY_CHANGED" => {
+                ::core::option::Option::Some(Self::CHANGE_KIND_VISIBILITY_CHANGED)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -356,6 +365,7 @@ impl ::buffa::Enumeration for ChangeKind {
             Self::CHANGE_KIND_UPLOADED,
             Self::CHANGE_KIND_MODIFIED,
             Self::CHANGE_KIND_REMOVED,
+            Self::CHANGE_KIND_VISIBILITY_CHANGED,
         ]
     }
 }
@@ -418,6 +428,8 @@ pub struct Workspace {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub capacity_available: bool,
+    /// Legacy field. The vault is no longer represented by a workspace.
+    ///
     /// Field 8: `secure`
     #[serde(
         rename = "secure",
@@ -674,6 +686,8 @@ pub const __WORKSPACE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ListWorkspacesRequest {
+    /// Legacy field. Workspace discovery no longer depends on the vault session.
+    ///
     /// Field 1: `secure_session_token`
     #[serde(
         rename = "secureSessionToken",
@@ -804,8 +818,6 @@ pub const __LIST_WORKSPACES_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEnt
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ListWorkspacesResponse {
-    /// Locked workspace metadata is never included.
-    ///
     /// Field 1: `workspaces`
     #[serde(
         rename = "workspaces",
@@ -813,6 +825,8 @@ pub struct ListWorkspacesResponse {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub workspaces: ::buffa::alloc::vec::Vec<Workspace>,
+    /// Whether an operator has configured a vault password.
+    ///
     /// Field 2: `secure_workspace_enabled`
     #[serde(
         rename = "secureWorkspaceEnabled",
@@ -1096,6 +1110,8 @@ pub const __UNLOCK_WORKSPACE_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEn
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct UnlockWorkspaceResponse {
+    /// Legacy field. A vault session applies to the existing workspaces.
+    ///
     /// Field 1: `workspace`
     #[serde(
         rename = "workspace",
@@ -1580,6 +1596,15 @@ pub struct Entry {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub trashed: bool,
+    /// Hidden directly or through an ancestor. Visible only with a vault session.
+    ///
+    /// Field 9: `hidden`
+    #[serde(
+        rename = "hidden",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub hidden: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1595,6 +1620,7 @@ impl ::core::fmt::Debug for Entry {
             .field("revision", &self.revision)
             .field("modified_at", &self.modified_at)
             .field("trashed", &self.trashed)
+            .field("hidden", &self.hidden)
             .finish()
     }
 }
@@ -1657,6 +1683,9 @@ impl ::buffa::Message for Entry {
         if self.trashed {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.hidden {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1698,6 +1727,9 @@ impl ::buffa::Message for Entry {
         }
         if self.trashed {
             ::buffa::types::put_bool_field(8u32, self.trashed, buf);
+        }
+        if self.hidden {
+            ::buffa::types::put_bool_field(9u32, self.hidden, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1772,6 +1804,13 @@ impl ::buffa::Message for Entry {
                 )?;
                 self.trashed = ::buffa::types::decode_bool(buf)?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.hidden = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1788,6 +1827,7 @@ impl ::buffa::Message for Entry {
         self.revision.clear();
         self.modified_at = ::buffa::MessageField::none();
         self.trashed = false;
+        self.hidden = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -1818,6 +1858,262 @@ pub const __ENTRY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type
     type_url: "type.googleapis.com/arcdos.files.v1.Entry",
     to_json: ::buffa::type_registry::any_to_json::<Entry>,
     from_json: ::buffa::type_registry::any_from_json::<Entry>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct SetEntriesHiddenRequest {
+    /// Field 1: `entry_ids`
+    #[serde(
+        rename = "entryIds",
+        alias = "entry_ids",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub entry_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 2: `hidden`
+    #[serde(
+        rename = "hidden",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub hidden: bool,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for SetEntriesHiddenRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("SetEntriesHiddenRequest")
+            .field("entry_ids", &self.entry_ids)
+            .field("hidden", &self.hidden)
+            .finish()
+    }
+}
+impl SetEntriesHiddenRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetEntriesHiddenRequest";
+}
+::buffa::impl_default_instance!(SetEntriesHiddenRequest);
+impl ::buffa::MessageName for SetEntriesHiddenRequest {
+    const PACKAGE: &'static str = "arcdos.files.v1";
+    const NAME: &'static str = "SetEntriesHiddenRequest";
+    const FULL_NAME: &'static str = "arcdos.files.v1.SetEntriesHiddenRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetEntriesHiddenRequest";
+}
+impl ::buffa::Message for SetEntriesHiddenRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        for v in &self.entry_ids {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.hidden {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.entry_ids {
+            ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        if self.hidden {
+            ::buffa::types::put_bool_field(2u32, self.hidden, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.entry_ids.push(__elem);
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.hidden = ::buffa::types::decode_bool(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.entry_ids.clear();
+        self.hidden = false;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for SetEntriesHiddenRequest {
+    const PROTO_FQN: &'static str = "arcdos.files.v1.SetEntriesHiddenRequest";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SetEntriesHiddenRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SET_ENTRIES_HIDDEN_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.files.v1.SetEntriesHiddenRequest",
+    to_json: ::buffa::type_registry::any_to_json::<SetEntriesHiddenRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<SetEntriesHiddenRequest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct SetEntriesHiddenResponse {
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for SetEntriesHiddenResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("SetEntriesHiddenResponse").finish()
+    }
+}
+impl SetEntriesHiddenResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetEntriesHiddenResponse";
+}
+::buffa::impl_default_instance!(SetEntriesHiddenResponse);
+impl ::buffa::MessageName for SetEntriesHiddenResponse {
+    const PACKAGE: &'static str = "arcdos.files.v1";
+    const NAME: &'static str = "SetEntriesHiddenResponse";
+    const FULL_NAME: &'static str = "arcdos.files.v1.SetEntriesHiddenResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetEntriesHiddenResponse";
+}
+impl ::buffa::Message for SetEntriesHiddenResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for SetEntriesHiddenResponse {
+    const PROTO_FQN: &'static str = "arcdos.files.v1.SetEntriesHiddenResponse";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SetEntriesHiddenResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SET_ENTRIES_HIDDEN_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.files.v1.SetEntriesHiddenResponse",
+    to_json: ::buffa::type_registry::any_to_json::<SetEntriesHiddenResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<SetEntriesHiddenResponse>,
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]

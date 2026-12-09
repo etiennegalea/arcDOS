@@ -144,7 +144,7 @@ Attach an allowlisted, reproducible deployment bundle and checksums to the GitHu
 
 ## ADR 020 · Separate local workspaces and password-protect private storage
 
-**Status** Accepted
+**Status** The secure-workspace design was superseded by ADR 030.
 
 Give each configured workspace an independent confined root, catalog, search index, change journal, upload staging and rubbish bin. Reject nested or duplicate roots. Keep the existing default routes compatible and namespace additional file APIs with server-issued opaque workspace IDs. Apply Cloudflare/development authentication around every namespace and the workspace-management service.
 
@@ -228,3 +228,11 @@ Store user-assigned names for people and pets under the photo's opaque ID in the
 Run the pinned YuNet detector and SFace encoder in the existing authenticated private worker with a separate inference slot. ArcDOS sends bounded image bytes from the confined root, checks that the original file revision is still current, and stores versioned derived data in the workspace catalog. Secure workspaces keep their inference boundary.
 
 Compare detections against one current representative per group and enforce a minimum score and margin. Keep faces from the same photo out of the same automatically assigned group. Retain the identity and correction of a face at an overlapping location when rescanning the same image bytes. New content receives fresh detections. Corrections can name a group, move a face, separate it, or change its visibility. The public API returns boxes and opaque IDs for the gallery. Images with ambiguous matches can remain in their own groups. [Deployment](../deployment/local-ai.md#enable-local-face-matching)
+
+## ADR 030 · Hide vault items in place
+
+**Status** Accepted. Supersedes the secure-workspace design in ADR 020.
+
+Use the existing password hash and short-lived unlock credential for hidden entries on any configured drive. Store explicit visibility on catalog entries and inherit it through ancestor directories. Preserve visibility when moving hidden items to the rubbish bin and remove inherited visibility when moving them back into the visible drive. Apply the same server-side visibility checks to direct content requests, transfer targets, search, file map and photo results. Publish drive-wide visibility invalidations without revealing hidden item identities in the locked change journal.
+
+Keep credential and cached views scoped to an unlocked browser page. Relocking revokes the token and clears previews, selections and derived views. Exclude hidden content from new worker requests. Retain the former secure mount's files on disk and stop serving that mount. [Vault setup and migration](../deployment/workspaces.md)

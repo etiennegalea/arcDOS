@@ -1,4 +1,4 @@
-use std::{path::Path, time::SystemTime};
+use std::{collections::HashSet, path::Path, time::SystemTime};
 
 use arcdos_filesystem::{Entry, Kind};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -129,6 +129,7 @@ pub(super) enum Action {
     Uploaded = 6,
     Modified = 7,
     Removed = 8,
+    VisibilityChanged = 9,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -161,6 +162,14 @@ pub(super) struct Change {
 }
 
 pub(super) struct Catalog(Connection);
+
+// Shared by queries that page over entries using the alias `e`. Compare paths
+// on component boundaries so hiding "photos" cannot hide "photos-backup".
+pub(super) const VISIBLE_ENTRY: &str = "NOT EXISTS (SELECT 1 FROM entries h WHERE h.area=e.area
+     AND (h.hidden OR h.trash_hidden)
+     AND (h.path=e.path OR (e.path>=h.path||'/' AND e.path<h.path||'0')))";
+pub(super) const HAS_HIDDEN_LIVE_ENTRIES: &str =
+    "SELECT EXISTS(SELECT 1 FROM entries WHERE area=0 AND (hidden OR trash_hidden))";
 
 const SCHEMA_V1: &str = r"
 BEGIN;
@@ -195,7 +204,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 10 {
+        if version > 11 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -256,11 +265,77 @@ impl Catalog {
         if version < 10 {
             conn.execute_batch(faces::SCHEMA)?;
         }
+        if version < 11 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE entries ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE entries ADD COLUMN trash_hidden INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE changes ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+                 CREATE INDEX entries_hidden ON entries(area, path) WHERE hidden OR trash_hidden;
+                 CREATE INDEX changes_entry ON changes(entry_id);
+                 CREATE INDEX changes_public_sequence ON changes(sequence) WHERE NOT hidden;
+                 CREATE INDEX changes_visibility ON changes(sequence) WHERE kind=9;
+                 PRAGMA user_version=11;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self(conn))
     }
 
     pub fn connection(&self) -> &Connection {
         &self.0
+    }
+
+    pub fn location_hidden(&self, location: &Location) -> Result<bool> {
+        location_hidden(&self.0, location)
+    }
+
+    pub fn has_hidden_descendant(&self, location: &Location) -> Result<bool> {
+        has_hidden_descendant(&self.0, location)
+    }
+
+    pub fn has_hidden_live_entries(&self) -> Result<bool> {
+        Ok(self
+            .0
+            .prepare_cached(HAS_HIDDEN_LIVE_ENTRIES)?
+            .query_row([], |row| row.get(0))?)
+    }
+
+    pub fn hidden_children(&self, parent: &Location) -> Result<HashSet<String>> {
+        let prefix = parent.child("").path;
+        let mut query = self.0.prepare_cached(
+            "SELECT substr(path,length(?2)+1) FROM entries
+             WHERE area=?1 AND (hidden OR trash_hidden)
+             AND (?2='' OR (path>=?2 AND path<?3))
+             AND instr(substr(path,length(?2)+1), '/')=0",
+        )?;
+        let end = format!("{}0", parent.path);
+        Ok(query
+            .query_map(params![parent.area as i64, prefix, end], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn visibility_sequence(&self) -> Result<i64> {
+        Ok(self
+            .0
+            .prepare_cached("SELECT coalesce(max(sequence),0) FROM changes WHERE kind=9")?
+            .query_row([], |row| row.get(0))?)
+    }
+
+    pub fn set_entries_hidden(&self, ids: &[String], hidden: bool) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        let mut changed = false;
+        for id in ids {
+            changed |= tx
+                .prepare_cached("UPDATE entries SET hidden=?2 WHERE id=?1 AND hidden<>?2")?
+                .execute(params![id, hidden])?
+                != 0;
+        }
+        if changed {
+            record_visibility_change(&tx)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn paths_after(&self, path: &str, limit: usize) -> Result<Vec<String>> {
@@ -386,6 +461,7 @@ impl Catalog {
 
     pub fn finish(&self, intent: &Intent, entry: &Entry) -> Result<()> {
         let tx = self.0.unchecked_transaction()?;
+        let source_hidden = location_hidden(&tx, &intent.from)?;
         if matches!(intent.action, Action::Removed) && intent.to.area == Area::Stage {
             // Recheck the persisted thirty-day deadline after the rename. Only
             // expiry-authorized trash can enter the irreversible purge queue.
@@ -400,11 +476,14 @@ impl Catalog {
                     serde_json::to_string(&Identity::new(entry))?
                 ],
             )?;
-            record_change(&tx, &intent.id, Action::Removed)?;
+            record_change_with_visibility(&tx, &intent.id, Action::Removed, source_hidden)?;
             tx.execute("DELETE FROM pending WHERE slot=1", [])?;
             tx.commit()?;
             return Ok(());
         }
+        let clear_hidden = matches!(intent.action, Action::Moved)
+            && location_hidden(&tx, &intent.from.parent())?
+            && !location_hidden(&tx, &intent.to.parent())?;
         delete_subtree(&tx, &intent.to)?;
         if intent.from.area.indexed() {
             tx.execute(
@@ -434,6 +513,14 @@ impl Catalog {
                     .transpose()?
             ],
         )?;
+        tx.execute(
+            "UPDATE entries SET hidden=hidden AND NOT ?2, trash_hidden=?3 WHERE id=?1",
+            params![
+                intent.id,
+                clear_hidden,
+                matches!(intent.action, Action::Trashed) && source_hidden,
+            ],
+        )?;
         index::observe(&tx, &intent.id, &intent.to, entry)?;
         if matches!(intent.action, Action::Trashed) {
             let trashed_at = intent
@@ -452,7 +539,11 @@ impl Catalog {
                 [&intent.id],
             )?;
         }
-        record_change(&tx, &intent.id, intent.action)?;
+        let target_hidden = location_hidden(&tx, &intent.to)?;
+        record_change_with_visibility(&tx, &intent.id, intent.action, target_hidden)?;
+        if intent.from.area.indexed() && source_hidden != target_hidden {
+            record_visibility_change(&tx)?;
+        }
         if let Some(upload) = &intent.upload_id {
             tx.execute(
                 "INSERT INTO published_uploads VALUES (?1, ?2)",
@@ -475,12 +566,21 @@ impl Catalog {
             .optional()?)
     }
 
-    pub fn changes(&self, after: u64, limit: usize) -> Result<Vec<Change>> {
+    pub fn changes(&self, after: u64, limit: usize, unlocked: bool) -> Result<Vec<Change>> {
         let after = i64::try_from(after).map_err(|_| Error::Invalid("invalid change sequence"))?;
-        let mut query = self.0.prepare(
-            "SELECT sequence, entry_id, kind, seconds, nanos FROM changes
-             WHERE sequence>?1 ORDER BY sequence LIMIT ?2",
-        )?;
+        let mut query = if unlocked {
+            self.0.prepare_cached(
+                "SELECT sequence, entry_id, kind, seconds, nanos FROM changes
+                 WHERE sequence>?1 ORDER BY sequence LIMIT ?2",
+            )?
+        } else {
+            self.0.prepare_cached(&format!(
+                "SELECT c.sequence, c.entry_id, c.kind, c.seconds, c.nanos
+                 FROM changes c LEFT JOIN entries e ON e.id=c.entry_id
+                 WHERE c.sequence>?1 AND NOT c.hidden AND ({VISIBLE_ENTRY})
+                 ORDER BY c.sequence LIMIT ?2",
+            ))?
+        };
         let rows = query.query_map(params![after, limit as i64], |row| {
             let sequence: i64 = row.get(0)?;
             Ok(Change {
@@ -599,15 +699,78 @@ fn by_path(conn: &Connection, location: &Location) -> Result<Option<Record>> {
 }
 
 pub(super) fn record_change(conn: &Connection, id: &str, action: Action) -> Result<()> {
+    let hidden = conn
+        .prepare_cached(&format!(
+            "SELECT NOT ({VISIBLE_ENTRY}) FROM entries e WHERE e.id=?1"
+        ))?
+        .query_row([id], |row| row.get::<_, bool>(0))
+        .optional()?
+        .unwrap_or(false);
+    record_change_with_visibility(conn, id, action, hidden)
+}
+
+fn record_change_with_visibility(
+    conn: &Connection,
+    id: &str,
+    action: Action,
+    hidden: bool,
+) -> Result<()> {
     let (seconds, nanos) = timestamp_parts(SystemTime::now());
     conn.execute(
-        "INSERT INTO changes (entry_id, kind, seconds, nanos) VALUES (?1, ?2, ?3, ?4)",
-        params![id, action as i64, seconds, nanos],
+        "INSERT INTO changes (entry_id, kind, seconds, nanos, hidden) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, action as i64, seconds, nanos, hidden],
     )?;
     Ok(())
 }
 
+fn record_visibility_change(conn: &Connection) -> Result<()> {
+    if let Some(root) = by_path(conn, &Location::new(Area::Files, ""))? {
+        record_change_with_visibility(conn, &root.id, Action::VisibilityChanged, false)?;
+    }
+    Ok(())
+}
+
+fn location_hidden(conn: &Connection, location: &Location) -> Result<bool> {
+    if !location.area.indexed() {
+        return Ok(false);
+    }
+    let mut query = conn.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM entries WHERE area=?1 AND path=?2
+         AND (hidden OR trash_hidden))",
+    )?;
+    let mut path = location.path.as_str();
+    while !path.is_empty() {
+        if query.query_row(params![location.area as i64, path], |row| row.get(0))? {
+            return Ok(true);
+        }
+        path = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+    Ok(false)
+}
+
+fn has_hidden_descendant(conn: &Connection, location: &Location) -> Result<bool> {
+    if !location.area.indexed() {
+        return Ok(false);
+    }
+    if location.path.is_empty() {
+        return Ok(conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM entries WHERE area=?1 AND (hidden OR trash_hidden))",
+            )?
+            .query_row([location.area as i64], |row| row.get(0))?);
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM entries WHERE area=?1 AND (hidden OR trash_hidden)
+             AND path>=?2||'/' AND path<?2||'0')",
+        )?
+        .query_row(params![location.area as i64, location.path], |row| {
+            row.get(0)
+        })?)
+}
+
 fn register(conn: &Connection, location: &Location, entry: &Entry) -> Result<Record> {
+    let mut hidden = false;
     if let Some(record) = by_path(conn, location)? {
         if record.identity.matches(entry) {
             if index::observe(conn, &record.id, location, entry)? && entry.kind == Kind::File {
@@ -620,6 +783,17 @@ fn register(conn: &Connection, location: &Location, entry: &Entry) -> Result<Rec
         }
         if !location.path.is_empty() {
             record_change(conn, &record.id, Action::Removed)?;
+        }
+        hidden = conn.query_row(
+            "SELECT hidden FROM entries WHERE id=?1",
+            [&record.id],
+            |row| row.get(0),
+        )?;
+        if location_hidden(conn, location)? {
+            conn.execute(
+                "UPDATE changes SET hidden=1 WHERE entry_id=?1",
+                [&record.id],
+            )?;
         }
         conn.execute(
             "DELETE FROM entries WHERE area=?1 AND path=?2",
@@ -635,12 +809,13 @@ fn register(conn: &Connection, location: &Location, entry: &Entry) -> Result<Rec
         origin: None,
     };
     conn.execute(
-        "INSERT INTO entries (id, area, path, identity) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO entries (id, area, path, identity, hidden) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             record.id,
             location.area as i64,
             location.path,
-            serde_json::to_string(&record.identity)?
+            serde_json::to_string(&record.identity)?,
+            hidden,
         ],
     )?;
     if location.area == Area::Files && !location.path.is_empty() {
@@ -651,6 +826,16 @@ fn register(conn: &Connection, location: &Location, entry: &Entry) -> Result<Rec
 }
 
 fn delete_subtree(conn: &Connection, location: &Location) -> Result<()> {
+    if location_hidden(conn, location)? || has_hidden_descendant(conn, location)? {
+        conn.prepare_cached(&format!(
+            "UPDATE changes SET hidden=1 WHERE entry_id IN (
+               SELECT e.id FROM entries e WHERE e.area=?1
+               AND (?2='' OR e.path=?2 OR (e.path>=?2||'/' AND e.path<?2||'0'))
+               AND NOT ({VISIBLE_ENTRY})
+             )",
+        ))?
+        .execute(params![location.area as i64, location.path])?;
+    }
     if location.path.is_empty() {
         conn.execute("DELETE FROM entries WHERE area=?1", [location.area as i64])?;
     } else {
@@ -695,7 +880,8 @@ mod tests {
         catalog
             .connection()
             .execute_batch(
-                "INSERT INTO entries VALUES ('fixture', 1, 'fixture', '{}', '{}');
+                "INSERT INTO entries (id, area, path, identity, origin)
+                 VALUES ('fixture', 1, 'fixture', '{}', '{}');
              INSERT INTO trash_retention (entry_id, expires_at) VALUES ('fixture', 100);",
             )
             .unwrap();
@@ -849,7 +1035,7 @@ mod tests {
             catalog
                 .connection()
                 .execute(
-                    "INSERT INTO entries VALUES (?1, 1, ?1, ?2, NULL)",
+                    "INSERT INTO entries (id, area, path, identity) VALUES (?1, 1, ?1, ?2)",
                     params![id, identity],
                 )
                 .unwrap();
@@ -891,7 +1077,7 @@ mod tests {
         catalog
             .connection()
             .execute(
-                "INSERT INTO entries VALUES ('fixture', 1, 'fixture', ?1, NULL)",
+                "INSERT INTO entries (id, area, path, identity) VALUES ('fixture', 1, 'fixture', ?1)",
                 [serde_json::to_string(&intent.identity).unwrap()],
             )
             .unwrap();
@@ -959,7 +1145,14 @@ mod tests {
         let conn = catalog.connection();
         assert_eq!(index::tags(conn, "legacy").unwrap(), ["archive"]);
         assert_eq!(
-            index::candidates(conn, "cedarharbor", &index::SearchFilter::default(), 1).unwrap()[0]
+            index::candidates(
+                conn,
+                "cedarharbor",
+                &index::SearchFilter::default(),
+                1,
+                true
+            )
+            .unwrap()[0]
                 .id,
             "legacy"
         );
@@ -974,7 +1167,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            10
+            11
         );
     }
 
@@ -994,7 +1187,12 @@ mod tests {
             [serde_json::to_string(&Identity::new(&entry)).unwrap()],
         )
         .unwrap();
-        record_change(&conn, "legacy", Action::Uploaded).unwrap();
+        conn.execute(
+            "INSERT INTO changes (entry_id, kind, seconds, nanos)
+             VALUES ('legacy', ?1, 150, 0)",
+            [Action::Uploaded as i64],
+        )
+        .unwrap();
         drop(conn);
 
         let catalog = Catalog::open(&db).unwrap();
@@ -1003,7 +1201,7 @@ mod tests {
         let jobs = index::jobs(catalog.connection(), 2).unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].id, "legacy");
-        let changes = catalog.changes(0, 10).unwrap();
+        let changes = catalog.changes(0, 10, true).unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].kind, Action::Uploaded as i32);
     }

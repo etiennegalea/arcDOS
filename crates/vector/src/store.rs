@@ -58,8 +58,27 @@ pub struct Snapshot<I> {
 impl Snapshot<crate::ExactIndex> {
     /// Return the selected matches and their normalized vectors for relationship scoring.
     pub fn search_with_vectors(&self, query: &[f32], limit: usize) -> Result<Vec<(Match, &[f32])>> {
-        self.index
-            .search(query, limit)?
+        self.matches_with_vectors(self.index.search(query, limit)?)
+    }
+
+    /// Apply a source filter before ranking and limiting the matches.
+    pub fn search_with_vectors_where(
+        &self,
+        query: &[f32],
+        limit: usize,
+        mut include: impl FnMut(&SourceChunk) -> bool,
+    ) -> Result<Vec<(Match, &[f32])>> {
+        let neighbors = self.index.search_where(query, limit, |key| {
+            self.sources.get(&key).is_some_and(&mut include)
+        })?;
+        self.matches_with_vectors(neighbors)
+    }
+
+    fn matches_with_vectors(
+        &self,
+        neighbors: Vec<crate::Neighbor>,
+    ) -> Result<Vec<(Match, &[f32])>> {
+        neighbors
             .into_iter()
             .map(|neighbor| {
                 let source = self
@@ -83,6 +102,10 @@ impl Snapshot<crate::ExactIndex> {
 impl<I: VectorIndex> Snapshot<I> {
     pub fn is_empty(&self) -> bool {
         self.index.is_empty()
+    }
+
+    pub fn sources(&self) -> impl Iterator<Item = &SourceChunk> {
+        self.sources.values()
     }
 
     pub fn search(&self, query: &[f32], limit: usize) -> Result<Vec<Match>> {

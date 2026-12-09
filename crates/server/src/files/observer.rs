@@ -122,7 +122,6 @@ impl Worker {
                 "Document content extraction enabled"
             );
         }
-        let mut backfill_pending = self.extractor.is_some();
         let mut next_scan = Instant::now();
         let mut pending = Vec::new();
         let mut next_retention = Instant::now();
@@ -178,13 +177,14 @@ impl Worker {
             }
             if self.overflow.swap(false, Ordering::AcqRel) || Instant::now() >= next_scan {
                 self.progress.scanning(true);
-                if backfill_pending {
+                let mut backfill_pending = false;
+                if self.extractor.is_some() {
                     match self.with_store(Store::schedule_extraction) {
                         Ok(()) => {
-                            backfill_pending = false;
                             self.progress.backfill_failed(false);
                         }
                         Err(error) => {
+                            backfill_pending = true;
                             self.progress.backfill_failed(true);
                             tracing::warn!(%error, "document extraction backfill will retry");
                         }
@@ -363,16 +363,21 @@ impl Worker {
             if self.stopping() {
                 break;
             }
-            let binary = self.extractor.is_some() && extract_client::format(&job.path).is_some();
+            let binary = self.extractor.is_some()
+                && extract_client::format(&job.path).is_some()
+                && self.with_store(|store| {
+                    Ok(store.get(&job.id).is_ok_and(|entry| {
+                        !entry.hidden && !entry.trashed() && entry.revision == job.revision
+                    }))
+                })?;
             if binary && !documents.is_empty() {
                 self.write_index(std::mem::take(&mut documents))?;
             }
             if binary {
                 self.refresh_progress(self.progress.snapshot().pending_items == 0);
             }
-            let document = Document::read(&self.root, &job, self.extractor.as_ref())
-                .ok()
-                .flatten();
+            let extractor = self.extractor.as_ref().filter(|_| binary);
+            let document = Document::read(&self.root, &job, extractor).ok().flatten();
             documents.push((job, document));
             // Return to watcher/reconciliation work after each potentially slow parser call.
             if binary {

@@ -18,6 +18,7 @@ service FileService {
   rpc RestoreEntry(RestoreEntryRequest) returns (RestoreEntryResponse) {}
   rpc ListTrash(ListTrashRequest) returns (ListTrashResponse) {}
   rpc ListChanges(ListChangesRequest) returns (ListChangesResponse) {}
+  rpc SetEntriesHidden(SetEntriesHiddenRequest) returns (SetEntriesHiddenResponse) {}
 }
 
 // TransferService manages resumable uploads. File bytes use separate HTTP endpoints.
@@ -28,7 +29,7 @@ service TransferService {
   rpc CancelUpload(CancelUploadRequest) returns (CancelUploadResponse) {}
 }
 
-// WorkspaceService discovers configured storage and unlocks the private workspace.
+// WorkspaceService discovers configured storage and manages the vault session.
 service WorkspaceService {
   rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse) {}
   rpc UnlockWorkspace(UnlockWorkspaceRequest) returns (UnlockWorkspaceResponse) {}
@@ -43,17 +44,19 @@ message Workspace {
   uint64 used_bytes = 5;
   uint64 available_bytes = 6;
   bool capacity_available = 7;
+  // Legacy field. The vault is no longer represented by a workspace.
   bool secure = 8;
   bool default_workspace = 9;
 }
 
 message ListWorkspacesRequest {
+  // Legacy field. Workspace discovery no longer depends on the vault session.
   string secure_session_token = 1;
 }
 
 message ListWorkspacesResponse {
-  // Locked workspace metadata is never included.
   repeated Workspace workspaces = 1;
+  // Whether an operator has configured a vault password.
   bool secure_workspace_enabled = 2;
 }
 
@@ -62,6 +65,7 @@ message UnlockWorkspaceRequest {
 }
 
 message UnlockWorkspaceResponse {
+  // Legacy field. A vault session applies to the existing workspaces.
   Workspace workspace = 1;
   // Ephemeral bearer credential. Keep only in page memory, never in URLs or storage.
   string session_token = 2;
@@ -90,7 +94,16 @@ message Entry {
   string revision = 6;
   google.protobuf.Timestamp modified_at = 7;
   bool trashed = 8;
+  // Hidden directly or through an ancestor. Visible only with a vault session.
+  bool hidden = 9;
 }
+
+message SetEntriesHiddenRequest {
+  repeated string entry_ids = 1;
+  bool hidden = 2;
+}
+
+message SetEntriesHiddenResponse {}
 
 message GetEntryRequest {
   // Omit to start at the storage root.
@@ -200,6 +213,7 @@ enum ChangeKind {
   CHANGE_KIND_UPLOADED = 6;
   CHANGE_KIND_MODIFIED = 7;
   CHANGE_KIND_REMOVED = 8;
+  CHANGE_KIND_VISIBILITY_CHANGED = 9;
 }
 
 message Change {

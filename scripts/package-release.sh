@@ -172,9 +172,8 @@ ARCDOS_DATA_PATH=/srv/arcdos/data
 # Optional workers. Keep token and models outside the shared file tree.
 ARCDOS_AI_TOKEN_PATH=/etc/arcdos/ai-token
 ARCDOS_AI_MODEL_DIR=/srv/arcdos/models/minilm
-# Optional secure workspace overlay; create private files before enabling it.
+# Optional vault and local drive overlay. Create the private configuration and hash first.
 ARCDOS_WORKSPACES_CONFIG_PATH=/etc/arcdos/workspaces.json
-ARCDOS_SECURE_DATA_PATH=/srv/arcdos/secure
 ARCDOS_WORKSPACE_PASSWORD_HASH_PATH=/etc/arcdos/workspace-password.hash
 """.encode("utf-8")
     files["VERSION"] = (version + "\n").encode("utf-8")
