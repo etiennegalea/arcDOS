@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
+import { TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockStorageDiscovery } from './storage-fixture';
 
@@ -112,13 +113,13 @@ test('browses photos across folders, combines filters, and corrects people label
   expect(tokens).toEqual(['', 'cursor-1', 'cursor-2']);
   const query = gallery.getByRole('searchbox', { name: 'Search photos' });
   await query.fill('blue water');
-  await expect(gallery.getByText('second.png', { exact: true })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: 'second.png', exact: true })).toBeVisible();
   await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
   await query.clear();
   await gallery.getByRole('combobox', { name: 'Category' }).selectOption('topic:cycling');
   await gallery.getByRole('combobox', { name: 'People and pets' }).selectOption('maya');
   await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
-  await gallery.getByRole('button', { name: 'first.jpg', exact: true }).dblclick();
+  await gallery.getByRole('button', { name: 'first.jpg', exact: true }).click();
   const preview = page.getByRole('dialog', { name: 'first.jpg' });
   await preview.getByRole('button', { name: 'Edit people and pets' }).click();
   await preview.getByRole('textbox', { name: 'People and pets' }).fill('Luna');
@@ -129,7 +130,7 @@ test('browses photos across folders, combines filters, and corrects people label
   await gallery.getByRole('combobox', { name: 'People and pets' }).selectOption('luna');
   await gallery.getByRole('combobox', { name: 'Format' }).selectOption('jpg');
   await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
-  await expect(gallery.getByText('first.jpg', { exact: true })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: 'first.jpg', exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 320, height: 720 });
   const nav = page.getByRole('navigation', { name: 'Workspace', exact: true });
@@ -147,6 +148,66 @@ test('browses photos across folders, combines filters, and corrects people label
   await expect(gallery.getByRole('combobox', { name: 'Media type' })).toBeVisible();
   await gallery.getByRole('button', { name: 'Close photo filters' }).click();
   await expect(gallery.getByRole('searchbox', { name: 'Search photos' })).toBeHidden();
+});
+
+test('lays out Photos by day at their original ratios and reveals dates while using the scrollbar', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const landscape = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAADAAAAAYCAIAAAAzn+mLAAAAMUlEQVR4nO3OQQ0AMAgEMHRhEDfTOBccjyYV0Op5p1R8ICQkJJQeCAkJCaUHQkJCyz6fT3PbxYG1+gAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const clip = await readFile(new URL('./fixtures/graph-movie.webm', import.meta.url));
+  const modifiedAt = (month: number) => create(TimestampSchema, {
+    seconds: BigInt(Date.UTC(2026, month, 15, 12) / 1000), nanos: 0
+  });
+  const photos = Array.from({ length: 30 }, (_, index) => ({
+    ...file, entryId: `gallery-${index}`, name: `picture-${index}.png`,
+    modifiedAt: modifiedAt(11 - index), sizeBytes: BigInt(landscape.length)
+  }));
+  const movie = {
+    ...file, entryId: 'gallery-clip', name: 'movie.webm', modifiedAt: modifiedAt(11), sizeBytes: BigInt(clip.length)
+  };
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, {
+      files: [...photos.toReversed(), movie].map((entry) => ({ entry, path: entry.name }))
+    })));
+  await page.route('**/api/files/v1/gallery-*/content', (route) => route.request().url().includes('gallery-clip/')
+    ? route.fulfill({ contentType: 'video/webm', body: clip })
+    : route.fulfill({ contentType: 'image/png', body: landscape }));
+
+  await page.goto('/files/?view=photos');
+  const gallery = page.getByRole('region', { name: 'Photo gallery' });
+  const newest = gallery.getByRole('button', { name: 'picture-0.png', exact: true });
+  const nextDay = gallery.getByRole('button', { name: 'picture-1.png', exact: true });
+  const video = gallery.getByRole('button', { name: 'movie.webm', exact: true });
+  await expect(newest.locator('img')).toHaveJSProperty('naturalWidth', 48);
+  await expect(video.locator('img')).toHaveJSProperty('naturalWidth', 32);
+  await expect(video.locator('.entry-play')).toBeVisible();
+  await expect(gallery.getByText('picture-0.png', { exact: true })).toHaveCount(0);
+  const pictureBounds = (await newest.boundingBox())!;
+  const videoBounds = (await video.boundingBox())!;
+  const secondBounds = (await nextDay.boundingBox())!;
+  expect(pictureBounds.width / pictureBounds.height).toBeCloseTo(2, 1);
+  expect(videoBounds.width / videoBounds.height).toBeCloseTo(1, 1);
+  expect(videoBounds.y).toBeCloseTo(pictureBounds.y, 0);
+  expect(secondBounds.y).toBeGreaterThanOrEqual(pictureBounds.y + pictureBounds.height);
+
+  const scrollbar = gallery.getByRole('scrollbar', { name: 'Photos by date' });
+  await expect(scrollbar).toBeVisible();
+  await expect(scrollbar).not.toHaveAttribute('aria-valuetext', /.+/);
+  const bounds = (await scrollbar.boundingBox())!;
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + 12;
+  await page.mouse.move(x, y);
+  await expect(scrollbar).toHaveAttribute('aria-valuetext', /2026/);
+  await expect(scrollbar.getByText(/2025/)).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.move(x - 70, bounds.y + bounds.height - 16, { steps: 8 });
+  await expect(scrollbar).not.toHaveAttribute('aria-valuenow', '0');
+  await expect(scrollbar).toHaveAttribute('aria-valuetext', /2024/);
+  await page.mouse.up();
+  await expect(scrollbar).not.toHaveAttribute('aria-valuetext', /.+/);
 });
 
 test('filters automatic face groups and keeps a corrected face out of its original group', async ({ page, baseURL }) => {
@@ -179,7 +240,7 @@ test('filters automatic face groups and keeps a corrected face out of its origin
   const filter = gallery.getByRole('combobox', { name: 'Face group' });
   await filter.selectOption('group-a');
   await expect(gallery.getByText('2 photos', { exact: true })).toBeVisible();
-  await gallery.getByRole('button', { name: 'first.jpg', exact: true }).dblclick();
+  await gallery.getByRole('button', { name: 'first.jpg', exact: true }).click();
   const preview = page.getByRole('dialog', { name: 'first.jpg' });
   const correction = preview.getByRole('form', { name: 'Face corrections' });
   await correction.getByRole('textbox', { name: 'Group name' }).fill('Maya');
@@ -240,12 +301,18 @@ test('manages media with the shared file controls in Photos', async ({ page, bas
   await page.getByRole('button', { name: 'List view', exact: true }).click();
   await expect(page.getByRole('button', { name: 'List view', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await video.click();
+  const viewer = page.getByRole('dialog', { name: 'clip.webm' });
+  await expect(viewer.locator('video')).toBeVisible();
+  await expect(viewer.getByRole('complementary', { name: 'Details' })).toBeVisible();
+  await viewer.getByRole('button', { name: 'Close preview' }).click();
   await expect(video).toHaveAttribute('aria-pressed', 'true');
-  const drawer = page.getByRole('complementary', { name: 'clip.webm' });
-  await expect(drawer.locator('video')).toBeVisible();
-  await drawer.getByRole('button', { name: 'Close preview' }).click();
-  await gallery.getByRole('button', { name: 'Favorite clip.webm' }).click();
-  await expect(gallery.getByRole('button', { name: 'Unfavorite clip.webm' })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: 'Favorite clip.webm' })).toHaveCount(0);
+  const menu = page.getByRole('menu', { name: 'Actions for clip.webm' });
+  await video.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Add to favorites' }).click();
+  await video.click({ button: 'right' });
+  await expect(menu.getByRole('menuitem', { name: 'Remove from favorites' })).toBeVisible();
+  await page.keyboard.press('Escape');
 
   await video.press('Control+c');
   await page.getByRole('button', { name: 'Paste', exact: true }).click();
@@ -811,7 +878,29 @@ test('shows an interactive 3D search graph and syncs it with scrollable results'
   await expect(page.getByRole('dialog', { name: file.name })).toBeVisible();
 });
 
-test('double-clicking a file opens a modal that can be reloaded and dismissed', async ({ page, baseURL }) => {
+test('switches an open drawer to another file without waiting for the double-click timer', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const secondFile = { ...file, entryId: 'second-file', name: 'another.txt' };
+  await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
+    route.fulfill(wire(ListEntriesResponseSchema, { entries: [file, secondFile] })));
+  await page.route('**/api/files/v1/second-file/content', (route) =>
+    route.fulfill({ body: 'second', contentType: 'text/plain' }));
+  await page.goto(folderUrl);
+  await page.getByRole('button', { name: file.name, exact: true }).click();
+  await expect(page.getByRole('complementary', { name: file.name })).toBeVisible();
+  const start = new Date();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 100));
+  await page.getByRole('button', { name: secondFile.name, exact: true }).dispatchEvent('click');
+  await page.clock.runFor(50);
+  const nextDrawer = page.getByRole('complementary', { name: secondFile.name });
+  expect(await nextDrawer.isVisible()).toBe(true);
+  await page.clock.resume();
+  await expect(nextDrawer.getByLabel('File contents')).toHaveText('second');
+});
+
+test('opens and dismisses a file modal while the containing folder is still loading', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   await page.goto(folderUrl);
@@ -820,12 +909,24 @@ test('double-clicking a file opens a modal that can be reloaded and dismissed', 
   await entry.dblclick();
   await expect(page).toHaveURL(fileUrl);
   await expect(preview.getByLabel('File contents')).toHaveText('synthetic');
-  await page.reload();
-  await expect(preview.getByLabel('File contents')).toHaveText('synthetic');
-  await page.keyboard.press('Escape');
-  await expect(preview).toBeHidden();
-  await expect(page).toHaveURL(folderUrl);
-  await expect(entry).toBeVisible();
+  const { promise: listing, resolve: releaseListing } = Promise.withResolvers<void>();
+  const { promise: requested, resolve: listingRequested } = Promise.withResolvers<void>();
+  await page.route('**/arcdos.files.v1.FileService/ListEntries', async (route) => {
+    listingRequested();
+    await listing;
+    await route.fulfill(wire(ListEntriesResponseSchema, { entries: [file] }));
+  }, { times: 1 });
+  try {
+    await page.reload();
+    await requested;
+    await expect(preview.getByLabel('File contents')).toHaveText('synthetic');
+    await page.keyboard.press('Escape');
+    await expect(preview).toBeHidden();
+    await expect(page).toHaveURL(folderUrl);
+    await expect(entry).toBeVisible();
+  } finally {
+    releaseListing();
+  }
 });
 
 test('searches the shared drive, previews files, edits tags, and opens folders', async ({ page, baseURL }) => {

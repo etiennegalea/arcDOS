@@ -18,7 +18,7 @@
     onClose: () => void;
     onDownload: (entry: Entry) => void;
     onOpenFolder: () => void;
-    children: Snippet<[Snippet<[Snippet]>, Snippet<[boolean]>, string]>;
+    children: Snippet<[Snippet<[Snippet]>, Snippet, string]>;
   } = $props();
 
   const imageExtensions = searchableFileTypes.find((type) => type.id === 'images')!.extensions;
@@ -306,9 +306,9 @@
 </section>
 {/snippet}
 
-{#snippet mediaPreview(modal: boolean)}
+{#snippet mediaPreview()}
 {#if active}
-  <Preview entry={active.entry} load={client.content} {modal} {onClose} {onDownload} {onOpenFolder}>
+  <Preview entry={active.entry} load={client.content} photoFullscreen {onClose} {onDownload} {onOpenFolder}>
     {#snippet imageOverlay()}
       {#each active.faces as face, index (face.faceId)}
         {#if !face.hidden}

@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { onMount, untrack, type Snippet } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import { openMediaStream } from './media';
   import { loadPreview, previewMedia, type ContentLoader, type PreviewContent } from './preview';
+  import Icon from './Icon.svelte';
 
   interface Props {
     entry: Entry;
     load: ContentLoader;
     modal?: boolean;
+    photoFullscreen?: boolean;
     extraDetails?: Snippet;
     imageOverlay?: Snippet;
     onClose: () => void;
@@ -20,9 +22,12 @@
     | { kind: 'image' | 'pdf' | 'audio' | 'video'; url: string }
     | { kind: 'loading' | 'folder' };
 
-  let { entry, load, modal = false, extraDetails, imageOverlay, onClose, onDownload, onOpenFolder }: Props = $props();
+  let { entry, load, modal = false, photoFullscreen = false, extraDetails, imageOverlay, onClose, onDownload, onOpenFolder }: Props = $props();
   let panel = $state<HTMLElement>();
   let dialog = $state<HTMLDialogElement>();
+  let photoDetailsOpen = $state(false);
+  let showDetailsButton = $state<HTMLButtonElement>();
+  let hideDetailsButton = $state<HTMLButtonElement>();
   let previousFocus: HTMLElement | undefined;
   let preview: PreviewState = $state({ kind: 'loading' });
   let decodeError = $state(false);
@@ -30,6 +35,8 @@
   let imageHeight = $state(0);
   let mediaFallback: (() => void) | undefined;
   const titleId = $props.id();
+  const detailsId = `${titleId}-details`;
+  const isModal = $derived(modal || photoFullscreen);
   const typeLabel = $derived(entry.kind === EntryKind.DIRECTORY ? 'Folder'
     : entry.name.includes('.') ? `${entry.name.split('.').at(-1)?.toUpperCase()} file` : 'File');
 
@@ -53,6 +60,12 @@
     if (previousFocus?.isConnected) previousFocus.focus();
   }
 
+  async function showPhotoDetails(show: boolean) {
+    photoDetailsOpen = show;
+    await tick();
+    (show ? hideDetailsButton : showDetailsButton)?.focus();
+  }
+
   onMount(() => {
     const activeDialog = dialog;
     if (activeDialog) {
@@ -74,7 +87,7 @@
   $effect(() => {
     const selected = entry;
     untrack(() => {
-      if (!modal && document.activeElement instanceof HTMLElement && !panel?.contains(document.activeElement)) {
+      if (!isModal && document.activeElement instanceof HTMLElement && !panel?.contains(document.activeElement)) {
         previousFocus = document.activeElement;
       }
     });
@@ -151,25 +164,35 @@
 
 </script>
 
-{#snippet contents()}
+{#snippet closeButton()}
+  <button type="button" class="close" aria-label="Close preview" onclick={close}><Icon name="close" size={20} /></button>
+{/snippet}
+
+{#snippet header()}
   <header>
     <div class="preview-title">
       <p>Details</p>
       <h2 id={titleId}>{entry.name}</h2>
     </div>
-    <button type="button" class="close" aria-label="Close preview" onclick={close}>
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-        <path d="m6 6 12 12M18 6 6 18" />
-      </svg>
-    </button>
+    <div class="header-actions">
+      {#if photoFullscreen}
+        <button type="button" class="hide-details" bind:this={hideDetailsButton} aria-label="Hide details"
+          aria-controls={detailsId} onclick={() => showPhotoDetails(false)}><Icon name="chevron-right" size={20} /></button>
+      {/if}
+      {@render closeButton()}
+    </div>
   </header>
+{/snippet}
 
+{#snippet fileDetails()}
   <dl class="details">
     <div><dt>Type</dt><dd>{typeLabel}</dd></div>
     <div><dt>Size</dt><dd title={entry.kind === EntryKind.FILE ? `${entry.sizeBytes.toLocaleString()} bytes` : undefined}>{sizeLabel()}</dd></div>
     <div><dt>Modified</dt><dd>{modifiedLabel()}</dd></div>
   </dl>
+{/snippet}
 
+{#snippet mediaContent()}
   <div class="content" aria-busy={preview.kind === 'loading'}>
     {#if preview.kind === 'loading'}
       <p class="message" role="status">Loading preview…</p>
@@ -208,8 +231,9 @@
       <video src={preview.url} aria-label={entry.name} controls playsinline preload="metadata" onerror={playbackError}></video>
     {/if}
   </div>
+{/snippet}
 
-  {@render extraDetails?.()}
+{#snippet footer()}
   <footer>
     {#if entry.kind === EntryKind.DIRECTORY}
       <button type="button" class="download" disabled={entry.trashed} onclick={() => onOpenFolder(entry)}>Open folder</button>
@@ -219,10 +243,34 @@
   </footer>
 {/snippet}
 
-{#if modal}
-  <dialog class="preview preview-modal" bind:this={dialog} aria-labelledby={titleId}
+{#snippet contents()}
+  {@render header()}
+  {@render fileDetails()}
+  {@render mediaContent()}
+  {@render extraDetails?.()}
+  {@render footer()}
+{/snippet}
+
+{#if isModal}
+  <dialog class="preview preview-modal" class:photo-fullscreen={photoFullscreen}
+    class:photo-details-open={photoDetailsOpen} bind:this={dialog} aria-labelledby={titleId}
     oncancel={(event) => { event.preventDefault(); close(); }}>
-    {@render contents()}
+    {#if photoFullscreen}
+      <aside class="photo-details-pane" id={detailsId} aria-label="Details">
+        {@render header()}
+        {@render fileDetails()}
+        {@render extraDetails?.()}
+        {@render footer()}
+      </aside>
+      <div class="viewer-actions">
+        <button type="button" bind:this={showDetailsButton} aria-label="Show details" title="Show details"
+          aria-controls={detailsId} aria-expanded={photoDetailsOpen} onclick={() => showPhotoDetails(true)}><Icon name="info" size={20} /></button>
+        {@render closeButton()}
+      </div>
+      {@render mediaContent()}
+    {:else}
+      {@render contents()}
+    {/if}
   </dialog>
 {:else}
   <aside class="preview preview-drawer" bind:this={panel} aria-labelledby={titleId}>
@@ -261,6 +309,56 @@
 
   .preview-modal[open] { display: flex; }
   .preview-modal::backdrop { background: var(--drive-scrim); }
+
+  .photo-fullscreen[open] {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(17rem, 27vw, 23rem);
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .photo-details-pane {
+    display: flex;
+    grid-area: 1 / 2;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--drive-surface, #fff);
+  }
+
+  .photo-details-pane header {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    background: inherit;
+  }
+
+  .photo-details-pane footer { margin-top: auto; }
+
+  .photo-fullscreen .content {
+    grid-area: 1 / 1;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    justify-items: center;
+    overflow: hidden;
+    container-type: size;
+    background: #141719;
+  }
+
+  .photo-fullscreen :is(img, video) { max-height: 100dvh; max-height: 100cqh; }
+  .photo-fullscreen .annotated-photo { width: 100%; }
+  .photo-fullscreen .message { color: #e8ebea; }
+  .viewer-actions, .hide-details { display: none; }
+  .header-actions { display: flex; align-items: center; flex: none; }
 
   header, footer {
     display: flex;
@@ -396,5 +494,29 @@
 
   @media (max-width: 630px) {
     .preview-drawer { position: fixed; inset: 3rem 0 0 auto; z-index: 25; width: min(25rem, calc(100vw - 1rem)); min-width: 0; max-height: none; box-shadow: -12px 0 36px var(--drive-shadow, #182a2029); }
+    .photo-fullscreen[open] { grid-template-columns: minmax(0, 1fr); }
+    .photo-details-pane {
+      display: none;
+      position: absolute;
+      inset: 0 0 0 auto;
+      z-index: 2;
+      width: min(23rem, 90vw);
+      padding-bottom: env(safe-area-inset-bottom);
+      box-shadow: -12px 0 36px #0006;
+    }
+    .photo-details-pane header { padding-top: max(1rem, env(safe-area-inset-top)); }
+    .viewer-actions {
+      position: absolute;
+      inset: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) auto auto;
+      z-index: 1;
+      display: flex;
+      gap: .4rem;
+    }
+    .viewer-actions button, .hide-details { display: grid; width: 2.75rem; place-items: center; }
+    .viewer-actions button { background: #141719db; color: #fff; border-color: #ffffff59; }
+    .viewer-actions button:hover { background: #333638; }
+    .hide-details:hover { background: var(--drive-hover, #f3f6f2); }
+    .photo-details-open .photo-details-pane { display: flex; }
+    .photo-details-open .viewer-actions { display: none; }
   }
 </style>

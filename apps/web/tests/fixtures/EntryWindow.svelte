@@ -54,7 +54,7 @@
     hasMore={false}
     loadingMore={false}
     resetKey="fixture"
-    loadThumbnail={async () => thumbnail}
+    loadThumbnail={async () => ({ blob: thumbnail, aspectRatio: 1 })}
   />
 </main>
 

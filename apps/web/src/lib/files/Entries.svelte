@@ -3,10 +3,13 @@
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { CanvasMenuTarget, EntryMenuTarget } from './EntryMenu.svelte';
+  import { searchableFileTypes } from './file-types';
   import Icon from './Icon.svelte';
-  import { thumbnailMedia } from './thumbnail-frame';
+  import PhotoDateScrollbar from './PhotoDateScrollbar.svelte';
+  import { layoutPhotos, photoDays, photoRowAt } from './photo-layout';
+  import { thumbnailMedia, type ThumbnailImage } from './thumbnail-frame';
 
-  type ThumbnailLoader = (entry: Entry, signal: AbortSignal) => Promise<Blob | null>;
+  type ThumbnailLoader = (entry: Entry, signal: AbortSignal) => Promise<ThumbnailImage | null>;
   type Props = {
     entries: readonly Entry[];
     view: 'list' | 'grid';
@@ -28,6 +31,7 @@
     listLabel?: string;
     readOnly?: boolean;
     autoLoad?: boolean;
+    photoGrid?: boolean;
     loadThumbnail?: ThumbnailLoader;
   };
 
@@ -35,7 +39,7 @@
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
     readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
-    listLabel = 'Files and folders'
+    listLabel = 'Files and folders', photoGrid = false
   }: Props = $props();
 
   const OVERSCAN = 4;
@@ -44,12 +48,15 @@
   const GRID_COLUMN = 170;
   const DRAG_FORMAT = 'application/x-arcdos-entry-ids';
   const MAX_THUMBNAILS = 24;
+  const MAX_PHOTO_THUMBNAILS = 48;
   const MAX_THUMBNAIL_BYTES = 24 * 1024 * 1024;
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
   const sizes = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
   const rasterImage = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico)$/i;
+  const videoExtensions = new Set(searchableFileTypes.find((type) => type.id === 'video')?.extensions);
+  const viewportId = $props.id();
 
-  let viewport: HTMLDivElement;
+  let viewport = $state<HTMLDivElement>(null!);
   let viewportWidth = $state(0);
   let viewportHeight = $state(0);
   let scrollTop = $state(0);
@@ -62,14 +69,41 @@
     base: ReadonlySet<string>; moved: boolean; entry?: Entry } | undefined;
   let selectionFrame: number | undefined;
 
+  const mosaic = $derived(photoGrid && view === 'grid');
+  const days = $derived(mosaic ? photoDays(entries) : []);
+  const photoAspects = new SvelteMap<string, { revision: string; ratio: number }>();
+  let photoAspectVersion = $state(0);
+  let photoAspectFrame: number | undefined;
+  const photoLayout = $derived.by(() => {
+    void photoAspectVersion;
+    const groups = days;
+    const width = viewportWidth;
+    const items = entries;
+    return untrack(() => layoutPhotos(groups, width, (index) => {
+      const entry = items[index];
+      const known = photoAspects.get(entry.entryId);
+      return known?.revision === entry.revision ? known.ratio : isMovie(entry) ? 16 / 9 : 4 / 3;
+    }));
+  });
   let columns = $derived(view === 'grid' ? Math.max(1, Math.floor(viewportWidth / GRID_COLUMN)) : 1);
   let rowHeight = $derived(view === 'grid' ? GRID_ROW : LIST_ROW);
-  let rows = $derived(Math.ceil(entries.length / columns));
-  let firstVisibleRow = $derived(Math.min(Math.max(0, rows - 1), Math.floor(scrollTop / rowHeight)));
-  let afterVisibleRow = $derived(Math.ceil((scrollTop + viewportHeight) / rowHeight));
+  let rows = $derived(mosaic ? photoLayout.rows.length : Math.ceil(entries.length / columns));
+  let totalHeight = $derived(mosaic ? photoLayout.height : rows * rowHeight);
+  let firstVisibleRow = $derived(mosaic ? photoRowAt(photoLayout.rows, scrollTop)
+    : Math.min(Math.max(0, rows - 1), Math.floor(scrollTop / rowHeight)));
+  let afterVisibleRow = $derived(mosaic ? photoRowAt(photoLayout.rows, scrollTop + viewportHeight) + 1
+    : Math.ceil((scrollTop + viewportHeight) / rowHeight));
   let firstRow = $derived(Math.max(0, firstVisibleRow - OVERSCAN));
-  let firstIndex = $derived(firstRow * columns);
-  let rendered = $derived(entries.slice(firstIndex, (afterVisibleRow + OVERSCAN) * columns));
+  let firstIndex = $derived(indexAtRow(firstRow));
+  let rendered = $derived(entries.slice(firstIndex, indexAtRow(afterVisibleRow + OVERSCAN)));
+
+  function indexAtRow(row: number) {
+    return mosaic ? photoLayout.rows[row]?.start ?? (rows ? entries.length : 0) : row * columns;
+  }
+
+  function isMovie(entry: Entry) {
+    return videoExtensions.has(entry.name.slice(entry.name.lastIndexOf('.') + 1).toLowerCase());
+  }
 
   $effect(() => {
     // Navigation and view changes reset the scroll position. Appended pages preserve it.
@@ -86,7 +120,7 @@
   $effect(() => {
     if (
       !autoLoad || !hasMore || loadingMore || !entries.length || !viewportHeight ||
-      scrollTop + viewportHeight < (rows - 2) * rowHeight ||
+      scrollTop + viewportHeight < totalHeight - 2 * rowHeight ||
       autoRequestedLength === entries.length
     ) return;
     // Keep the explicit button available if a page fails or the active filter adds no rows.
@@ -129,7 +163,8 @@
     if (event.ctrlKey || event.metaKey || event.shiftKey) onSelect(entry, event);
     else {
       onSelectionChange?.(new Set([entry.entryId]), entry.entryId);
-      if (entry.kind !== EntryKind.DIRECTORY) onInspect(entry);
+      if (photoGrid) onOpen(entry);
+      else if (entry.kind !== EntryKind.DIRECTORY) onInspect(entry);
     }
   }
 
@@ -165,6 +200,20 @@
       width: Math.abs(x - gesture.x), height: Math.abs(y - gesture.y) };
     marquee = box;
     const next = new SvelteSet(gesture.base);
+    if (mosaic) {
+      const { rows, tiles } = photoLayout;
+      const last = photoRowAt(rows, box.top + box.height);
+      for (let index = photoRowAt(rows, box.top); index <= last; index++) {
+        const row = rows[index];
+        if (!row || box.top >= row.top + row.height || box.top + box.height <= row.top) continue;
+        for (let item = row.start; item < row.end; item++) {
+          const { left, width } = tiles[item];
+          if (box.left < left + width && box.left + box.width > left) next.add(entries[item].entryId);
+        }
+      }
+      onSelectionChange?.(next);
+      return;
+    }
     const first = Math.max(0, Math.floor(box.top / rowHeight));
     const last = Math.min(rows - 1, Math.floor((box.top + box.height) / rowHeight));
     const windowElement = viewport.querySelector<HTMLElement>('.entry-window');
@@ -250,12 +299,12 @@
     const jump = Math.max(columns, Math.floor(viewportHeight / rowHeight) * columns);
     let target: number;
     switch (event.key) {
-      case 'ArrowDown': target = index + columns; break;
-      case 'ArrowUp': target = index - columns; break;
+      case 'ArrowDown': target = mosaic ? moveInPhotos(index, 1, false) : index + columns; break;
+      case 'ArrowUp': target = mosaic ? moveInPhotos(index, -1, false) : index - columns; break;
       case 'ArrowRight': if (view === 'list') return; target = index + 1; break;
       case 'ArrowLeft': if (view === 'list') return; target = index - 1; break;
-      case 'PageDown': target = index + jump; break;
-      case 'PageUp': target = index - jump; break;
+      case 'PageDown': target = mosaic ? moveInPhotos(index, 1, true) : index + jump; break;
+      case 'PageUp': target = mosaic ? moveInPhotos(index, -1, true) : index - jump; break;
       case 'Home': target = 0; break;
       case 'End': target = entries.length - 1; break;
       default: return;
@@ -263,15 +312,36 @@
     event.preventDefault();
     target = Math.min(entries.length - 1, Math.max(0, target));
     if (event.shiftKey && target !== index) onSelect(entries[target], event);
-    const top = Math.floor(target / columns) * rowHeight;
+    const row = mosaic ? photoLayout.rows[photoLayout.tiles[target].row] : null;
+    const top = row?.top ?? Math.floor(target / columns) * rowHeight;
+    const bottom = top + (row?.height ?? rowHeight);
     if (top < viewport.scrollTop) viewport.scrollTop = top;
-    else if (top + rowHeight > viewport.scrollTop + viewportHeight) {
-      viewport.scrollTop = top + rowHeight - viewportHeight;
+    else if (bottom > viewport.scrollTop + viewportHeight) {
+      viewport.scrollTop = bottom - viewportHeight;
     }
     scrollTop = viewport.scrollTop;
     await tick();
     viewport?.querySelector<HTMLButtonElement>(`[data-entry-index="${target}"] .entry-name`)
       ?.focus({ preventScroll: true });
+  }
+
+  function moveInPhotos(index: number, direction: number, page: boolean) {
+    const { rows, tiles } = photoLayout;
+    const from = tiles[index];
+    const to = page ? photoRowAt(rows, rows[from.row].top + direction * viewportHeight)
+      : Math.max(0, Math.min(rows.length - 1, from.row + direction));
+    const center = from.left + from.width / 2;
+    let nearest = rows[to].start;
+    let distance = Infinity;
+    for (let item = rows[to].start; item < rows[to].end; item++) {
+      const tile = tiles[item];
+      const delta = Math.abs(tile.left + tile.width / 2 - center);
+      if (delta < distance) {
+        distance = delta;
+        nearest = item;
+      }
+    }
+    return nearest;
   }
 
   function beginDrag(entry: Entry, event: DragEvent) {
@@ -349,13 +419,22 @@
     thumbnails.delete(key);
   }
 
-  function rememberThumbnail(key: string, blob: Blob | null) {
+  function rememberThumbnail(key: string, entry: Entry, image: ThumbnailImage | null) {
+    const blob = image?.blob;
+    if (mosaic && image && photoAspects.get(entry.entryId)?.revision !== entry.revision) {
+      photoAspects.set(entry.entryId, { revision: entry.revision, ratio: image.aspectRatio });
+      photoAspectFrame ??= requestAnimationFrame(() => {
+        photoAspectFrame = undefined;
+        photoAspectVersion += 1;
+      });
+    }
     const bytes = blob?.size ?? 0;
+    const limit = mosaic ? MAX_PHOTO_THUMBNAILS : MAX_THUMBNAILS;
     for (const cached of thumbnails.keys()) {
-      if (thumbnails.size < MAX_THUMBNAILS && thumbnailBytes + bytes <= MAX_THUMBNAIL_BYTES) break;
+      if (thumbnails.size < limit && thumbnailBytes + bytes <= MAX_THUMBNAIL_BYTES) break;
       if (!desiredThumbnails.has(cached)) forgetThumbnail(cached);
     }
-    if (thumbnails.size >= MAX_THUMBNAILS) return;
+    if (thumbnails.size >= limit) return;
     if (blob && thumbnailBytes + bytes <= MAX_THUMBNAIL_BYTES) {
       thumbnails.set(key, { url: URL.createObjectURL(blob), bytes });
       thumbnailBytes += bytes;
@@ -373,8 +452,8 @@
       const controller = new AbortController();
       thumbnailRequests.set(key, controller);
       void loader(entry, controller.signal).then(
-        (blob) => { if (!controller.signal.aborted) rememberThumbnail(key, blob); },
-        () => { if (!controller.signal.aborted) rememberThumbnail(key, null); }
+        (image) => { if (!controller.signal.aborted) rememberThumbnail(key, entry, image); },
+        () => { if (!controller.signal.aborted) rememberThumbnail(key, entry, null); }
       ).finally(() => {
         thumbnailRequests.delete(key);
         scheduleThumbnails();
@@ -391,14 +470,14 @@
   $effect(() => {
     const loader = loadThumbnail;
     const visible = view === 'grid' && viewportHeight > 0
-      ? entries.slice(firstVisibleRow * columns, afterVisibleRow * columns)
+      ? entries.slice(indexAtRow(firstVisibleRow), indexAtRow(afterVisibleRow))
       : [];
     untrack(() => {
       if (activeLoader !== loader) clearThumbnails();
       activeLoader = loader;
       desiredThumbnails = new SvelteMap(visible
         .filter(thumbnailMedia)
-        .slice(0, MAX_THUMBNAILS)
+        .slice(0, mosaic ? MAX_PHOTO_THUMBNAILS : MAX_THUMBNAILS)
         .map((entry) => [thumbnailKey(entry), entry]));
       for (const [key, controller] of thumbnailRequests) {
         if (!desiredThumbnails.has(key)) controller.abort();
@@ -409,6 +488,7 @@
 
   $effect(() => () => {
     activeLoader = undefined;
+    if (photoAspectFrame !== undefined) cancelAnimationFrame(photoAspectFrame);
     clearThumbnails();
   });
 </script>
@@ -423,12 +503,14 @@
     </div>
   {/if}
 
+  <div class="entry-scroll-area" class:with-photo-scrollbar={mosaic}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The scrollable canvas is the keyboard anchor for its context menu.) -->
   <div
     class="entry-viewport"
     class:drop-zone={dropId === ''}
     class:selecting={marquee !== null}
     role="region"
+    id={viewportId}
     aria-label="File entries"
     tabindex={onCanvasContext && !readOnly ? 0 : undefined}
     aria-keyshortcuts={onCanvasContext && !readOnly ? 'Shift+F10 ContextMenu' : undefined}
@@ -447,17 +529,18 @@
     oncontextmenu={canvasContextMenu}
     onkeydown={canvasContextMenu}
   >
-    <div class="entry-space" style:height={`${rows * rowHeight}px`}>
+    <div class="entry-space" style:height={`${totalHeight}px`}>
       {#if marquee}
         <div class="selection-rectangle" aria-hidden="true" style:left={`${marquee.left}px`}
           style:top={`${marquee.top}px`} style:width={`${marquee.width}px`} style:height={`${marquee.height}px`}></div>
       {/if}
       <ul
-        class:grid-view={view === 'grid'}
+        class:grid-view={view === 'grid' && !mosaic}
         class:list-view={view === 'list'}
+        class:photo-view={mosaic}
         class="entry-window"
         aria-label={listLabel}
-        style:top={`${firstRow * rowHeight}px`}
+        style:top={mosaic ? '0px' : `${firstRow * rowHeight}px`}
         style:--entry-columns={columns}
         style:--entry-height={`${rowHeight}px`}
       >
@@ -467,10 +550,17 @@
           {@const favorite = favorites.has(entry.entryId)}
           {@const icon = entryIcon(entry)}
           {@const thumbnail = view === 'grid' ? thumbnails.get(thumbnailKey(entry)) : null}
+          {@const tile = mosaic ? photoLayout.tiles[index] : undefined}
+          {@const photoRow = tile ? photoLayout.rows[tile.row] : undefined}
+          {@const movie = mosaic && isMovie(entry)}
           <li
             class="entry-item"
             class:marked
             class:drop-target={dropId === entry.entryId}
+            style:left={tile ? `${tile.left}px` : undefined}
+            style:top={photoRow ? `${photoRow.top}px` : undefined}
+            style:width={tile ? `${tile.width}px` : undefined}
+            style:height={photoRow ? `${photoRow.height}px` : undefined}
             data-entry-index={index}
             aria-posinset={index + 1}
             aria-setsize={hasMore ? -1 : entries.length}
@@ -483,34 +573,37 @@
               aria-describedby={entry.hidden ? `entry-hidden-${entry.entryId}` : undefined}
               aria-pressed={marked}
               aria-haspopup={onContext ? 'menu' : undefined}
-              title={entry.name}
+              title={mosaic ? undefined : entry.name}
               draggable={!readOnly && !entry.trashed}
               ondragstart={(event) => beginDrag(entry, event)}
               ondragend={endDrag}
               onclick={(event) => openOrSelect(entry, event)}
-              ondblclick={() => onOpen(entry)}
+              ondblclick={photoGrid ? undefined : () => onOpen(entry)}
               onkeydown={(event) => { void navigateKey(index, entry, event); }}
             >
               <span class="entry-icon" class:folder-icon={icon === 'folder'} class:image-icon={icon === 'image'}>
                 {#if thumbnail}
                   <img src={thumbnail.url} alt="" draggable="false" decoding="async" />
-                {:else}
+                {:else if !movie}
                   <Icon name={icon} size={view === 'grid' ? 33 : 18} />
                 {/if}
               </span>
-              <span class="entry-title-line">
-                <span class="entry-title">{entry.name}</span>
-                {#if entry.hidden}
-                  <span class="entry-hidden" title="Hidden">
-                    <Icon name="lock" size={13} />
-                    <span class="drive-sr-only" id={`entry-hidden-${entry.entryId}`}>Hidden</span>
-                  </span>
-                {/if}
-              </span>
+              {#if movie}<span class="entry-play" aria-hidden="true"></span>{/if}
+              {#if !mosaic || entry.hidden}
+                <span class="entry-title-line" class:photo-hidden={mosaic}>
+                  {#if !mosaic}<span class="entry-title">{entry.name}</span>{/if}
+                  {#if entry.hidden}
+                    <span class="entry-hidden" title="Hidden">
+                      <Icon name="lock" size={13} />
+                      <span class="drive-sr-only" id={`entry-hidden-${entry.entryId}`}>Hidden</span>
+                    </span>
+                  {/if}
+                </span>
+              {/if}
             </button>
             <span class="modified" title={dateLabel(entry)}>{dateLabel(entry)}</span>
             <span class="size">{sizeLabel(entry)}</span>
-            {#if onFavorite}<button
+            {#if !photoGrid && view === 'list' && onFavorite}<button
               type="button"
               class="entry-star"
               aria-label={favorite ? `Unfavorite ${entry.name}` : `Favorite ${entry.name}`}
@@ -524,6 +617,10 @@
         {/each}
       </ul>
     </div>
+  </div>
+  {#if mosaic}
+    <PhotoDateScrollbar {viewport} markers={photoLayout.markers} {scrollTop} {viewportHeight} contentHeight={totalHeight} />
+  {/if}
   </div>
 
   {#if hasMore || loadingMore}
@@ -566,6 +663,10 @@
   }
 
   .entry-header .size, .list-view .size { text-align: right; }
+
+  .entry-scroll-area { position: relative; display: flex; flex: 1; min-height: 0; }
+  .with-photo-scrollbar { padding-inline-end: 24px; }
+  .with-photo-scrollbar .entry-viewport { scrollbar-width: none; scrollbar-gutter: auto; }
 
   .entry-viewport {
     position: relative;
@@ -730,15 +831,47 @@
 
   .grid-view .entry-title { padding-inline: 0.14rem; }
   .grid-view .modified, .grid-view .size { display: none; }
-  .grid-view .entry-star {
-    position: absolute;
-    z-index: 1;
-    top: 0.34rem;
-    right: 0.36rem;
-    background: var(--drive-surface, #fff);
+  .photo-view { bottom: 0; overflow: clip; }
+  .photo-view .entry-item { position: absolute; border: 0; }
+  .photo-view .entry-name, .photo-view .entry-icon, .photo-view img {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
   }
-  .grid-view .entry-star:hover {
-    background: var(--drive-control-hover, #dce9df);
+  .photo-view .entry-name { position: relative; overflow: hidden; border: 0; border-radius: 0; }
+  .photo-view .entry-item.marked .entry-name::after {
+    position: absolute;
+    inset: 0;
+    content: '';
+    box-shadow: inset 0 0 0 3px var(--drive-accent);
+    pointer-events: none;
+  }
+  .photo-view .entry-name:focus-visible { z-index: 1; outline-offset: -3px; }
+  .photo-view .entry-icon { background: var(--drive-tile); }
+  .photo-view img { object-fit: contain; }
+  .photo-view .modified, .photo-view .size { display: none; }
+  .photo-hidden { position: absolute; top: 0.3rem; left: 0.3rem; background: var(--drive-surface); padding: 0.15rem; }
+  .entry-play {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    display: grid;
+    width: 2rem;
+    aspect-ratio: 1;
+    place-items: center;
+    border-radius: 50%;
+    background: rgb(5 9 13 / 72%);
+    color: #fff;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  .entry-play::after {
+    content: '';
+    width: .65rem;
+    height: .85rem;
+    margin-left: .12rem;
+    background: currentColor;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
   }
 
   .entry-pagination {

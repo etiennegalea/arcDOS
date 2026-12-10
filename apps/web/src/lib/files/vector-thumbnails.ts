@@ -59,9 +59,9 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
       const entry = point.file.entry;
       const request = new AbortController();
       pending.set(key, request);
-      void loadThumbnailFrame(entry, load, request.signal).catch(() => null).then((image) => {
+      void loadThumbnailFrame(entry, load, request.signal).catch(() => null).then((frame) => {
         if (request.signal.aborted) return;
-        const tile = image && makeTile(image, thumbnailMedia(entry)?.kind === 'video', geometry);
+        const tile = frame && makeTile(frame.image, thumbnailMedia(entry)?.kind === 'video', geometry);
         cache.set(key, tile);
         const current = visible.get(key);
         if (tile && current) {

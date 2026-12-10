@@ -14,6 +14,7 @@
   import IndexingStatus from './IndexingStatus.svelte';
   import MobileOptions from './MobileOptions.svelte';
   import PaneResize from './PaneResize.svelte';
+  import { photoDate } from './photo-layout';
   import PhotosGallery from './PhotosGallery.svelte';
   import Preview from './Preview.svelte';
   import SearchDialog from './SearchDialog.svelte';
@@ -80,7 +81,6 @@
   let vaultChannel: BroadcastChannel | undefined;
   let photosGallery = $state<ReturnType<typeof PhotosGallery>>();
   let photoEntries = $state.raw<Entry[]>([]);
-  let photoModal = $state(false);
   let activeOperation: AbortController | undefined;
   let navigation: AbortController | undefined;
   let inspectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -94,6 +94,7 @@
   });
 
   const section = $derived(drive.location.section);
+  const photoModal = $derived(section === 'photos' && preview !== null);
   const compact = $derived(windowWidth > 0 && windowWidth <= 630);
   const account = $derived(drive.session && 'user' in drive.session ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
@@ -104,10 +105,16 @@
   const layout = $derived(section === 'photos' ? drive.photoLayout : drive.layout);
   const viewSort = $derived(section === 'photos' ? photoSort : sort);
   const lookup = $derived(new Map(listing.map((entry) => [entry.entryId, entry])));
-  const entries = $derived(viewEntries(
-    section === 'favorites' ? listing.filter((entry) => favorites.has(entry.entryId)) : listing,
-    filter, section === 'photos' && viewSort === 'default' ? 'newest' : viewSort, section
-  ));
+  const entries = $derived.by(() => {
+    const sorted = viewEntries(
+      section === 'favorites' ? listing.filter((entry) => favorites.has(entry.entryId)) : listing,
+      filter, section === 'photos' && viewSort === 'default' ? 'newest' : viewSort, section
+    );
+    if (section !== 'photos' || layout !== 'grid') return sorted;
+    return sorted.map((entry) => ({ entry, day: photoDate(entry)?.getTime() ?? -Infinity }))
+      .sort((left, right) => left.day === right.day ? 0 : right.day - left.day)
+      .map(({ entry }) => entry);
+  });
   const selection = $derived([...selected].map((id) => lookup.get(id)).filter((entry): entry is Entry => Boolean(entry)));
   const canSetHidden = $derived(vaultUnlocked && !operationBusy && !drive.folder?.hidden);
   const canHideSelection = $derived(canSetHidden && selection.some((entry) => !entry.hidden));
@@ -318,12 +325,15 @@
     clearTimeout(inspectTimer);
     if (!entry.trashed && entry.kind === EntryKind.FILE) drive.remember(entry);
     preview = entry;
-    photoModal = false;
   }
 
   function closePreview() {
     preview = null;
-    photoModal = false;
+  }
+
+  function closeOpenedFile() {
+    const path = drive.location.path;
+    if (path) void navigateToPath('files', path.slice(0, -1), true).catch((error) => notify(fileError(error), true));
   }
 
   function openCanvasEntry(entry: Entry) {
@@ -332,7 +342,6 @@
       return;
     }
     inspectEntry(entry);
-    photoModal = true;
   }
 
   async function openContainingFolder() {
@@ -359,7 +368,15 @@
 
   function scheduleInspection(entry: Entry) {
     clearTimeout(inspectTimer);
-    // Let a double-click open the file before the drawer resizes the entry list.
+    if (section === 'photos') {
+      openCanvasEntry(entry);
+      return;
+    }
+    if (preview && !photoModal) {
+      inspectEntry(entry);
+      return;
+    }
+    // Let a double-click open the file before a new drawer resizes the entry list.
     inspectTimer = setTimeout(() => inspectEntry(entry), 250);
   }
 
@@ -367,6 +384,7 @@
     entryMenu = undefined;
     searchOpen = false;
     if (action === 'preview') inspectEntry(entry);
+    else if (action === 'favorite') drive.toggleFavorite(entry);
     else if (action === 'hide' || action === 'unhide') void setHidden([entry], action === 'hide');
     else if (!entry.trashed && !operationBusy) {
       pickDialog(action === 'rename' ? { kind: 'rename', entry } : { kind: 'trash', entries: [entry] });
@@ -790,7 +808,7 @@
         {#if !compact}{@render workspacePreferences(drive.client)}{/if}
       </header>
 
-      {#snippet workspaceBody(client: FileClient, gallery?: Snippet<[Snippet]>, mediaPreview?: Snippet<[boolean]>, galleryKey = '')}
+      {#snippet workspaceBody(client: FileClient, gallery?: Snippet<[Snippet]>, mediaPreview?: Snippet, galleryKey = '')}
       <div class="drive-body" style:--drive-preview-limit={`${previewMaximum}px`}>
       <div class="drive-content">
         {#if drive.authError}<p class="drive-gate-error" role="alert">{drive.authError}</p>{/if}
@@ -877,7 +895,7 @@
           {#if !gallery && drive.loading && !listing.length}
             <div class="drive-placeholder" role="status">Loading files…</div>
           {:else}
-            <Entries {entries} view={layout} {selected} {favorites} listLabel={gallery ? 'Photos' : undefined}
+            <Entries {entries} view={layout} {selected} {favorites} photoGrid={Boolean(gallery)} listLabel={gallery ? 'Photos' : undefined}
               resetKey={`${section}/${drive.location.folderId}/${viewSort}/${filter}/${galleryKey}`}
               readOnly={!writable} hasMore={!!drive.next && !drive.moreError} loadingMore={drive.loadingMore}
               autoLoad={!filter.trim()} onLoadMore={() => drive.loadMore()}
@@ -903,15 +921,11 @@
         <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
           onResize={(width) => { previewWidth = width; }} onCommit={(width) => savePaneWidth(previewPreference, width)} />
         <div class="drive-preview" id="drive-preview" bind:offsetWidth={previewActualWidth}>
-          {#if mediaPreview}
-            {@render mediaPreview(false)}
-          {:else}
-            <Preview entry={preview} load={client.content} onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
-          {/if}
+          <Preview entry={preview} load={client.content} onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
         </div>
       {/if}
       </div>
-      {#if photoModal}{@render mediaPreview?.(true)}{/if}
+      {#if photoModal}{@render mediaPreview?.()}{/if}
       {/snippet}
       {#if section === 'photos'}
         {#key drive.client}
@@ -928,12 +942,13 @@
     </main>
     {#if drive.openedFile}
       <Preview entry={drive.openedFile} load={drive.client.content} modal
-        onClose={() => { if (drive.folder) void navigate('files', drive.folder, true); }}
+        onClose={closeOpenedFile}
         onDownload={download} onOpenFolder={openEntry} />
     {/if}
     {#if entryMenu}
       {#key entryMenu}
         <EntryMenu target={entryMenu} allowChanges={entryMenu.entry ? !operationBusy : writable}
+          favorite={entryMenu.entry && favorites.has(entryMenu.entry.entryId)}
           allowVisibilityChanges={canSetHidden} onAction={runEntryAction}
           onCreate={(kind) => { if (writable) pickDialog({ kind }); }}
           onDismiss={() => { entryMenu = undefined; }} />

@@ -1,7 +1,7 @@
 <script module lang="ts">
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
 
-  export type EntryAction = 'preview' | 'rename' | 'trash' | 'hide' | 'unhide';
+  export type EntryAction = 'preview' | 'favorite' | 'rename' | 'trash' | 'hide' | 'unhide';
   type MenuAnchor = {
     anchor: HTMLElement;
     point?: { x: number; y: number };
@@ -14,10 +14,11 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
 
-  let { target, allowChanges, allowVisibilityChanges = false, onAction, onCreate, onDismiss }: {
+  let { target, allowChanges, allowVisibilityChanges = false, favorite, onAction, onCreate, onDismiss }: {
     target: EntryMenuTarget | CanvasMenuTarget;
     allowChanges: boolean;
     allowVisibilityChanges?: boolean;
+    favorite?: boolean;
     onAction: (action: EntryAction, entry: Entry) => void;
     onCreate?: (kind: 'create-folder' | 'create-file') => void;
     onDismiss: () => void;
@@ -50,6 +51,7 @@
       if (event.key === 'Escape') event.preventDefault();
       menu.hidePopover();
       if (event.key === 'Escape') target.anchor.focus({ preventScroll: true });
+      onDismiss();
       return;
     }
     const items = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
@@ -72,6 +74,11 @@
   onkeydown={navigate} ontoggle={(event) => { if (event.newState === 'closed') onDismiss(); }}>
   {#if target.entry}
     <button type="button" role="menuitem" tabindex="-1" onclick={() => choose('preview')}><Icon name="eye" size={16} /> Preview</button>
+    {#if favorite !== undefined && !target.entry.trashed}
+      <button type="button" role="menuitem" tabindex="-1" onclick={() => choose('favorite')}>
+        <Icon name="star" size={16} filled={favorite} />{favorite ? 'Remove from favorites' : 'Add to favorites'}
+      </button>
+    {/if}
     <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges || target.entry.trashed}
       onclick={() => choose('rename')}><Icon name="rename" size={16} /> Rename</button>
     {#if allowVisibilityChanges && !target.entry.trashed}

@@ -3,7 +3,7 @@ import { openMediaStream } from './media';
 import { loadPreview, previewMedia, type ContentLoader } from './preview';
 
 const videoBudget = 8 * 1024 * 1024;
-const frameResolution = 192;
+export type ThumbnailImage = { blob: Blob; aspectRatio: number };
 
 export function thumbnailMedia(entry: Entry) {
   if (entry.kind !== EntryKind.FILE || entry.trashed) return;
@@ -11,32 +11,33 @@ export function thumbnailMedia(entry: Entry) {
   if (media?.kind === 'video' || (media?.kind === 'image' && entry.sizeBytes <= BigInt(media.limit))) return media;
 }
 
-export async function loadThumbnailFrame(entry: Entry, load: ContentLoader, requestSignal: AbortSignal) {
+export async function loadThumbnailFrame(entry: Entry, load: ContentLoader, requestSignal: AbortSignal, resolution = 192) {
   const media = thumbnailMedia(entry);
   if (!media) return null;
   const signal = AbortSignal.any([requestSignal, AbortSignal.timeout(8_000)]);
   signal.throwIfAborted();
-  if (media.kind === 'video') return videoFrame(entry, media.type, load, signal);
+  if (media.kind === 'video') return videoFrame(entry, media.type, load, signal, resolution);
 
   const preview = await loadPreview(entry, load, signal);
   if (preview.kind !== 'image') return null;
   const bitmap = await createImageBitmap(preview.blob);
   try {
     signal.throwIfAborted();
-    return resizeFrame(bitmap, bitmap.width, bitmap.height);
+    return resizeFrame(bitmap, bitmap.width, bitmap.height, resolution);
   } finally {
     bitmap.close();
   }
 }
 
-export async function loadThumbnail(entry: Entry, load: ContentLoader, signal: AbortSignal) {
-  const frame = await loadThumbnailFrame(entry, load, signal);
+export async function loadThumbnail(entry: Entry, load: ContentLoader, signal: AbortSignal): Promise<ThumbnailImage | null> {
+  const frame = await loadThumbnailFrame(entry, load, signal, 384);
   signal.throwIfAborted();
   if (!frame) return null;
-  return new Promise<Blob | null>((resolve) => frame.toBlob(resolve));
+  const blob = await new Promise<Blob | null>((resolve) => frame.image.toBlob(resolve, 'image/webp', 0.87));
+  return blob ? { blob, aspectRatio: frame.aspectRatio } : null;
 }
 
-async function videoFrame(entry: Entry, type: string, load: ContentLoader, signal: AbortSignal) {
+async function videoFrame(entry: Entry, type: string, load: ContentLoader, signal: AbortSignal, resolution: number) {
   const video = document.createElement('video');
   if (!video.canPlayType(type)) return null;
   video.preload = 'auto';
@@ -70,7 +71,7 @@ async function videoFrame(entry: Entry, type: string, load: ContentLoader, signa
         video.src = url;
       });
       signal.throwIfAborted();
-      return resizeFrame(video, video.videoWidth, video.videoHeight);
+      return resizeFrame(video, video.videoWidth, video.videoHeight, resolution);
     } finally {
       listeners.abort();
     }
@@ -99,14 +100,14 @@ function withinVideoBudget(load: ContentLoader): ContentLoader {
   };
 }
 
-function resizeFrame(source: CanvasImageSource, width: number, height: number) {
+function resizeFrame(source: CanvasImageSource, width: number, height: number, resolution: number) {
   if (!width || !height) return null;
-  const scale = Math.min(1, frameResolution / Math.max(width, height));
+  const scale = Math.min(1, resolution / Math.max(width, height));
   const frame = document.createElement('canvas');
   frame.width = Math.max(1, Math.round(width * scale));
   frame.height = Math.max(1, Math.round(height * scale));
   const context = frame.getContext('2d');
   if (!context) return null;
   context.drawImage(source, 0, 0, frame.width, frame.height);
-  return frame;
+  return { image: frame, aspectRatio: width / height };
 }

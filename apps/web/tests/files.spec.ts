@@ -121,6 +121,14 @@ test.describe('file manager against synthetic storage', () => {
     await page.getByRole('button', { name: 'File options', exact: true }).click();
     await page.getByRole('button', { name: 'Grid view' }).click();
     await expect(page.getByRole('button', { name: 'Grid view' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Close file options', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Favorite renamed.txt' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'renamed.txt', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Add to favorites' }).click();
+    await page.getByRole('button', { name: 'renamed.txt', exact: true }).click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Remove from favorites' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'File options', exact: true }).click();
     await page.getByRole('searchbox', { name: 'Filter files' }).fill('nothing matches this');
     await page.getByRole('button', { name: 'Close file options', exact: true }).click();
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeHidden();

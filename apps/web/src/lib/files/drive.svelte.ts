@@ -328,6 +328,10 @@ export class Drive {
       if (location.section === 'files') {
         const opened = location.path ? await resolvePath(client, location.path, request.signal) : null;
         const file = opened?.kind === EntryKind.FILE ? opened : null;
+        if (request.signal.aborted) return;
+        // The authorized file can start loading while the containing folder loads.
+        this.openedFile = file;
+        if (file && !refresh) this.remember(file);
         const folderId = file?.parentId ?? opened?.entryId ?? location.folderId;
         const [trail, page] = await Promise.all([
           getTrail(client, folderId, request.signal),
@@ -336,8 +340,6 @@ export class Drive {
         if (request.signal.aborted) return;
         this.location = { ...location, folderId: trail.length > 1 ? folderId : '' };
         this.folder = trail[trail.length - 1];
-        if (file && !refresh) this.remember(file);
-        this.openedFile = file;
         this.breadcrumbs = trail;
         this.entries = page.entries;
         this.next = page.nextPageToken;
