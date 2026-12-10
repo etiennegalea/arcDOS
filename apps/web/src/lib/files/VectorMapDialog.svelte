@@ -5,6 +5,7 @@
   import { VectorSpace, type ImageNeighbor, type VectorFile } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
   import Icon from './Icon.svelte';
+  import MobileOptions from './MobileOptions.svelte';
   import PaneResize from './PaneResize.svelte';
   import VectorLegend from './VectorLegend.svelte';
   import VectorPlot, { type PlotStatus } from './VectorPlot.svelte';
@@ -32,6 +33,7 @@
   let colorMode = $state<ColorMode>('extension');
   let showConnections = $state(true);
   let showThumbnails = $state(true);
+  let compact = $state(false);
   let autoRotate = $state(true);
   let bodyWidth = $state(0);
   let sidebarWidth = $state<number>();
@@ -271,9 +273,17 @@
           <p>{points.length.toLocaleString()} {points.length === 1 ? 'file' : 'files'} · {embedded.toLocaleString()} {topicMode ? 'classified by topic' : 'with embeddings'}</p>
         {/if}
       </div>
-      <button class="icon-button" type="button" aria-label="Close file map" onclick={() => dialog.close()}><Icon name="close" /></button>
+      <button class="icon-button" type="button" aria-label="Close file map" title="Close file map"
+        onclick={() => dialog.close()}><Icon name="close" /></button>
     </header>
+    {#snippet mapFilter()}
+      <label class="filter">
+        <Icon name="search" size={16} />
+        <input type="search" aria-label="Filter map files" placeholder="Filter by path, tag, or topic" bind:value={query} oninput={resetResults} />
+      </label>
+    {/snippet}
     <div class="map-toolbar">
+      <MobileOptions label="Map options" icon="settings" active={Boolean(term) || space !== undefined} bind:compact>
       <label>View
         <select bind:value={view} onchange={changeView} disabled={savingTopic}>
           <option value="embeddings">Embeddings</option>
@@ -293,20 +303,22 @@
         </select>
       </label>
       {/if}
-      <button type="button" aria-pressed={showConnections} aria-busy={calculating} disabled={!plotReady || !visible.length}
-        title={topicMode ? 'Show links between images with the same primary topic' : 'Show text links and visual matches for the selected image'}
-        onclick={() => { showConnections = !showConnections; }}>
-        <Icon name="network" size={15} /> Connections
-      </button>
-      <button type="button" aria-pressed={showThumbnails} disabled={!plotReady || !visible.length}
-        onclick={() => { showThumbnails = !showThumbnails; }}>
-        <Icon name="image" size={15} /> Thumbnails
-      </button>
-      <button type="button" disabled={!plotReady || !visible.length} onclick={() => plot?.reset()}>
-        <Icon name="refresh" size={15} /> Reset view
-      </button>
-      <button type="button" aria-label="Auto-rotate" aria-pressed={autoRotate} disabled={!plotReady || !visible.length}
-        title="Auto-rotate" onclick={() => { autoRotate = !autoRotate; }}><Icon name="auto-rotate" size={17} /></button>
+      {#if compact}{@render mapFilter()}{/if}
+      </MobileOptions>
+      <div class="map-controls" role="group" aria-label="Map controls">
+        <button class="icon-button" type="button" aria-label="Connections" aria-pressed={showConnections}
+          aria-busy={calculating} disabled={!plotReady || !visible.length}
+          title={topicMode ? 'Connections · Link images with the same primary topic' : 'Connections · Show text links and visual matches for the selected image'}
+          onclick={() => { showConnections = !showConnections; }}><Icon name="network" size={17} /></button>
+        <button class="icon-button" type="button" aria-label="Thumbnails" title="Thumbnails" aria-pressed={showThumbnails}
+          disabled={!plotReady || !visible.length}
+          onclick={() => { showThumbnails = !showThumbnails; }}><Icon name="image" size={17} /></button>
+        <button class="icon-button" type="button" aria-label="Reset view" title="Reset view"
+          disabled={!plotReady || !visible.length} onclick={() => plot?.reset()}><Icon name="refresh" size={17} /></button>
+        <button class="icon-button" type="button" aria-label="Auto-rotate" title="Auto-rotate" aria-pressed={autoRotate}
+          disabled={!plotReady || !visible.length}
+          onclick={() => { autoRotate = !autoRotate; }}><Icon name="auto-rotate" size={17} /></button>
+      </div>
     </div>
     <div class="map-body" bind:clientWidth={bodyWidth}
       style:--map-sidebar-width={sidebarWidth === undefined ? undefined : `${sidebarWidth}px`}
@@ -336,10 +348,7 @@
       <PaneResize panel="map-sidebar" width={measuredSidebarWidth} minimum={sidebarMinimum} maximum={sidebarMaximum}
         onResize={(width) => { sidebarWidth = width; }} />
       <aside id="drive-map-sidebar" class="map-files" aria-label="Files in map" bind:offsetWidth={measuredSidebarWidth}>
-        <label class="filter">
-          <Icon name="search" size={16} />
-          <input type="search" aria-label="Filter map files" placeholder="Filter by path, tag, or topic" bind:value={query} oninput={resetResults} />
-        </label>
+        {#if !compact}{@render mapFilter()}{/if}
         {#if topicMode && points.length}
           <div class="topic-actions">
             <button type="button" aria-pressed={batchMode} disabled={savingTopic || !!topicTargets.length}
@@ -468,8 +477,10 @@
   .map-header h2, .selection h3 { margin: 0; font-size: 1.05rem; }
   .map-header p, .selection p { margin: 0.24rem 0 0; color: var(--drive-muted); font-size: 0.8rem; }
   .map-toolbar { flex-wrap: wrap; border-bottom: 1px solid var(--drive-border); }
-  .map-toolbar label { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; font-size: 0.8rem; color: var(--drive-muted); }
+  .map-toolbar label:not(.filter) { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; font-size: 0.8rem; color: var(--drive-muted); }
   button, select { display: inline-flex; min-height: 2rem; align-items: center; justify-content: center; gap: 0.35rem; padding: 0.25rem 0.55rem; border: 1px solid var(--drive-border); border-radius: 0.4rem; background: var(--drive-surface); color: var(--drive-text); font: inherit; font-size: 0.8rem; }
+  .map-controls { display: flex; gap: 0.35rem; }
+  .icon-button { flex: none; width: 2rem; padding: 0; }
   button:hover:enabled { background: var(--drive-hover); }
   button[aria-pressed='true'] { border-color: var(--drive-accent); background: var(--drive-selected); }
   button:disabled { opacity: 0.5; }
@@ -516,5 +527,8 @@
   @media (max-width: 660px) {
     .map-body { grid-template: minmax(0, 1.2fr) minmax(0, 1fr) / minmax(0, 1fr); }
     .map-files { border-top: 1px solid var(--drive-border); border-left: 0; }
+  }
+  @media (max-width: 630px) {
+    .map-toolbar .filter { margin: 0; }
   }
 </style>

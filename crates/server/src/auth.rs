@@ -19,10 +19,13 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use connectrpc::ConnectError;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+
+use crate::workspaces::VaultPrincipal;
 
 const ASSERTION: HeaderName = HeaderName::from_static("cf-access-jwt-assertion");
 const REQUEST_HEADER: HeaderName = HeaderName::from_static("x-arcdos-request");
@@ -63,25 +66,32 @@ async fn private_response(request: Request, next: Next) -> Response {
     response
 }
 
-async fn protect(State(access): State<Access>, request: Request, next: Next) -> Response {
+async fn protect(State(access): State<Access>, mut request: Request, next: Next) -> Response {
     let headers = request.headers();
     let write = !request.method().is_safe();
     let result = match access {
-        Access::Disabled => check_request(headers, write, None),
+        Access::Disabled => {
+            check_request(headers, write, None).map(|()| VaultPrincipal::new("disabled", ""))
+        }
         Access::Development(key) => bearer(headers)
             .filter(|token| (32..=MAX_DEV_TOKEN).contains(&token.len()))
             .filter(|token| bool::from(key.ct_eq(Sha256::digest(token).as_slice())))
-            .map(|_| ())
+            .map(|_| VaultPrincipal::new("development", &URL_SAFE_NO_PAD.encode(key)))
             .ok_or(Denial::Unauthenticated),
         Access::Cloudflare(verifier) => {
             match check_request(headers, write, Some(verifier.public_origin())) {
                 Err(error) => Err(error),
-                Ok(()) => identity(&verifier, headers).await.map(drop),
+                Ok(()) => identity(&verifier, headers)
+                    .await
+                    .map(|user| VaultPrincipal::new("cloudflare", &user.sub)),
             }
         }
     };
     match result {
-        Ok(()) => next.run(request).await,
+        Ok(principal) => {
+            request.extensions_mut().insert(principal);
+            next.run(request).await
+        }
         Err(error) => error.response(headers),
     }
 }

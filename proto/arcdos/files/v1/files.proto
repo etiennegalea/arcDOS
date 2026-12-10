@@ -58,21 +58,27 @@ message ListWorkspacesResponse {
   repeated Workspace workspaces = 1;
   // Whether an operator has configured a vault password.
   bool secure_workspace_enabled = 2;
+  // Whether the current browser session has unlocked the vault.
+  bool vault_unlocked = 3;
 }
 
 message UnlockWorkspaceRequest {
   string password = 1;
+  // Establish a browser session cookie instead of returning a bearer credential.
+  bool browser_session = 2;
 }
 
 message UnlockWorkspaceResponse {
   // Legacy field. A vault session applies to the existing workspaces.
   Workspace workspace = 1;
-  // Ephemeral bearer credential. Keep only in page memory, never in URLs or storage.
+  // Present for bearer sessions only. Keep in memory, never in URLs or storage.
   string session_token = 2;
+  // Lifetime of a bearer session in seconds.
   uint32 expires_in_seconds = 3;
 }
 
 message LockWorkspaceRequest {
+  // Omit to revoke the current browser vault session.
   string session_token = 1;
 }
 

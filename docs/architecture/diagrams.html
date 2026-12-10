@@ -170,12 +170,12 @@ flowchart LR
     Auth --> Discovery["Workspace discovery and capacity"]
     Auth --> Gate["Visibility checks for metadata, search and file streams"]
     Auth --> Unlock["Preset password: bounded Argon2id verification"]
-    Unlock --> Token["15-minute token held in page memory"]
+    Unlock --> Token["Browser session cookie or short-lived API token"]
     Token --> Gate
     Gate --> Shared["Confined drive with its own catalog and rubbish bin"]
     Shared --> Visibility["Files and folders inherit hidden status from ancestors"]
     Discovery --> Capacity["Anchored filesystem capacity: one card per device"]
-    Lock["Lock, expiry or restart"] -->|"Revoke access"| Gate
+    Lock["Lock or sign-out"] -->|"Revoke browser access"| Gate
         </pre></div>
         <p>Storage roots cannot overlap. Hidden content is omitted from locked search results and new worker requests. The password controls application access to files stored on the drive.</p>
       </section>

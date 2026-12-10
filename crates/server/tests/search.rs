@@ -547,16 +547,30 @@ async fn photo_listing_spans_folders_and_keeps_confirmed_names_searchable() {
     fs::create_dir(fixture.files.join("Trips")).unwrap();
     for path in [
         "Trips/galleryfixture.JPG",
+        "Trips/galleryfixture.mp4",
         "galleryfixture.svg",
         "galleryfixture.txt",
     ] {
         fs::write(fixture.files.join(path), "synthetic").unwrap();
     }
     let app = fixture.app();
-    let indexed = wait_for_hits(&app, "galleryfixture", 3).await;
+    let indexed = wait_for_hits(&app, "galleryfixture", 4).await;
     let all = ok(&app, VECTOR_FILES, json!({"photosOnly": true})).await;
     let photos = all["files"].as_array().unwrap();
     assert_eq!(photos.len(), 2);
+    let media = ok(
+        &app,
+        VECTOR_FILES,
+        json!({"photosOnly": true, "includeVideos": true}),
+    )
+    .await;
+    let media = media["files"].as_array().unwrap();
+    assert_eq!(media.len(), 3);
+    assert!(
+        media
+            .iter()
+            .any(|item| item["path"] == "Trips/galleryfixture.mp4")
+    );
     assert!(
         photos
             .iter()

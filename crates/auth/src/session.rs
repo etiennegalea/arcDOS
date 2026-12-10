@@ -64,6 +64,7 @@ pub struct Session {
     pub credentials: Credentials,
     pub csrf_token: String,
     pub refresh_after: Option<i64>,
+    pub expires_at: i64,
 }
 
 impl Session {
@@ -307,10 +308,10 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let session = tx
             .query_row(
-                "SELECT subject, access_token, refresh_token, csrf_token, refresh_after, last_seen FROM sessions
+                "SELECT subject, access_token, refresh_token, csrf_token, refresh_after, expires_at, last_seen FROM sessions
                  WHERE cookie_hash = ?1 AND expires_at > ?2 AND last_seen > ?3 AND last_seen <= ?2",
                 params![digest.as_slice(), now, now - SESSION_IDLE_SECONDS],
-                |row| Ok((read_session(row)?, row.get::<_, i64>(5)?)),
+                |row| Ok((read_session(row)?, row.get::<_, i64>(6)?)),
             )
             .optional()?;
         if session
@@ -390,7 +391,7 @@ impl Store {
         let session = tx
             .query_row(
                 "DELETE FROM sessions WHERE cookie_hash = ?1
-                 RETURNING subject, access_token, refresh_token, csrf_token, refresh_after",
+                 RETURNING subject, access_token, refresh_token, csrf_token, refresh_after, expires_at",
                 [digest.as_slice()],
                 read_session,
             )
@@ -427,6 +428,7 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<Session> {
         },
         csrf_token: row.get(3)?,
         refresh_after: row.get(4)?,
+        expires_at: row.get(5)?,
     })
 }
 

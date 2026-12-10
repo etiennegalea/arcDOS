@@ -3,33 +3,23 @@
   import { fileError, rpcOptions, type FileClient } from './client';
   import Icon from './Icon.svelte';
 
-  let { client, onTokenChange }: {
+  let { client, unlocked, onChange, onError }: {
     client: FileClient;
-    onTokenChange: (token?: string) => void;
+    unlocked: boolean;
+    onChange: (unlocked: boolean) => void;
+    onError: (message: string) => void;
   } = $props();
 
-  let token = $state('');
   let showUnlock = $state(false);
   let password = $state('');
   let busy = $state(false);
   let error = $state('');
   let dialog = $state<HTMLDialogElement>();
-  let expiresAt = 0;
-  let expiry: ReturnType<typeof setTimeout> | undefined;
-  let unlockRequest: AbortController | undefined;
-  let tokenApi: FileClient['workspaces'] | undefined;
+  let activeRequest: AbortController | undefined;
 
   $effect(() => {
     if (showUnlock && dialog && !dialog.open) dialog.showModal();
     else if (!showUnlock && dialog?.open) dialog.close();
-  });
-
-  $effect(() => {
-    function checkExpiry() {
-      if (token && Date.now() >= expiresAt) lock();
-    }
-    document.addEventListener('visibilitychange', checkExpiry);
-    return () => document.removeEventListener('visibilitychange', checkExpiry);
   });
 
   function closeUnlock() {
@@ -44,21 +34,15 @@
     error = '';
     const api = client.workspaces;
     const request = new AbortController();
-    unlockRequest = request;
-    const started = Date.now();
+    activeRequest = request;
     try {
-      const result = await api.unlockWorkspace({ password }, rpcOptions(request.signal));
-      if (request.signal.aborted) {
-        if (result.sessionToken) void api.lockWorkspace({ sessionToken: result.sessionToken }, rpcOptions()).catch(() => undefined);
-        return;
-      }
-      if (!result.sessionToken || !result.expiresInSeconds) throw new Error('The server returned an invalid unlock response.');
-      token = result.sessionToken;
-      tokenApi = api;
-      expiresAt = started + result.expiresInSeconds * 1_000;
-      expiry = setTimeout(lock, Math.max(0, expiresAt - Date.now()));
+      const options = rpcOptions(request.signal);
+      await api.unlockWorkspace({ password, browserSession: true }, options);
+      const status = await api.listWorkspaces({}, options);
+      if (request.signal.aborted) return;
+      if (!status.vaultUnlocked) throw new Error('The browser could not establish the vault session.');
       closeUnlock();
-      onTokenChange(token);
+      onChange(true);
     } catch (failure) {
       if (!request.signal.aborted) error = fileError(failure);
     } finally {
@@ -67,34 +51,35 @@
     }
   }
 
-  export function lock() {
-    clearTimeout(expiry);
-    if (!token) return;
-    const sessionToken = token;
-    const api = tokenApi;
-    token = '';
-    tokenApi = undefined;
-    onTokenChange();
-    void api?.lockWorkspace({ sessionToken }, rpcOptions()).catch(() => undefined);
+  async function lock() {
+    if (busy) return;
+    busy = true;
+    const request = new AbortController();
+    activeRequest = request;
+    try {
+      await client.workspaces.lockWorkspace({}, rpcOptions(request.signal));
+      if (!request.signal.aborted) onChange(false);
+    } catch (failure) {
+      if (!request.signal.aborted) onError(fileError(failure));
+    } finally {
+      busy = false;
+    }
   }
 
-  onDestroy(() => {
-    unlockRequest?.abort();
-    lock();
-  });
+  onDestroy(() => activeRequest?.abort());
 </script>
 
-<button class="drive-search-launch vault-toggle" type="button" aria-label="Vault" aria-pressed={Boolean(token)}
-  aria-haspopup={token ? undefined : 'dialog'} title={token ? 'Lock vault' : 'Unlock vault'}
-  onclick={() => { error = ''; if (token) lock(); else showUnlock = true; }}>
-  <Icon name={token ? 'unlock' : 'lock'} size={18} />
+<button class="drive-search-launch vault-toggle" type="button" aria-label="Vault" aria-pressed={unlocked}
+  aria-haspopup={unlocked ? undefined : 'dialog'} title={unlocked ? 'Lock vault' : 'Unlock vault'} disabled={busy}
+  onclick={() => { error = ''; if (unlocked) void lock(); else showUnlock = true; }}>
+  <Icon name={unlocked ? 'unlock' : 'lock'} size={18} />
 </button>
 
 <dialog class="drive-dialog vault-unlock" bind:this={dialog} aria-labelledby="vault-unlock-title"
   oncancel={(event) => { event.preventDefault(); if (!busy) closeUnlock(); }}>
   <form onsubmit={unlock}>
     <h2 id="vault-unlock-title">Unlock vault</h2>
-    <p>Enter the vault password to see and manage hidden files and folders. The vault locks after 15 minutes.</p>
+    <p>Enter the vault password to see and manage hidden files and folders. The vault stays unlocked until you lock it or sign out.</p>
     <label for="vault-password">Vault password</label>
     <input id="vault-password" type="password" bind:value={password} autocomplete="current-password" maxlength="256" required disabled={busy} />
     {#if error}<p class="drive-gate-error" role="alert">{error}</p>{/if}

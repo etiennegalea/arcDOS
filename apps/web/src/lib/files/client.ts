@@ -18,11 +18,12 @@ export type FileAuth =
   | { mode: 'oidc'; csrf: string }
   | { mode: 'disabled' };
 
-export interface WorkspaceScope { id?: string; token?: string }
+export interface WorkspaceScope { id?: string }
 
-export function createFileClient(origin: string, auth: FileAuth, onUnauthenticated: () => void, scope?: WorkspaceScope): FileClient {
-  const credentials: RequestCredentials = auth.mode === 'development' ? 'omit' : 'same-origin';
-  const options: RequestInit = { credentials, mode: 'same-origin', cache: 'no-store', redirect: 'error' };
+export const vaultChannelName = 'arcdos-vault-session';
+
+export function createFileClient(origin: string, auth: FileAuth, onUnauthenticated: (vaultLocked?: boolean) => void, scope?: WorkspaceScope): FileClient {
+  const options: RequestInit = { credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error' };
   const prefix = scope?.id ? `/_workspaces/${encodeURIComponent(scope.id)}` : '';
   function makeTransport(baseUrl: string) { return createConnectTransport({
     baseUrl,
@@ -32,7 +33,8 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
       try {
         return await next(request);
       } catch (error) {
-        if (ConnectError.from(error).code === Code.Unauthenticated) onUnauthenticated();
+        const failure = ConnectError.from(error);
+        if (failure.code === Code.Unauthenticated) onUnauthenticated(failure.rawMessage.toLowerCase() === 'vault is locked');
         throw error;
       }
     }],
@@ -45,7 +47,6 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
     headers.delete('Authorization');
     headers.delete('X-CSRF-Token');
     headers.set('X-Requested-With', 'XMLHttpRequest');
-    if (scope?.token) headers.set('X-ArcDOS-Workspace-Token', scope.token);
     if (auth.mode === 'development') headers.set('Authorization', `Bearer ${auth.token}`);
     else if (csrf && auth.mode === 'oidc') headers.set('X-CSRF-Token', auth.csrf);
     else if (csrf) headers.set('X-ArcDOS-Request', '1');

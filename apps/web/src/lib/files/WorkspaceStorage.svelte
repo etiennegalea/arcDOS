@@ -2,13 +2,13 @@
   import { page } from '$app/state';
   import { untrack } from 'svelte';
   import type { Workspace } from '../gen/arcdos/files/v1/files_pb';
-  import { fileError, rpcOptions, type FileClient } from './client';
+  import { fileError, rpcOptions, vaultChannelName, type FileClient } from './client';
   import Icon from './Icon.svelte';
 
-  let { client, selectedId = '', vaultEnabled = $bindable(false), onSelect }: {
+  let { client, selectedId = '', onVaultStatus, onSelect }: {
     client: FileClient;
     selectedId?: string;
-    vaultEnabled?: boolean;
+    onVaultStatus: (enabled: boolean, unlocked: boolean) => void;
     onSelect: (workspace: Workspace, updateUrl?: boolean) => Promise<void>;
   } = $props();
   let spaces = $state.raw<Workspace[]>([]);
@@ -21,29 +21,40 @@
   $effect(() => {
     const api = client.workspaces;
     const controller = new AbortController();
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(vaultChannelName) : undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let requestId = 0;
     async function poll() {
       if (document.hidden || controller.signal.aborted) return;
+      const request = ++requestId;
       try {
         const result = await api.listWorkspaces({}, rpcOptions(controller.signal));
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || request !== requestId) return;
         spaces = result.workspaces.filter((space) => !space.secure);
-        vaultEnabled = result.secureWorkspaceEnabled;
+        onVaultStatus(result.secureWorkspaceEnabled, result.vaultUnlocked);
         loaded = true;
         unavailable = false;
       } catch {
-        if (!controller.signal.aborted) unavailable = true;
+        if (!controller.signal.aborted && request === requestId) unavailable = true;
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(poll, 30_000);
+        if (!controller.signal.aborted && request === requestId) timer = setTimeout(poll, 30_000);
       }
     }
-    const visible = () => {
+    const refresh = () => {
       clearTimeout(timer);
-      if (!document.hidden) void poll();
+      void poll();
     };
-    document.addEventListener('visibilitychange', visible);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    channel?.addEventListener('message', refresh);
     void poll();
-    return () => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+      channel?.close();
+    };
   });
 
   $effect(() => {
@@ -118,10 +129,4 @@
   progress::-webkit-progress-value { background: var(--disk-accent); }
   progress::-moz-progress-bar { background: var(--disk-accent); }
   small { font-size: .68rem; }
-  @media (max-width: 630px) {
-    .workspace-storage { margin-top: .25rem; display: flex; align-items: center; flex-wrap: wrap; max-height: 5rem; overflow: auto; }
-    .workspace-storage nav { display: flex; flex-wrap: wrap; }
-    .workspace-disks:not(:empty) { display: flex; gap: .8rem; max-height: none; padding: .35rem 0 0; overflow-x: auto; }
-    .workspace-disk { min-width: 9rem; flex: 1; }
-  }
 </style>

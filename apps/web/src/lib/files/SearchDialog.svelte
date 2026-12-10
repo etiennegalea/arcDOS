@@ -7,6 +7,7 @@
   import { fileError, rpcOptions, type FileClient } from './client';
   import EntryMenu, { type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
+  import MobileOptions from './MobileOptions.svelte';
   import SearchGraph from './SearchGraph.svelte';
   import { searchableFileTypes } from './file-types';
 
@@ -144,6 +145,7 @@
   function navigateResults(event: KeyboardEvent) {
     if (event.defaultPrevented || entryMenu) return;
     if (event.key === 'Escape') {
+      if (modal.querySelector(':popover-open')) return;
       event.preventDefault();
       closeSearch();
       return;
@@ -293,6 +295,7 @@
           <Icon name="sparkles" size={17} />
         </button>
       </div>
+      <MobileOptions label="Search filters" active={filtered}>
       {#if folderId}
         <div class="search-options" role="group" aria-label="Search scope">
           <button type="button" aria-pressed={!withinFolder} onclick={() => { withinFolder = false; }}>Everywhere</button>
@@ -327,6 +330,7 @@
           <button class="search-clear" type="button" onclick={clearSearch}>Clear search</button>
         {/if}
       </div>
+      </MobileOptions>
     </header>
 
     <div class="search-body" aria-busy={searching}>
@@ -537,6 +541,9 @@
   .search-footer kbd { padding: 0.04rem 0.25rem; border: 1px solid var(--drive-border); border-radius: 0.2rem; }
 
   @media (max-width: 630px) {
+    .search-controls { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+    .search-heading { grid-column: 1 / -1; }
     .search-matches:has(> :global(figure)) { grid-template: minmax(0, 1fr) minmax(0, 54%) / minmax(0, 1fr); gap: 0.55rem; }
+    .search-footer { display: none; }
   }
 </style>

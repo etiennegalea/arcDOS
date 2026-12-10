@@ -486,8 +486,12 @@ impl Store {
         &self,
         token: &str,
         photos_only: bool,
+        include_videos: bool,
     ) -> Result<(Vec<VectorFile>, String)> {
         const PAGE_SIZE: usize = 128;
+        const VIDEO_EXTENSIONS: [&str; 9] = [
+            "avi", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "ogv", "webm",
+        ];
         let after = if token.is_empty() {
             String::new()
         } else {
@@ -506,7 +510,11 @@ impl Store {
              ORDER BY e.id LIMIT ?2"
         );
         let mut query = self.catalog.connection().prepare_cached(&sql)?;
-        let extensions = serde_json::to_string(&index::PHOTO_EXTENSIONS)?;
+        let mut extensions = index::PHOTO_EXTENSIONS.to_vec();
+        if include_videos {
+            extensions.extend(VIDEO_EXTENSIONS);
+        }
+        let extensions = serde_json::to_string(&extensions)?;
         let mut rows = query.query(rusqlite::params![
             after,
             PAGE_SIZE as i64 + 1,
@@ -539,11 +547,14 @@ impl Store {
                 && entry.entry.kind == Kind::File
             {
                 let extension = index::file_extension(&entry.name, Kind::File);
-                if photos_only && !index::PHOTO_EXTENSIONS.contains(&extension.as_str()) {
+                let photo = index::PHOTO_EXTENSIONS.contains(&extension.as_str());
+                if photos_only
+                    && !(photo || include_videos && VIDEO_EXTENSIONS.contains(&extension.as_str()))
+                {
                     continue;
                 }
                 let supports_image_topic = image_extension(&extension);
-                let photo_people = if photos_only {
+                let photo_people = if photos_only && photo {
                     index::photo_people(self.catalog.connection(), &entry.id)?
                 } else {
                     Vec::new()

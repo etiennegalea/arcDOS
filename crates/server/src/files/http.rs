@@ -6,7 +6,7 @@ use axum::{
     body::Body,
     extract::{Path, State},
     http::{
-        HeaderMap, HeaderName, HeaderValue, Method, StatusCode,
+        Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode,
         header::{
             ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE,
             CONTENT_TYPE, ETAG, IF_RANGE, RANGE, X_CONTENT_TYPE_OPTIONS,
@@ -40,8 +40,9 @@ async fn download(
     Path(entry_id): Path<String>,
     method: Method,
     headers: HeaderMap,
+    extensions: Extensions,
 ) -> Response {
-    let access = api.vault_access(&headers);
+    let access = api.vault_access(&headers, &extensions);
     let (file, resource) = match api
         .run_with_access(access.clone(), move |store| store.download(&entry_id))
         .await
@@ -121,6 +122,7 @@ async fn append_upload(
     State(api): State<Arc<FileApi>>,
     Path(upload_id): Path<String>,
     headers: HeaderMap,
+    extensions: Extensions,
     body: Body,
 ) -> Response {
     let Ok(id) = Uuid::parse_str(&upload_id) else {
@@ -138,7 +140,10 @@ async fn append_upload(
     if length > MAX_CHUNK_BYTES {
         return http_error(StatusCode::PAYLOAD_TOO_LARGE, "Upload chunk is too large");
     }
-    if let Err(error) = api.authorized_upload(id, api.vault_access(&headers)).await {
+    if let Err(error) = api
+        .authorized_upload(id, api.vault_access(&headers, &extensions))
+        .await
+    {
         return error_response(error);
     }
 

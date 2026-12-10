@@ -1,28 +1,34 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack, type Snippet } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { PhotoFace, VectorFile } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
-  import Entries from './Entries.svelte';
   import { searchableFileTypes } from './file-types';
   import Icon from './Icon.svelte';
+  import MobileOptions from './MobileOptions.svelte';
   import Preview from './Preview.svelte';
   import PhotoFaces from './PhotoFaces.svelte';
 
   type Photo = VectorFile & { entry: Entry };
-  let { client, loadThumbnail, onDownload }: {
+  let { client, entries = $bindable<Entry[]>([]), previewEntry, onClose, onDownload, onOpenFolder, children }: {
     client: FileClient;
-    loadThumbnail?: (entry: Entry, signal: AbortSignal) => Promise<Blob | null>;
+    entries?: Entry[];
+    previewEntry: Entry | null;
+    onClose: () => void;
     onDownload: (entry: Entry) => void;
+    onOpenFolder: () => void;
+    children: Snippet<[Snippet<[Snippet]>, Snippet<[boolean]>, string]>;
   } = $props();
 
-  const extensions = searchableFileTypes.find((type) => type.id === 'images')!.extensions;
+  const imageExtensions = searchableFileTypes.find((type) => type.id === 'images')!.extensions;
+  const videoExtensions = searchableFileTypes.find((type) => type.id === 'video')!.extensions;
+  const extensions = [...imageExtensions, ...videoExtensions];
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const noSelection = new Set<string>();
-  const noAction = () => {};
 
   let field: HTMLInputElement;
+  let photoFilters: ReturnType<typeof MobileOptions>;
   let photos = $state.raw<Photo[]>([]);
   let pending = $state(true);
   let loadError = $state('');
@@ -32,12 +38,11 @@
   let person = $state('');
   let faceGroup = $state('');
   let format = $state('');
-  let sort = $state<'newest' | 'name'>('newest');
+  let mediaType = $state('');
   let includeVisual = $state(true);
   let searchError = $state(false);
   let searching = $state(false);
   let visualIds = $state.raw<ReadonlySet<string>>(noSelection);
-  let activeId = $state('');
   let activeFaceId = $state('');
   let editingPeople = $state(false);
   let peopleValue = $state('');
@@ -45,7 +50,8 @@
   let peopleRequest = $state.raw<AbortController>();
 
   const photosById = $derived(new Map(photos.map((photo) => [photo.entry.entryId, photo])));
-  const active = $derived(photosById.get(activeId));
+  const active = $derived(previewEntry ? photosById.get(previewEntry.entryId) : undefined);
+  const activeImage = $derived(active && imageExtensions.includes(extension(active.entry.name)) ? active : undefined);
   const terms = $derived(fold(query).match(/[\p{L}\p{N}]+/gu) ?? []);
   const categories = $derived(unique(photos.map((photo) => photo.imageTopic)));
   const people = $derived(unique(photos.flatMap(photoNames)));
@@ -58,21 +64,19 @@
       if (faceGroup === 'any' ? !visibleFaces.length : faceGroup && !visibleFaces.some((face) => face.groupId === faceGroup)) return false;
       const names = photoNames(photo);
       if (person && !names.some((name) => fold(name) === person)) return false;
-      if (format && extension(photo.entry.name) !== format) return false;
+      const suffix = extension(photo.entry.name);
+      if (format && suffix !== format) return false;
+      if (mediaType && (mediaType === 'images' ? !imageExtensions.includes(suffix) : !videoExtensions.includes(suffix))) return false;
       if (!terms.length || visualIds.has(photo.entry.entryId)) return true;
       const metadata = fold([photo.path, photo.imageTopic, ...photo.tags, ...names].join(' '));
       return terms.every((term) => metadata.includes(term));
-    }).sort((left, right) => {
-      if (sort === 'newest') {
-        const a = left.entry.modifiedAt?.seconds ?? 0n;
-        const b = right.entry.modifiedAt?.seconds ?? 0n;
-        if (a !== b) return a > b ? -1 : 1;
-        const nanos = (right.entry.modifiedAt?.nanos ?? 0) - (left.entry.modifiedAt?.nanos ?? 0);
-        if (nanos) return nanos;
-      }
-      return collator.compare(left.entry.name, right.entry.name) || collator.compare(left.path, right.path);
     }).map((photo) => photo.entry);
   });
+  const mediaCount = $derived(filtered.some((entry) => videoExtensions.includes(extension(entry.name))) ? 'media item' : 'photo');
+  const resetKey = $derived(JSON.stringify([query, category, person, faceGroup, format, mediaType, refreshCount]));
+
+  $effect(() => { entries = filtered; });
+  $effect(() => { void previewEntry?.entryId; untrack(resetPreview); });
 
   function fold(value: string) {
     return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -109,7 +113,10 @@
   }
 
   export function refresh() { refreshCount += 1; }
-  export function focusSearch() { field?.focus(); }
+  export function focusSearch() {
+    photoFilters?.show();
+    field?.focus();
+  }
 
   $effect(() => {
     void refreshCount;
@@ -160,7 +167,7 @@
     let token = '';
     try {
       do {
-        const page = await source.search.listVectorFiles({ pageToken: token, photosOnly: true }, rpcOptions(signal));
+        const page = await source.search.listVectorFiles({ pageToken: token, photosOnly: true, includeVideos: true }, rpcOptions(signal));
         if (signal.aborted) return;
         for (const photo of page.files) {
           const entry = photo.entry;
@@ -183,16 +190,9 @@
     }
   }
 
-  function openPhoto(entry: Entry) {
-    if (activeId === entry.entryId) return;
-    closePhoto();
-    activeId = entry.entryId;
-  }
-
-  function closePhoto() {
+  function resetPreview() {
     peopleRequest?.abort();
     peopleRequest = undefined;
-    activeId = '';
     activeFaceId = '';
     editingPeople = false;
     peopleError = '';
@@ -239,7 +239,9 @@
   onDestroy(() => peopleRequest?.abort());
 </script>
 
+{#snippet gallery(canvas: Snippet)}
 <section class="gallery" aria-label="Photo gallery">
+  <MobileOptions id="drive-photo-filters" label="Photo filters" showTrigger={false} bind:this={photoFilters}>
   <div class="controls">
     <label class="photo-search">
       <Icon name="search" size={17} />
@@ -280,39 +282,33 @@
       </select>
     </label>
     <label class="filter">
-      Sort
-      <select bind:value={sort}>
-        <option value="newest">Recently modified</option>
-        <option value="name">Name A–Z</option>
+      Media type
+      <select bind:value={mediaType}>
+        <option value="">All media</option>
+        <option value="images">Pictures</option>
+        <option value="videos">Videos</option>
       </select>
     </label>
-    <button class="drive-icon-button" type="button" aria-label="Refresh photos" title="Refresh photos" onclick={refresh}>
-      <Icon name="refresh" size={17} />
-    </button>
+    <label class="photo-match"><input type="checkbox" bind:checked={includeVisual} /> Match image content</label>
   </div>
+  </MobileOptions>
   <div class="gallery-status">
-    <span role="status">{pending ? 'Discovering photos…' : searching ? 'Searching photos…' : `${filtered.length.toLocaleString()} ${filtered.length === 1 ? 'photo' : 'photos'}`}</span>
-    <label><input type="checkbox" bind:checked={includeVisual} /> Match image content</label>
+    <span role="status">{pending ? 'Discovering photos…' : searching ? 'Searching photos…' : `${filtered.length.toLocaleString()} ${mediaCount}${filtered.length === 1 ? '' : 's'}`}</span>
     {#if searchError}<span role="status">Content search is unavailable. Showing metadata matches.</span>{/if}
   </div>
   {#if loadError}
     <p class="gallery-error" role="alert">{loadError} <button type="button" onclick={refresh}>Try again</button></p>
   {/if}
-  {#if filtered.length}
-    <div class="grid">
-      <Entries entries={filtered} view="grid" listLabel="Photos" selected={noSelection} favorites={noSelection} readOnly
-        resetKey={JSON.stringify([query, category, person, faceGroup, format, sort, refreshCount])}
-        hasMore={false} loadingMore={false} onLoadMore={noAction}
-        onOpen={openPhoto} onInspect={openPhoto} onSelect={openPhoto}
-        onMoveDrop={noAction} onUploadDrop={noAction} {loadThumbnail} />
-    </div>
-  {:else if !pending && !searching && !loadError}
+  {#if !filtered.length && !pending && !searching && !loadError}
     <p class="drive-placeholder">{photos.length ? 'No photos match these filters.' : 'No photos have been discovered in this workspace.'}</p>
   {/if}
+  {@render canvas()}
 </section>
+{/snippet}
 
+{#snippet mediaPreview(modal: boolean)}
 {#if active}
-  <Preview entry={active.entry} load={client.content} modal onClose={closePhoto} {onDownload} onOpenFolder={noAction}>
+  <Preview entry={active.entry} load={client.content} {modal} {onClose} {onDownload} {onOpenFolder}>
     {#snippet imageOverlay()}
       {#each active.faces as face, index (face.faceId)}
         {#if !face.hidden}
@@ -328,8 +324,10 @@
     {/snippet}
     {#snippet extraDetails()}
       <section class="photo-details" aria-label="Photo classification">
-        {#if active.imageTopic}<p>Category · {active.imageTopic}{active.imageTopicManual ? ' · Manual' : ' · Suggested'}</p>{/if}
-        {#if editingPeople}
+        <p title={active.path}>{active.path}</p>
+        <div class="photo-actions"><button type="button" onclick={onOpenFolder}>Open containing folder</button></div>
+        {#if activeImage?.imageTopic}<p>Category · {activeImage.imageTopic}{activeImage.imageTopicManual ? ' · Manual' : ' · Suggested'}</p>{/if}
+        {#if activeImage && editingPeople}
           <form onsubmit={(event) => savePeople(event, active!.entry)}>
             <label>
               People and pets
@@ -342,7 +340,7 @@
               <button type="button" disabled={!!peopleRequest} onclick={() => { editingPeople = false; }}>Cancel</button>
             </div>
           </form>
-        {:else}
+        {:else if activeImage}
           <div class="photo-actions">
             {#if active.photoPeople.length}<p>{active.photoPeople.join(', ')}</p>{/if}
             <button type="button" onclick={() => editPeople(active!)}>Edit people and pets</button>
@@ -356,6 +354,9 @@
     {/snippet}
   </Preview>
 {/if}
+{/snippet}
+
+{@render children(gallery, mediaPreview, resetKey)}
 
 <style>
   .gallery { display: flex; flex: 1; min-height: 0; flex-direction: column; }
@@ -369,8 +370,8 @@
   select, textarea, .photo-actions button, .gallery-error button { background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; padding: .42rem .5rem; }
   select { max-width: min(100%, 12rem); }
   .gallery-status { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; color: var(--drive-muted); font-size: .8rem; }
-  .gallery-status label { display: flex; align-items: center; gap: .15rem; }
-  .grid { display: flex; flex: 1; min-height: 0; flex-direction: column; margin-top: .5rem; }
+  .photo-match { display: flex; align-items: center; gap: .15rem; color: var(--drive-muted); font-size: .8rem; }
+  .gallery-status { margin-bottom: .5rem; }
   .gallery-error { color: var(--drive-text); font-size: .85rem; }
   .photo-details { display: grid; gap: .35rem; padding: .45rem 1rem; color: var(--drive-muted); font-size: .83rem; }
   .photo-details p { margin: 0; overflow-wrap: anywhere; }
@@ -381,4 +382,9 @@
     background: transparent; color: #fff; pointer-events: auto; cursor: pointer; }
   .face-box.current, .face-box:focus-visible { border-color: #f5cd69; }
   .face-box span { position: absolute; top: 0; left: 0; background: #16262e; padding: .08rem .3rem; font-size: .75rem; }
+  @media (max-width: 630px) {
+    .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+    .photo-search, .photo-match { grid-column: 1 / -1; }
+    select { width: 100%; max-width: 100%; }
+  }
 </style>

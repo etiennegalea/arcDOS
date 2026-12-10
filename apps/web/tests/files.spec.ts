@@ -117,9 +117,12 @@ test.describe('file manager against synthetic storage', () => {
     expect(bounds?.x).toBeGreaterThanOrEqual(0);
     expect(bounds && bounds.x + bounds.width).toBeLessThanOrEqual(390);
     await transfers.click();
+    await expect(page.getByRole('searchbox', { name: 'Filter files' })).toBeHidden();
+    await page.getByRole('button', { name: 'File options', exact: true }).click();
     await page.getByRole('button', { name: 'Grid view' }).click();
     await expect(page.getByRole('button', { name: 'Grid view' })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('searchbox', { name: 'Filter files' }).fill('nothing matches this');
+    await page.getByRole('button', { name: 'Close file options', exact: true }).click();
     await expect(page.getByRole('button', { name: 'renamed.txt', exact: true })).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (token) expect(await page.evaluate((secret) => JSON.stringify(localStorage).includes(secret), token)).toBe(false);

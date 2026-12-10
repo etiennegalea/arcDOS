@@ -72,6 +72,7 @@ export class Drive {
   moreError = $state('');
   changeNotice = $state(0);
   layout = $state<Layout>('list');
+  photoLayout = $state<Layout>('grid');
   favorites = $state.raw<string[]>([]);
   recent = $state.raw<string[]>([]);
 
@@ -90,7 +91,7 @@ export class Drive {
     if (!auth) return;
     this.clearListing();
     const id = workspace && !workspace.defaultWorkspace ? workspace.workspaceId : undefined;
-    this.#scope = { id, token: this.#scope?.token };
+    this.#scope = { id };
     this.#preferences = id ? `${PREFERENCES}.${id}` : PREFERENCES;
     this.recent = [];
     this.favorites = [];
@@ -98,11 +99,10 @@ export class Drive {
     this.#activate(this.#createClient(auth));
   }
 
-  setVaultToken(token?: string) {
+  refreshVaultView() {
     const auth = this.#auth;
-    if (!auth || token === this.#scope?.token) return;
+    if (!auth) return;
     this.clearListing();
-    this.#scope = { id: this.#scope?.id, token };
     this.#activate(this.#createClient(auth));
   }
 
@@ -123,10 +123,12 @@ export class Drive {
   }
 
   initialize() {
+    this.photoLayout = 'grid';
     try {
       const saved = JSON.parse(localStorage.getItem(this.#preferences) ?? 'null');
       if (!saved || typeof saved !== 'object') return;
       if (saved.layout === 'grid') this.layout = 'grid';
+      this.photoLayout = saved.photoLayout === 'list' ? 'list' : 'grid';
       this.favorites = preferenceIds(saved.favorites, MAX_FAVORITES);
       this.recent = preferenceIds(saved.recent, MAX_RECENT);
     } catch {
@@ -135,7 +137,8 @@ export class Drive {
   }
 
   setLayout(layout: Layout) {
-    this.layout = layout;
+    if (this.location.section === 'photos') this.photoLayout = layout;
+    else this.layout = layout;
     this.#save();
   }
 
@@ -169,6 +172,7 @@ export class Drive {
     try {
       localStorage.setItem(this.#preferences, JSON.stringify({
         layout: this.layout,
+        photoLayout: this.photoLayout,
         favorites: this.favorites.filter((id) => !this.#hiddenPreferenceIds.has(id)),
         recent: this.recent.filter((id) => !this.#hiddenPreferenceIds.has(id))
       }));
@@ -226,33 +230,41 @@ export class Drive {
     }
   }
 
-  async signOut() {
+  async signOut(vaultConfigured: boolean | undefined, onSignedOut: () => void) {
     if (this.signingOut) return;
     const session = this.session;
-    if (session?.mode === 'oidc' && session.user) {
-      this.signingOut = true;
-      this.authError = '';
-      try {
+    this.signingOut = true;
+    this.authError = '';
+    try {
+      if (session?.mode === 'oidc' && session.user) {
         await endSession(session.csrf);
-        this.disconnect();
         this.session = { mode: 'oidc' };
-      } catch {
-        this.authError = 'Could not sign out. Try again.';
-      } finally {
-        this.signingOut = false;
+      } else {
+        const api = this.client?.workspaces;
+        if (api && (vaultConfigured ?? (await api.listWorkspaces({}, rpcOptions())).secureWorkspaceEnabled)) {
+          await api.lockWorkspace({}, rpcOptions());
+        }
       }
-      return;
+      this.disconnect();
+      onSignedOut();
+      if (session?.mode === 'cloudflare') window.location.assign('/cdn-cgi/access/logout');
+    } catch (error) {
+      if (ConnectError.from(error).code === Code.Unauthenticated && !this.client) {
+        onSignedOut();
+        if (session?.mode === 'cloudflare') window.location.assign('/cdn-cgi/access/logout');
+      } else {
+        this.authError = 'Could not sign out. Try again.';
+      }
+    } finally {
+      this.signingOut = false;
     }
-    this.disconnect();
-    if (session?.mode === 'cloudflare') window.location.assign('/cdn-cgi/access/logout');
   }
 
   #createClient(auth: FileAuth): FileClient {
     this.#auth = auth;
-    const scope = this.#scope;
-    const client = createFileClient(window.location.origin, auth, () => {
+    const client = createFileClient(window.location.origin, auth, (vaultLocked) => {
       if (this.client !== client) return;
-      if (scope?.token && this.onVaultLocked) { this.onVaultLocked(); return; }
+      if (vaultLocked) { this.onVaultLocked?.(); return; }
       this.disconnect();
       if (auth.mode === 'cloudflare' || auth.mode === 'oidc') {
         this.session = auth.mode === 'oidc' ? { mode: 'oidc' } : { mode: 'cloudflare' };
@@ -260,12 +272,15 @@ export class Drive {
       } else {
         this.authError = 'The development token was rejected. Check the token and try again.';
       }
-    }, scope);
+    }, this.#scope);
     return client;
   }
 
   #activate(client: FileClient) {
-    if (!this.#scope) this.initialize();
+    if (!this.#scope) {
+      this.#scope = {};
+      this.initialize();
+    }
     this.client = client;
     this.#watch(client);
   }
@@ -335,7 +350,13 @@ export class Drive {
         this.next = page.nextPageToken;
         this.total = page.totalEntries ?? BigInt(page.entries.length);
         this.totalKnown = page.totalEntries !== undefined || !page.nextPageToken;
-      } else if (location.section !== 'photos') {
+      } else if (location.section === 'photos') {
+        const trail = await getTrail(client, '', request.signal);
+        if (!request.signal.aborted) {
+          this.folder = trail[trail.length - 1];
+          this.breadcrumbs = trail;
+        }
+      } else {
         const ids = location.section === 'favorites' ? this.favorites : this.recent;
         const entries = await getKnownEntries(client, ids, request.signal);
         if (request.signal.aborted) return;

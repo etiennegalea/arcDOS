@@ -3144,6 +3144,10 @@ pub struct ListVectorFilesRequestView<'a> {
     ///
     /// Field 2: `photos_only`
     pub photos_only: bool,
+    /// Include video files alongside images when photos_only is set.
+    ///
+    /// Field 3: `include_videos`
+    pub include_videos: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for ListVectorFilesRequestView<'a> {
@@ -3190,6 +3194,13 @@ impl<'a> ::buffa::MessageView<'a> for ListVectorFilesRequestView<'a> {
                 )?;
                 view.photos_only = ::buffa::types::decode_bool(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.include_videos = ::buffa::types::decode_bool(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -3220,6 +3231,7 @@ impl<'a> ::buffa::MessageView<'a> for ListVectorFilesRequestView<'a> {
         ::core::result::Result::Ok(super::super::ListVectorFilesRequest {
             page_token: self.page_token.to_string(),
             photos_only: self.photos_only,
+            include_videos: self.include_videos,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3235,6 +3247,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ListVectorFilesRequestView<'a> {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.page_token) as u64;
         }
         if self.photos_only {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.include_videos {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
@@ -3253,6 +3268,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ListVectorFilesRequestView<'a> {
         }
         if self.photos_only {
             ::buffa::types::put_bool_field(2u32, self.photos_only, buf);
+        }
+        if self.include_videos {
+            ::buffa::types::put_bool_field(3u32, self.include_videos, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3280,6 +3298,9 @@ impl<'__a> ::serde::Serialize for ListVectorFilesRequestView<'__a> {
         }
         if self.photos_only {
             __map.serialize_entry("photosOnly", &self.photos_only)?;
+        }
+        if self.include_videos {
+            __map.serialize_entry("includeVideos", &self.include_videos)?;
         }
         __map.end()
     }
@@ -3389,6 +3410,13 @@ impl ListVectorFilesRequestOwnedView {
     #[must_use]
     pub fn photos_only(&self) -> bool {
         self.0.reborrow().photos_only
+    }
+    /// Include video files alongside images when photos_only is set.
+    ///
+    /// Field 3: `include_videos`
+    #[must_use]
+    pub fn include_videos(&self) -> bool {
+        self.0.reborrow().include_videos
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ListVectorFilesRequestView<'static>>>

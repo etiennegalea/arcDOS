@@ -22,13 +22,14 @@ use std::{
 use arcdos_transfers::{TransferError, Upload, Uploads};
 use axum::{
     Router,
-    http::{HeaderMap, StatusCode},
+    http::{Extensions, HeaderMap, StatusCode},
 };
+use connectrpc::RequestContext;
 use store::Store;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use crate::workspaces::{Gate, SESSION_HEADER, vault_token};
+use crate::workspaces::{BrowserGrant, Gate, SESSION_HEADER, VaultPrincipal, vault_token};
 
 pub(super) type Result<T> = std::result::Result<T, Error>;
 
@@ -140,12 +141,17 @@ pub(super) struct FileApi {
 enum VaultAccess {
     Locked,
     Token(Arc<Gate>, String),
+    Browser(Arc<Gate>, BrowserGrant),
     Invalid,
 }
 
 impl VaultAccess {
     fn unlocked(&self) -> bool {
-        matches!(self, Self::Token(gate, token) if gate.valid(token))
+        match self {
+            Self::Token(gate, token) => gate.valid(token),
+            Self::Browser(gate, grant) => gate.valid_browser(*grant),
+            Self::Locked | Self::Invalid => false,
+        }
     }
 
     fn validate(&self) -> Result<bool> {
@@ -158,12 +164,32 @@ impl VaultAccess {
 }
 
 impl FileApi {
-    fn vault_access(&self, headers: &HeaderMap) -> VaultAccess {
-        match self.vault.as_ref().zip(vault_token(headers)) {
-            Some((gate, token)) => VaultAccess::Token(gate.clone(), token.to_owned()),
-            None if headers.contains_key(SESSION_HEADER) => VaultAccess::Invalid,
-            None => VaultAccess::Locked,
+    fn vault_access(&self, headers: &HeaderMap, extensions: &Extensions) -> VaultAccess {
+        if headers.contains_key(SESSION_HEADER) {
+            return self
+                .vault
+                .as_ref()
+                .zip(vault_token(headers))
+                .map_or(VaultAccess::Invalid, |(gate, token)| {
+                    VaultAccess::Token(gate.clone(), token.to_owned())
+                });
         }
+        let principal = extensions.get::<VaultPrincipal>().copied();
+        if let Some((gate, grant)) = self
+            .vault
+            .as_ref()
+            .zip(BrowserGrant::from_headers(headers, principal))
+            && gate.valid_browser(grant)
+        {
+            // Stale cookies see the locked view. If a valid cookie is revoked mid-request,
+            // validate will reject the operation rather than return an unlocked response.
+            return VaultAccess::Browser(gate.clone(), grant);
+        }
+        VaultAccess::Locked
+    }
+
+    fn rpc_vault_access(&self, ctx: &RequestContext) -> VaultAccess {
+        self.vault_access(ctx.headers(), ctx.extensions())
     }
 
     async fn run<T: Send + 'static>(
@@ -181,10 +207,10 @@ impl FileApi {
 
     async fn run_visible<T: Send + 'static>(
         &self,
-        headers: &HeaderMap,
+        ctx: &RequestContext,
         operation: impl FnOnce(&Store) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        self.run_with_access(self.vault_access(headers), operation)
+        self.run_with_access(self.rpc_vault_access(ctx), operation)
             .await
     }
 

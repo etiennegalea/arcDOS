@@ -164,6 +164,7 @@ impl Fixture {
         );
         assert_eq!(reply.1[header::LOCATION], "/files/");
         assert_eq!(reply.1[header::REFERRER_POLICY], "no-referrer");
+        assert!(expires_vault_cookie(&reply.1));
         let session = cookie(&reply.1, "__Host-arcdos-session");
         let status = send(
             &self.app,
@@ -351,6 +352,16 @@ fn cookie(headers: &HeaderMap, name: &str) -> String {
         assert!(cookie.split("; ").any(|field| field == flag), "{cookie}");
     }
     cookie.split_once(';').unwrap().0.to_owned()
+}
+
+fn expires_vault_cookie(headers: &HeaderMap) -> bool {
+    headers.get_all(header::SET_COOKIE).iter().any(|value| {
+        let Ok(value) = value.to_str() else {
+            return false;
+        };
+        let mut parts = value.split("; ");
+        parts.next() == Some("__Host-arcdos-vault=") && parts.any(|part| part == "Max-Age=0")
+    })
 }
 
 type Reply = (StatusCode, HeaderMap, Vec<u8>);
@@ -604,6 +615,7 @@ async fn logout_and_admin_revocation_invalidate_existing_sessions() {
         cookie(&reply.1, "__Host-arcdos-session"),
         "__Host-arcdos-session="
     );
+    assert!(expires_vault_cookie(&reply.1));
     assert!(fixture.provider.account.lock().unwrap().revoked);
     let reply = send(
         app,
@@ -673,6 +685,7 @@ async fn concurrent_browser_requests_keep_the_session_after_token_rotation() {
     for result in [first, second] {
         assert_eq!(result.0, StatusCode::OK);
         assert_eq!(decode(&result.2)["csrf_token"], csrf);
+        assert!(!expires_vault_cookie(&result.1));
     }
     assert_eq!(fixture.provider.refreshes.load(Ordering::SeqCst), 1);
     let refresh_token: String = db

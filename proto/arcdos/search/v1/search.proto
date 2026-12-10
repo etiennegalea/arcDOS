@@ -111,6 +111,8 @@ message ListVectorFilesRequest {
   string page_token = 1;
   // Return only supported image formats and include their named people and pets.
   bool photos_only = 2;
+  // Include video files alongside images when photos_only is set.
+  bool include_videos = 3;
 }
 
 enum VectorSpace {

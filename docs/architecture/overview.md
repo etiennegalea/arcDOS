@@ -39,7 +39,7 @@ The Android client uses generated Connect bindings and a Room change journal. It
 
 GitHub Actions runs the shared CI checks on pull requests, `main`, and release candidates. Version tags build and smoke-test Linux amd64 images with read-only permissions, then promote the exact tested images through a separate publishing job. GitHub Releases carry an image-only deployment bundle, checksums and immutable image references. Manual runs validate without publishing. VM upgrades remain an operator action. [Release pipeline](../deployment/releases.md)
 
-Configured local workspaces have independent file and search state. The optional vault uses a preset password and 15-minute unlock tokens to control access to hidden files and folders within those workspaces. Discovery, search, trash, uploads and direct downloads never cross roots. Filesystem capacity is measured through anchored descriptors and displayed once per filesystem. Cloud connections remain deferred. [Workspace setup](../deployment/workspaces.md) · [Decision](decisions.md#adr-030--hide-vault-items-in-place)
+Configured local workspaces have independent file and search state. The optional vault uses a preset password to control access to hidden files and folders. A server-validated browser session cookie keeps the vault unlocked across reloads until the user signs out or locks it. Discovery, search, trash, uploads and direct downloads never cross roots. Filesystem capacity is measured through anchored descriptors and displayed once per filesystem. Cloud connections remain deferred. [Workspace setup](../deployment/workspaces.md) · [Decision](decisions.md#adr-031--keep-the-vault-unlocked-for-the-browser-session)
 
 ## Architecture diagrams
 

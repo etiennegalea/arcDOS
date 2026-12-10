@@ -4,7 +4,8 @@ use arcdos_server::{WorkspaceConfig, WorkspaceMount};
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{Request, StatusCode},
+    http::{Request, StatusCode, header},
+    response::Response,
 };
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt};
@@ -17,28 +18,146 @@ async fn request(
     body: Value,
     token: Option<&str>,
 ) -> (StatusCode, Value) {
+    let response = rpc_request(
+        app,
+        path,
+        body,
+        token.map(|token| ("x-arcdos-workspace-token", token)),
+    )
+    .await;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+async fn rpc_request(
+    app: &Router,
+    path: &str,
+    body: Value,
+    credential: Option<(&str, &str)>,
+) -> Response {
     let mut request = Request::builder()
         .method("POST")
         .uri(path)
         .header("content-type", "application/json")
         .header("connect-protocol-version", "1")
         .header("x-arcdos-request", "1");
-    if let Some(token) = token {
-        request = request.header("x-arcdos-workspace-token", token);
+    if let Some((header, value)) = credential {
+        request = request.header(header, value);
     }
-    let response = app
-        .clone()
+    app.clone()
         .oneshot(request.body(Body::from(body.to_string())).unwrap())
         .await
-        .unwrap();
-    let status = response.status();
-    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+        .unwrap()
 }
 
 const WORKSPACES: &str = "/arcdos.files.v1.WorkspaceService";
 const FILES: &str = "/arcdos.files.v1.FileService";
 const TRANSFERS: &str = "/arcdos.files.v1.TransferService";
+
+#[tokio::test]
+async fn browser_vault_cookie_survives_reload_and_restart_until_locked() {
+    let root = tempdir().unwrap();
+    let drive = root.path().join("drive");
+    fs::create_dir_all(drive.join("files")).unwrap();
+    fs::write(drive.join("files/hidden.txt"), b"vault fixture").unwrap();
+    let hash = root.path().join("password.hash");
+    let password = "synthetic-browser-vault-password";
+    fs::write(
+        &hash,
+        arcdos_server::hash_workspace_password(password).unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(&hash, fs::Permissions::from_mode(0o600)).unwrap();
+    let config = WorkspaceConfig {
+        password_hash_file: Some(hash),
+        ..Default::default()
+    };
+    let open = || {
+        arcdos_server::app_without_auth_with_workspaces(
+            &root.path().join("web"),
+            &drive,
+            config.clone(),
+        )
+        .unwrap()
+    };
+    let app = open();
+    let list = format!("{WORKSPACES}/ListWorkspaces");
+    let unlock = format!("{WORKSPACES}/UnlockWorkspace");
+    let lock = format!("{WORKSPACES}/LockWorkspace");
+    let get = format!("{FILES}/GetEntry");
+    let hide = format!("{FILES}/SetEntriesHidden");
+    let lookup = json!({"path":["hidden.txt"]});
+    let (_, public) = request(&app, &get, lookup.clone(), None).await;
+    let entry = public["entry"]["entryId"].as_str().unwrap();
+
+    let response = rpc_request(
+        &app,
+        &unlock,
+        json!({"password":password,"browserSession":true}),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let set_cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(set_cookie.starts_with("__Host-arcdos-vault="));
+    for attribute in ["Path=/", "HttpOnly", "Secure", "SameSite=Strict"] {
+        assert!(set_cookie.split(';').any(|value| value.trim() == attribute));
+    }
+    assert!(!set_cookie.contains("Max-Age"));
+    let cookie = set_cookie.split(';').next().unwrap().to_owned();
+    let credential = Some(("cookie", cookie.as_str()));
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+    assert!(body.get("sessionToken").is_none());
+    assert!(body.get("expiresInSeconds").is_none());
+    assert_eq!(
+        rpc_request(
+            &app,
+            &hide,
+            json!({"entryIds":[entry],"hidden":true}),
+            credential
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(&app, &get, lookup.clone(), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let cookie_value = cookie.split_once('=').unwrap().1;
+    assert_eq!(
+        request(&app, &get, lookup.clone(), Some(cookie_value))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    drop(app);
+    let app = open();
+    let status = rpc_request(&app, &list, json!({}), credential).await;
+    assert_eq!(status.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(status.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert_eq!(body["vaultUnlocked"], true);
+    assert_eq!(
+        rpc_request(&app, &get, lookup.clone(), credential)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let locked = rpc_request(&app, &lock, json!({}), credential).await;
+    assert_eq!(locked.status(), StatusCode::OK);
+    assert!(
+        locked.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    let replay = rpc_request(&app, &get, lookup, credential).await;
+    assert_eq!(replay.status(), StatusCode::NOT_FOUND);
+}
 
 #[tokio::test]
 async fn vault_hides_items_in_place_and_guards_metadata_and_transfers() {
@@ -129,7 +248,12 @@ async fn vault_hides_items_in_place_and_guards_metadata_and_transfers() {
         authorized,
     )
     .await;
-    assert_eq!(workspaces, discovered);
+    let discovered = discovered["workspaces"].as_array().unwrap();
+    assert_eq!(discovered.len(), list.len());
+    for (before, after) in list.iter().zip(discovered) {
+        assert_eq!(before["workspaceId"], after["workspaceId"]);
+        assert_eq!(before["name"], after["name"]);
+    }
 
     let (_, folder) = call(FILES, "GetEntry", json!({"path":["private"]}), None).await;
     let folder_id = folder["entry"]["entryId"].as_str().unwrap();

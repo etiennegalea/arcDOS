@@ -117,8 +117,8 @@ async fn app_with_oidc(
     let (provider, signer) = config
         .discover(web_dir, data_dir, &workspaces, keycloak)
         .await?;
-    let files = workspaces::router(web_dir, data_dir, workspaces)?;
-    let access = oidc::OidcAccess::open(provider, data_dir, keycloak, signer)?;
+    let (files, vault) = workspaces::router_and_gate(web_dir, data_dir, workspaces)?;
+    let access = oidc::OidcAccess::open(provider, data_dir, keycloak, signer, vault)?;
     Ok(base_app(web_dir).merge(oidc::router(files, access)))
 }
 

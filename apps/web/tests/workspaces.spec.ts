@@ -1,5 +1,5 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { CheckResponseSchema } from '../src/lib/gen/arcdos/account/v1/health_pb';
 import {
   EntryKind, GetEntryRequestSchema, GetEntryResponseSchema, ListEntriesRequestSchema, ListEntriesResponseSchema,
@@ -11,7 +11,11 @@ import { GetIndexingStatusResponseSchema, ListVectorFilesResponseSchema } from '
 test.use({ locale: 'en-GB' });
 
 const password = 'synthetic-preset-password';
-const token = '1'.repeat(64);
+const vaultCookieName = '__Host-arcdos-vault';
+const vaultCookieValue = '1'.repeat(64);
+const vaultCookie = `${vaultCookieName}=${vaultCookieValue}`;
+const cookieAttributes = 'Path=/; HttpOnly; Secure; SameSite=Strict';
+const expiredCookie = `${vaultCookieName}=; Max-Age=0; ${cookieAttributes}`;
 const privateText = 'Synthetic secure text';
 const publicSpace = { workspaceId: 'primary', name: 'My files', defaultWorkspace: true, storageId: 'disk-one', capacityAvailable: true, totalBytes: 494_400_000_000n, usedBytes: 353_300_000_000n };
 const archiveSpace = { workspaceId: 'archive', name: 'Archive drive', storageId: 'disk-two', capacityAvailable: true, totalBytes: 2_000_000_000_000n, usedBytes: 1_000_000_000_000n };
@@ -25,37 +29,55 @@ const wire = <D extends DescMessage>(schema: D, data?: MessageInitShape<D>) => (
 });
 const vaultButton = (page: Page) => page.getByRole('button', { name: 'Vault', exact: true });
 
-async function fixture(page: Page) {
+async function fixture(page: Page, mode: 'disabled' | 'cloudflare' = 'disabled') {
+  const context = page.context();
   let unlocked = false;
+  let signedIn = true;
   const entries = [privateFile, publicFile, folder, child];
   const hidden = new Set([privateFile.entryId]);
   let contentRequests = 0;
+  let unlockRequests = 0;
   let lockRequests = 0;
+  let rejectLock = false;
   function isHidden(entry: typeof entries[number]) {
     return hidden.has(entry.entryId) || hidden.has(entry.parentId);
   }
-  await page.route('**/auth/session', route => route.fulfill({ json: { mode: 'disabled', files_enabled: true } }));
-  await page.route('**/arcdos.files.v1.WorkspaceService/ListWorkspaces', route =>
-    route.fulfill(wire(ListWorkspacesResponseSchema, { workspaces: [publicSpace, archiveSpace], secureWorkspaceEnabled: true })));
-  await page.route('**/arcdos.files.v1.WorkspaceService/UnlockWorkspace', route => {
-    const request = fromBinary(UnlockWorkspaceRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
-    if (request.password !== password) return route.fulfill({ status: 403, json: { code: 'permission_denied', message: 'Incorrect vault password' } });
-    unlocked = true;
-    return route.fulfill(wire(UnlockWorkspaceResponseSchema, { sessionToken: token, expiresInSeconds: 900 }));
-  });
-  await page.route('**/arcdos.files.v1.WorkspaceService/LockWorkspace', route => {
-    unlocked = false;
-    lockRequests += 1;
-    return route.fulfill(wire(LockWorkspaceResponseSchema));
-  });
-  await page.route(/\/arcdos\.(files|search)\.v1\.(FileService|SearchService)\/[A-Za-z]+$/, async route => {
-    const url = new URL(route.request().url());
+  async function canSeeHidden(route: Route) {
     const headers = await route.request().allHeaders();
-    const canSeeHidden = unlocked && headers['x-arcdos-workspace-token'] === token;
-    if (headers['x-arcdos-workspace-token'] && !canSeeHidden) {
-      return route.fulfill({ status: 401, json: { code: 'unauthenticated', message: 'Vault is locked' } });
-    }
-    const available = (entry: typeof entries[number]) => canSeeHidden || !isHidden(entry);
+    expect(headers['x-arcdos-workspace-token']).toBeUndefined();
+    return unlocked && Boolean(headers.cookie?.split(';').some((cookie) => cookie.trim() === vaultCookie));
+  }
+  const unauthorized = { status: 401, json: { code: 'unauthenticated', message: 'Sign-in required' } };
+  await context.route('**/auth/session', route => route.fulfill({ json: mode === 'disabled'
+    ? { mode, files_enabled: true } : signedIn ? { mode, user: { name: 'Test Member', roles: ['member'] } } : { mode } }));
+  await context.route('**/cdn-cgi/access/logout', route => {
+    expect(unlocked).toBe(false);
+    signedIn = false;
+    return route.fulfill({ body: '<!doctype html><title>Signed out of Access</title>', contentType: 'text/html' });
+  });
+  await context.route('**/arcdos.files.v1.WorkspaceService/ListWorkspaces', async route => signedIn
+    ? route.fulfill(wire(ListWorkspacesResponseSchema, {
+      workspaces: [publicSpace, archiveSpace], secureWorkspaceEnabled: true, vaultUnlocked: await canSeeHidden(route)
+    })) : route.fulfill(unauthorized));
+  await context.route('**/arcdos.files.v1.WorkspaceService/UnlockWorkspace', route => {
+    const request = fromBinary(UnlockWorkspaceRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
+    expect(request.browserSession).toBe(true);
+    if (request.password !== password) return route.fulfill({ status: 403, json: { code: 'permission_denied', message: 'Incorrect vault password' } });
+    unlockRequests += 1;
+    unlocked = true;
+    return route.fulfill({ ...wire(UnlockWorkspaceResponseSchema), headers: { 'set-cookie': `${vaultCookie}; ${cookieAttributes}` } });
+  });
+  await context.route('**/arcdos.files.v1.WorkspaceService/LockWorkspace', async route => {
+    lockRequests += 1;
+    if (rejectLock) return route.fulfill({ status: 503, json: { code: 'unavailable', message: 'Busy' } });
+    if (await canSeeHidden(route)) unlocked = false;
+    return route.fulfill({ ...wire(LockWorkspaceResponseSchema), headers: { 'set-cookie': expiredCookie } });
+  });
+  await context.route(/\/arcdos\.(files|search)\.v1\.(FileService|SearchService)\/[A-Za-z]+$/, async route => {
+    const url = new URL(route.request().url());
+    if (!signedIn) return route.fulfill(unauthorized);
+    const vaultVisible = await canSeeHidden(route);
+    const available = (entry: typeof entries[number]) => vaultVisible || !isHidden(entry);
     switch (url.pathname.split('/').at(-1)) {
       case 'GetEntry': {
         const request = fromBinary(GetEntryRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
@@ -74,7 +96,7 @@ async function fixture(page: Page) {
         }));
       }
       case 'SetEntriesHidden': {
-        if (!canSeeHidden) return route.fulfill({ status: 401, json: { code: 'unauthenticated', message: 'Vault is locked' } });
+        if (!vaultVisible) return route.fulfill({ status: 401, json: { code: 'unauthenticated', message: 'Vault is locked' } });
         const request = fromBinary(SetEntriesHiddenRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
         for (const id of request.entryIds) {
           if (request.hidden) hidden.add(id);
@@ -92,18 +114,19 @@ async function fixture(page: Page) {
       default: return route.fulfill({ status: 501, json: { code: 'unimplemented' } });
     }
   });
-  await page.route('**/api/files/v1/private-file-id/content', async route => {
-    const headers = await route.request().allHeaders();
+  await context.route('**/api/files/v1/private-file-id/content', async route => {
     expect(new URL(route.request().url()).pathname).toBe('/api/files/v1/private-file-id/content');
-    expect(headers['x-arcdos-workspace-token']).toBe(token);
-    expect(unlocked).toBe(true);
+    if (!signedIn || !await canSeeHidden(route)) return route.fulfill({ status: 404 });
     contentRequests += 1;
     await route.fulfill({ contentType: 'text/plain', body: privateText });
   });
   return {
     contentRequests: () => contentRequests,
+    unlockRequests: () => unlockRequests,
     lockRequests: () => lockRequests,
-    revoke: () => { unlocked = false; }
+    revoke: () => { unlocked = false; },
+    signIn: () => { signedIn = true; },
+    rejectLock: () => { rejectLock = true; }
   };
 }
 
@@ -158,7 +181,11 @@ test('reveals hidden files in the same drive and clears previews and favorites w
   await page.getByRole('button', { name: 'Favorite vault-note.txt', exact: true }).click();
   const storage = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
   expect(storage).not.toContain(password);
-  expect(storage).not.toContain(token);
+  expect(storage).not.toContain(vaultCookieValue);
+  expect(await page.evaluate(() => document.cookie)).not.toContain(vaultCookieName);
+  expect(await page.context().cookies()).toContainEqual(expect.objectContaining({
+    name: vaultCookieName, httpOnly: true, secure: true, expires: -1
+  }));
   expect(storage).not.toContain(privateFile.entryId);
   await vault.click();
   await expect(vault).toHaveAttribute('aria-pressed', 'false');
@@ -175,8 +202,22 @@ test('reveals hidden files in the same drive and clears previews and favorites w
   await expect(note).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Favorites' })).toBeVisible();
   await page.reload();
-  await expect(vault).toHaveAttribute('aria-pressed', 'false');
+  await expect(vault).toHaveAttribute('aria-pressed', 'true');
   await expect(note).toHaveCount(0);
+});
+
+test('resumes an open hidden file after reload without another password', async ({ page }) => {
+  const state = await fixture(page);
+  await page.goto('/files/');
+  await unlock(page);
+  await page.getByRole('button', { name: 'vault-note.txt', exact: true }).dblclick();
+  await expect(page).toHaveURL(/\/files\/vault-note\.txt$/);
+  await expect(page.getByText(privateText, { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(privateText, { exact: true })).toBeVisible();
+  expect(state.unlockRequests()).toBe(1);
+  expect(state.lockRequests()).toBe(0);
 });
 
 test('hides and unhides both files and folders from drive actions', async ({ page }) => {
@@ -214,7 +255,7 @@ test('hides and unhides both files and folders from drive actions', async ({ pag
   await expect(publicNote).toBeVisible();
 });
 
-test('locks automatically and clears the file map', async ({ page }) => {
+test('keeps the vault and file map unlocked until manually locked', async ({ page }) => {
   await page.clock.install();
   const state = await fixture(page);
   await page.goto('/files/');
@@ -225,6 +266,11 @@ test('locks automatically and clears the file map', async ({ page }) => {
   await launch.click();
   await expect(map.getByRole('list', { name: 'Map files' }).getByRole('button', { name: /vault-note\.txt/ })).toBeVisible();
   await page.clock.fastForward(901_000);
+  await expect(map.getByRole('list', { name: 'Map files' }).getByRole('button', { name: /vault-note\.txt/ })).toBeVisible();
+  await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'true');
+  expect(state.lockRequests()).toBe(0);
+  await map.getByRole('button', { name: 'Close file map', exact: true }).click();
+  await vaultButton(page).click();
   await expect(map).toHaveCount(0);
   await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('button', { name: 'public-note.txt', exact: true })).toBeVisible();
@@ -245,11 +291,46 @@ test('clears private previews when the server revokes the vault session', async 
   await note.click();
   await expect(preview).toBeVisible();
   state.revoke();
-  await page.clock.fastForward(5_000);
+  await page.clock.fastForward(31_000);
   await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'false');
   await expect(note).toHaveCount(0);
   await expect(preview).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'public-note.txt', exact: true })).toBeVisible();
+});
+
+test('retains the unlocked state when a manual lock request fails', async ({ page }) => {
+  const state = await fixture(page);
+  await page.goto('/files/');
+  await unlock(page);
+  state.rejectLock();
+  await vaultButton(page).click();
+  await expect(page.getByText('The file service did not respond. Try again.', { exact: true })).toBeVisible();
+  await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'vault-note.txt', exact: true })).toBeVisible();
+});
+
+test('revokes the vault at Cloudflare sign-out and locks a subsequent sign-in', async ({ page, context }) => {
+  const state = await fixture(page, 'cloudflare');
+  await page.goto('/files/');
+  await unlock(page);
+  const otherTab = await context.newPage();
+  await otherTab.goto('/files/');
+  await expect(vaultButton(otherTab)).toHaveAttribute('aria-pressed', 'true');
+  await otherTab.getByRole('button', { name: 'vault-note.txt', exact: true }).click();
+  await expect(otherTab.getByText(privateText, { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Sign out', exact: true }).filter({ visible: true }).click();
+  await expect(page).toHaveTitle('Signed out of Access');
+  await otherTab.bringToFront();
+  await expect(otherTab.getByRole('button', { name: 'Sign in with Cloudflare Access' })).toBeVisible();
+  await expect(otherTab.getByText(privateText, { exact: true })).toHaveCount(0);
+  expect(state.lockRequests()).toBe(1);
+  expect(await context.cookies()).not.toContainEqual(expect.objectContaining({ name: vaultCookieName }));
+
+  state.signIn();
+  await page.goto('/files/');
+  await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: 'vault-note.txt', exact: true })).toHaveCount(0);
 });
 
 test('links the workspace health indicator to the status page and updates after a retry', async ({ page }) => {

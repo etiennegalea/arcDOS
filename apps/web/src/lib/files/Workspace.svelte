@@ -2,16 +2,17 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import ThemeControl from '../ThemeControl.svelte';
   import { EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
-  import { fileError, requireEntry, rpcOptions, withReplacement, type FileClient } from './client';
+  import { fileError, requireEntry, rpcOptions, vaultChannelName, withReplacement, type FileClient } from './client';
   import { Drive, locationFrom, viewEntries, type Section, type Sort } from './drive.svelte';
   import Entries from './Entries.svelte';
   import EntryMenu, { type CanvasMenuTarget, type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
   import IndexingStatus from './IndexingStatus.svelte';
+  import MobileOptions from './MobileOptions.svelte';
   import PaneResize from './PaneResize.svelte';
   import PhotosGallery from './PhotosGallery.svelte';
   import Preview from './Preview.svelte';
@@ -53,11 +54,13 @@
   let entryMenu = $state.raw<EntryMenuTarget | CanvasMenuTarget>();
   let sidebarWidth = $state<number>();
   let sidebarActualWidth = $state(0);
+  let sidebar = $state<HTMLElement>();
   let previewWidth = $state<number>();
   let previewActualWidth = $state(0);
   let windowWidth = $state(0);
   let semanticEnabled = $state(true);
   let sort = $state<Sort>('default');
+  let photoSort = $state<Sort>('default');
   let selected = $state.raw<ReadonlySet<string>>(new Set());
   let selectionAnchor = '';
   let clipboard = $state.raw<Clipboard | null>(null);
@@ -72,10 +75,12 @@
   let jobs = $state.raw<readonly TransferJob[]>([]);
   let transferCounts = $state.raw<TransferCounts>({ completed: 0, total: 0 });
   let activeWorkspace = $state.raw<Workspace | undefined>();
-  let vaultEnabled = $state(false);
+  let vaultEnabled = $state<boolean>();
   let vaultUnlocked = $state(false);
-  let vaultToggle = $state<{ lock(): void }>();
+  let vaultChannel: BroadcastChannel | undefined;
   let photosGallery = $state<ReturnType<typeof PhotosGallery>>();
+  let photoEntries = $state.raw<Entry[]>([]);
+  let photoModal = $state(false);
   let activeOperation: AbortController | undefined;
   let navigation: AbortController | undefined;
   let inspectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -85,29 +90,34 @@
     transferCounts = counts;
   }, (entry) => {
     drive.remember(entry);
-    if (drive.folder?.entryId === entry.parentId || drive.location.section === 'recent') void drive.refresh();
+    if (drive.folder?.entryId === entry.parentId || section === 'recent' || section === 'photos') void refreshView();
   });
 
   const section = $derived(drive.location.section);
+  const compact = $derived(windowWidth > 0 && windowWidth <= 630);
   const account = $derived(drive.session && 'user' in drive.session ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
     ? drive.folder?.name || activeWorkspace?.name || 'My files'
     : sections.find((item) => item.id === section)?.label ?? 'My files');
   const favorites = $derived(new Set(drive.favorites));
-  const lookup = $derived(new Map(drive.entries.map((entry) => [entry.entryId, entry])));
+  const listing = $derived(section === 'photos' ? photoEntries : drive.entries);
+  const layout = $derived(section === 'photos' ? drive.photoLayout : drive.layout);
+  const viewSort = $derived(section === 'photos' ? photoSort : sort);
+  const lookup = $derived(new Map(listing.map((entry) => [entry.entryId, entry])));
   const entries = $derived(viewEntries(
-    section === 'favorites' ? drive.entries.filter((entry) => favorites.has(entry.entryId)) : drive.entries,
-    filter, sort, section
+    section === 'favorites' ? listing.filter((entry) => favorites.has(entry.entryId)) : listing,
+    filter, section === 'photos' && viewSort === 'default' ? 'newest' : viewSort, section
   ));
   const selection = $derived([...selected].map((id) => lookup.get(id)).filter((entry): entry is Entry => Boolean(entry)));
   const canSetHidden = $derived(vaultUnlocked && !operationBusy && !drive.folder?.hidden);
   const canHideSelection = $derived(canSetHidden && selection.some((entry) => !entry.hidden));
   const canUnhideSelection = $derived(canSetHidden && selection.some((entry) => entry.hidden));
-  const writable = $derived(section === 'files' && drive.folder !== null && !operationBusy);
+  const allowsDestination = $derived(section === 'files' || section === 'photos');
+  const writable = $derived(allowsDestination && drive.folder !== null && !operationBusy);
   const dialogTitle = $derived(dialog?.kind === 'create-folder' ? 'New folder'
     : dialog?.kind === 'create-file' ? 'Create file'
     : dialog?.kind === 'rename' ? 'Rename item' : 'Move to trash');
-  const pageOptions = $derived(sort === 'default' && section === 'recent' ? 'Recently opened' : 'Name A–Z');
+  const pageOptions = $derived(section === 'photos' ? 'Recently modified' : section === 'recent' ? 'Recently opened' : 'Name A–Z');
   const sidebarMaximum = $derived(Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Math.round(windowWidth * 0.42))));
   const previewMaximum = $derived(Math.min(maxPreviewWidth,
     Math.max(minPreviewWidth, windowWidth - sidebarActualWidth - minFileListWidth)));
@@ -115,7 +125,8 @@
   onMount(() => {
     sidebarWidth = readPaneWidth(sidebarPreference, minSidebarWidth, maxSidebarWidth);
     previewWidth = readPaneWidth(previewPreference, minPreviewWidth, maxPreviewWidth);
-    drive.onVaultLocked = () => vaultToggle?.lock();
+    if (typeof BroadcastChannel === 'function') vaultChannel = new BroadcastChannel(vaultChannelName);
+    drive.onVaultLocked = () => changeVaultAccess(false);
     drive.onVisibilityChange = () => {
       if (vaultUnlocked) {
         void drive.refresh();
@@ -132,6 +143,7 @@
     return () => {
       drive.onVaultLocked = undefined;
       drive.onVisibilityChange = undefined;
+      vaultChannel?.close();
       drive.disconnect();
       clearWorkspace();
     };
@@ -142,7 +154,7 @@
       untrack(() => {
         clearWorkspace();
         activeWorkspace = undefined;
-        vaultEnabled = false;
+        vaultEnabled = undefined;
         vaultUnlocked = false;
       });
       return;
@@ -163,7 +175,8 @@
       searchOpen = false;
       vectorMapOpen = false;
       entryMenu = undefined;
-      preview = null;
+      closePreview();
+      photoEntries = [];
       notice = undefined;
       void drive.open(locationFrom(url));
     });
@@ -192,7 +205,8 @@
     vectorMapOpen = false;
     entryMenu = undefined;
     clipboard = null;
-    preview = null;
+    closePreview();
+    photoEntries = [];
     dialog = null;
     dialogName = '';
     dialogError = '';
@@ -205,6 +219,7 @@
   }
 
   async function chooseWorkspace(workspace: Workspace, updateUrl = true) {
+    if (updateUrl) closeSidebar();
     if (activeWorkspace?.workspaceId === workspace.workspaceId) return;
     clearWorkspace();
     activeWorkspace = workspace;
@@ -212,15 +227,35 @@
     if (updateUrl) await navigateToPath('files', []);
   }
 
-  function changeVaultAccess(token?: string) {
-    const hiddenLocation = !token && (drive.folder?.hidden || drive.openedFile?.hidden);
+  function readVaultStatus(enabled: boolean, unlocked: boolean) {
+    if (vaultEnabled === undefined) {
+      vaultEnabled = enabled;
+      vaultUnlocked = enabled && unlocked;
+    } else {
+      vaultEnabled = enabled;
+      changeVaultAccess(enabled && unlocked);
+    }
+  }
+
+  function changeVaultAccess(unlocked: boolean) {
+    if (vaultUnlocked === unlocked) return;
+    const hiddenLocation = !unlocked && (drive.folder?.hidden || drive.openedFile?.hidden);
     const safePath = hiddenLocation
       ? drive.breadcrumbs.slice(1).filter((entry) => !entry.hidden).map((entry) => entry.name)
       : undefined;
     clearWorkspace();
-    drive.setVaultToken(token);
-    vaultUnlocked = Boolean(token);
+    vaultUnlocked = unlocked;
+    drive.refreshVaultView();
     if (safePath) void navigateToPath('files', safePath, true).catch((error) => notify(fileError(error), true));
+  }
+
+  function publishVaultChange(unlocked: boolean) {
+    changeVaultAccess(unlocked);
+    vaultChannel?.postMessage(null);
+  }
+
+  function signOut() {
+    void drive.signOut(vaultEnabled, () => vaultChannel?.postMessage(null));
   }
 
   async function navigateToPath(destination: Section, names: string[], replaceState = false) {
@@ -236,6 +271,7 @@
   }
 
   async function navigate(destination: Section, entry?: Entry, replaceState = false) {
+    closeSidebar();
     clearTimeout(inspectTimer);
     searchOpen = false;
     vectorMapOpen = false;
@@ -266,6 +302,10 @@
     vectorMapOpen = true;
   }
 
+  function closeSidebar() {
+    if (sidebar?.matches(':popover-open')) sidebar.hidePopover();
+  }
+
   function launchSearch() {
     if (section === 'photos') photosGallery?.focusSearch();
     else {
@@ -278,6 +318,43 @@
     clearTimeout(inspectTimer);
     if (!entry.trashed && entry.kind === EntryKind.FILE) drive.remember(entry);
     preview = entry;
+    photoModal = false;
+  }
+
+  function closePreview() {
+    preview = null;
+    photoModal = false;
+  }
+
+  function openCanvasEntry(entry: Entry) {
+    if (section !== 'photos') {
+      openEntry(entry);
+      return;
+    }
+    inspectEntry(entry);
+    photoModal = true;
+  }
+
+  async function openContainingFolder() {
+    const entry = preview;
+    const client = drive.client;
+    if (!entry || !client) return;
+    try {
+      const { entry: parent } = await client.files.getEntry({ entryId: entry.parentId }, rpcOptions());
+      if (client === drive.client && entry === preview && parent) await navigate('files', parent);
+    } catch (error) {
+      if (client === drive.client && entry === preview) notify(fileError(error), true);
+    }
+  }
+
+  function refreshView() {
+    if (section === 'photos') photosGallery?.refresh();
+    return drive.refresh();
+  }
+
+  function setSort(value: Sort) {
+    if (section === 'photos') photoSort = value;
+    else sort = value;
   }
 
   function scheduleInspection(entry: Entry) {
@@ -352,13 +429,14 @@
       if (operation.signal.aborted) return false;
       notify(success);
       clearSelection();
-      await drive.refresh();
+      if (section === 'photos') closePreview();
+      await refreshView();
       return true;
     } catch (error) {
       if (!operation.signal.aborted) {
         if (dialog) dialogError = fileError(error);
         else notify(fileError(error), true);
-        await drive.refresh();
+        await refreshView();
       }
       return false;
     } finally {
@@ -536,14 +614,14 @@
   });
 
   function shortcuts(event: KeyboardEvent) {
-    if (!drive.client || drive.openedFile || vectorMapOpen || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
+    if (!drive.client || drive.openedFile || photoModal || vectorMapOpen || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
+    if (event.key === 'Escape' && document.querySelector(':popover-open')) return;
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       launchSearch();
       return;
     }
-    if (section === 'photos') return;
     if (searchOpen || (preview && event.key === 'Escape')) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('.preview')) return;
@@ -573,7 +651,7 @@
     } else if (key === ' ' && first?.kind === EntryKind.FILE && selection.length === 1
       && !(target instanceof HTMLButtonElement)) {
       event.preventDefault();
-      openEntry(first);
+      openCanvasEntry(first);
     }
   }
 </script>
@@ -634,8 +712,20 @@
       </section>
     </main>
   {:else}
-    <aside class="drive-sidebar" id="drive-sidebar" bind:offsetWidth={sidebarActualWidth}>
-      <div class="drive-brand"><span class="drive-brand-mark"><Icon name="folder" size={21} /></span> ArcDOS</div>
+    {#snippet workspacePreferences(client: FileClient)}
+      <ThemeControl />
+      {#if vaultEnabled}
+        <VaultToggle {client} unlocked={vaultUnlocked} onChange={publishVaultChange}
+          onError={(message) => notify(message, true)} />
+      {/if}
+    {/snippet}
+    <aside class="drive-sidebar" id="drive-sidebar" popover={compact ? 'auto' : undefined}
+      bind:this={sidebar} bind:offsetWidth={sidebarActualWidth}>
+      <div class="drive-sidebar-heading">
+        <div class="drive-brand"><span class="drive-brand-mark"><Icon name="folder" size={21} /></span> ArcDOS</div>
+        <button class="drive-search-launch drive-mobile-control" type="button" aria-label="Close workspace menu"
+          popovertarget="drive-sidebar" popovertargetaction="hide"><Icon name="close" size={18} /></button>
+      </div>
       <span class="drive-eyebrow drive-sidebar-label">Workspace</span>
       <nav aria-label="Workspace">
         {#each sections as item (item.id)}
@@ -647,7 +737,8 @@
         {/each}
       </nav>
       <WorkspaceStorage client={drive.client} selectedId={activeWorkspace?.workspaceId}
-        onSelect={chooseWorkspace} bind:vaultEnabled />
+        onSelect={chooseWorkspace} onVaultStatus={readVaultStatus} />
+      {#if compact}<div class="drive-sidebar-controls">{@render workspacePreferences(drive.client)}</div>{/if}
       <div class="drive-sidebar-foot">
         {#if account}
           <span class="drive-account" title={account.name}>{account.name}</span>
@@ -657,7 +748,7 @@
         {/if}
         <WorkspaceStatus />
         {#if drive.session?.mode !== 'disabled'}
-          <button type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
+          <button type="button" disabled={drive.signingOut} onclick={signOut}>
             {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
           </button>
         {/if}
@@ -668,6 +759,8 @@
 
     <main class="drive-main" aria-busy={drive.loading}>
       <header class="drive-top">
+        <button class="drive-search-launch drive-mobile-control" type="button" aria-label="Workspace menu"
+          title="Workspace menu" popovertarget="drive-sidebar"><Icon name="menu" size={20} /></button>
         <nav class="drive-crumbs" aria-label="Breadcrumb">
           {#if section === 'files' && drive.breadcrumbs.length}
             {#each drive.breadcrumbs as crumb, index (crumb.entryId)}
@@ -682,7 +775,9 @@
             <span aria-current="page">{heading}</span>
           {/if}
         </nav>
-        <button class="drive-search-launch" type="button" aria-label="Search files" title="Search files (Ctrl or Cmd + K)"
+        <button class="drive-search-launch" type="button" aria-label={compact && section === 'photos' ? 'Search and filter photos' : 'Search files'}
+          title={compact && section === 'photos' ? 'Search and filter photos' : 'Search files (Ctrl or Cmd + K)'}
+          aria-controls={compact && section === 'photos' ? 'drive-photo-filters' : undefined}
           aria-haspopup={section === 'photos' ? undefined : 'dialog'} onclick={launchSearch}>
           <Icon name="search" size={18} />
         </button>
@@ -692,17 +787,10 @@
         {#if jobs.length}
           <TransferPanel {jobs} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
         {/if}
-        <ThemeControl />
-        {#if vaultEnabled}
-          <VaultToggle client={drive.client} onTokenChange={changeVaultAccess} bind:this={vaultToggle} />
-        {/if}
-        {#if drive.session?.mode !== 'disabled'}
-          <button class="drive-mobile-disconnect" type="button" disabled={drive.signingOut} onclick={() => drive.signOut()}>
-            {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
-          </button>
-        {/if}
+        {#if !compact}{@render workspacePreferences(drive.client)}{/if}
       </header>
 
+      {#snippet workspaceBody(client: FileClient, gallery?: Snippet<[Snippet]>, mediaPreview?: Snippet<[boolean]>, galleryKey = '')}
       <div class="drive-body" style:--drive-preview-limit={`${previewMaximum}px`}>
       <div class="drive-content">
         {#if drive.authError}<p class="drive-gate-error" role="alert">{drive.authError}</p>{/if}
@@ -712,25 +800,23 @@
             <h1>{heading}</h1>
           </div>
           <div class="drive-create">
-            {#if section === 'files'}
+            {#if allowsDestination}
               <input type="file" multiple hidden bind:this={fileInput} onchange={uploadSelected} />
-              <button class="drive-primary" type="button" disabled={!writable} onclick={() => fileInput?.click()}>
-                <Icon name="upload" size={16} /> Upload
+              <button class="drive-primary" type="button" disabled={!writable}
+                aria-label="Upload" title={gallery ? 'Upload to the workspace root' : 'Upload'} onclick={() => fileInput?.click()}>
+                <Icon name="upload" size={16} /> <span>Upload</span>
               </button>
             {/if}
+            <button class="drive-search-launch drive-mobile-control" class:drive-options-active={Boolean(filter.trim()) || Boolean(clipboard && allowsDestination) || selection.length > 0}
+              type="button" aria-label="File options" title="File options"
+              popovertarget="drive-file-options"><Icon name="settings" size={19} /></button>
           </div>
         </div>
 
-        {#if section === 'photos'}
-          {#key drive.client}
-            <PhotosGallery client={drive.client} loadThumbnail={thumbnails} onDownload={download}
-              bind:this={photosGallery} />
-          {/key}
-          <footer class="drive-footer"><IndexingStatus client={drive.client} /></footer>
-        {:else}
         {#if section === 'trash'}
           <p class="drive-bin-notice">Items are permanently deleted after 30 days.</p>
         {/if}
+        <MobileOptions id="drive-file-options" label="File options" showTrigger={false}>
         <div class="drive-toolbar">
           <div class="drive-file-actions" aria-label="File actions">
             {#if selection.length}
@@ -755,43 +841,47 @@
                 <button type="button" disabled={operationBusy} onclick={() => pickDialog({ kind: 'trash', entries: selection })}>Trash</button>
               {/if}
             {:else}
-              <span class="drive-loaded">{drive.entries.length} {drive.entries.length === 1 ? 'item' : 'items'}{drive.next ? ' loaded' : ''}</span>
+              <span class="drive-loaded">{listing.length} {listing.length === 1 ? 'item' : 'items'}{drive.next ? ' loaded' : ''}</span>
             {/if}
-            {#if clipboard && section === 'files'}
-              <button type="button" disabled={!writable} onclick={paste}>Paste</button>
+            {#if clipboard && allowsDestination}
+              <button type="button" disabled={!writable} title={gallery ? 'Paste into the workspace root' : undefined} onclick={paste}>Paste</button>
             {/if}
           </div>
           <div class="drive-display">
-            <div class="drive-filter drive-folder-filter">
-              <Icon name="filter" size={15} />
-              <input type="search" bind:value={filter} aria-label="Filter files" placeholder="Filter files" />
-            </div>
+            {#if !gallery}
+              <div class="drive-filter drive-folder-filter">
+                <Icon name="filter" size={15} />
+                <input type="search" bind:value={filter} aria-label="Filter files" placeholder="Filter files" />
+              </div>
+            {/if}
             <label class="drive-sort">
               <span class="drive-sr-only">Sort files</span>
-              <select bind:value={sort} aria-label="Sort files">
+              <select value={viewSort} aria-label="Sort files" onchange={(event) => setSort(event.currentTarget.value as Sort)}>
                 <option value="default">{pageOptions}</option>
-                {#if section === 'recent'}<option value="name">Name A–Z</option>{/if}
-                <option value="newest">Newest first</option>
+                {#if gallery || section === 'recent'}<option value="name">Name A–Z</option>{/if}
+                {#if !gallery}<option value="newest">Newest first</option>{/if}
                 <option value="largest">Largest first</option>
               </select>
             </label>
             <div class="drive-view-toggle" role="group" aria-label="Layout">
-              <button type="button" aria-label="List view" aria-pressed={drive.layout === 'list'} onclick={() => drive.setLayout('list')}><Icon name="list" size={17} /></button>
-              <button type="button" aria-label="Grid view" aria-pressed={drive.layout === 'grid'} onclick={() => drive.setLayout('grid')}><Icon name="grid" size={17} /></button>
+              <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onclick={() => drive.setLayout('list')}><Icon name="list" size={17} /></button>
+              <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onclick={() => drive.setLayout('grid')}><Icon name="grid" size={17} /></button>
             </div>
-            <button class="drive-icon-button" type="button" aria-label="Refresh" title="Refresh" disabled={drive.loading} onclick={() => drive.refresh()}><Icon name="refresh" size={17} /></button>
+            <button class="drive-icon-button" type="button" aria-label="Refresh" title="Refresh" disabled={drive.loading} onclick={refreshView}><Icon name="refresh" size={17} /></button>
           </div>
         </div>
+        </MobileOptions>
 
+        {#snippet canvas()}
         <div class="drive-entries">
-          {#if drive.loading && !drive.entries.length}
+          {#if !gallery && drive.loading && !listing.length}
             <div class="drive-placeholder" role="status">Loading files…</div>
           {:else}
-            <Entries {entries} view={drive.layout} {selected} {favorites}
-              resetKey={`${section}/${drive.location.folderId}/${sort}/${filter}`}
+            <Entries {entries} view={layout} {selected} {favorites} listLabel={gallery ? 'Photos' : undefined}
+              resetKey={`${section}/${drive.location.folderId}/${viewSort}/${filter}/${galleryKey}`}
               readOnly={!writable} hasMore={!!drive.next && !drive.moreError} loadingMore={drive.loadingMore}
               autoLoad={!filter.trim()} onLoadMore={() => drive.loadMore()}
-              onOpen={openEntry} onInspect={scheduleInspection}
+              onOpen={openCanvasEntry} onInspect={scheduleInspection}
               onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}
               onContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
               onCanvasContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
@@ -799,22 +889,42 @@
               onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} />
           {/if}
         </div>
+        {/snippet}
+        {#if gallery}{@render gallery(canvas)}{:else}{@render canvas()}{/if}
 
         <footer class="drive-footer">
-          <IndexingStatus client={drive.client} />
-          <span class="drive-footer-details">{drive.total.toLocaleString()} {drive.total === 1n ? 'item' : 'items'}{selected.size ? ` (${selected.size} selected)` : ''}{!drive.totalKnown && drive.next ? ' loaded' : ''}</span>
+          <IndexingStatus {client} />
+          {#if !gallery}
+            <span class="drive-footer-details">{drive.total.toLocaleString()} {drive.total === 1n ? 'item' : 'items'}{selected.size ? ` (${selected.size} selected)` : ''}{!drive.totalKnown && drive.next ? ' loaded' : ''}</span>
+          {/if}
         </footer>
-        {/if}
       </div>
-      {#if preview}
+      {#if preview && !photoModal}
         <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
           onResize={(width) => { previewWidth = width; }} onCommit={(width) => savePaneWidth(previewPreference, width)} />
         <div class="drive-preview" id="drive-preview" bind:offsetWidth={previewActualWidth}>
-          <Preview entry={preview} load={drive.client.content} onClose={() => { preview = null; }}
-            onDownload={download} onOpenFolder={openEntry} />
+          {#if mediaPreview}
+            {@render mediaPreview(false)}
+          {:else}
+            <Preview entry={preview} load={client.content} onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
+          {/if}
         </div>
       {/if}
       </div>
+      {#if photoModal}{@render mediaPreview?.(true)}{/if}
+      {/snippet}
+      {#if section === 'photos'}
+        {#key drive.client}
+          <PhotosGallery client={drive.client} bind:entries={photoEntries} bind:this={photosGallery}
+            previewEntry={preview} onClose={closePreview} onDownload={download} onOpenFolder={openContainingFolder}>
+            {#snippet children(gallery, mediaPreview, galleryKey)}
+              {@render workspaceBody(drive.client!, gallery, mediaPreview, galleryKey)}
+            {/snippet}
+          </PhotosGallery>
+        {/key}
+      {:else}
+        {@render workspaceBody(drive.client)}
+      {/if}
     </main>
     {#if drive.openedFile}
       <Preview entry={drive.openedFile} load={drive.client.content} modal
@@ -844,10 +954,7 @@
       {/if}
       {#if drive.changeNotice}
         {#key drive.changeNotice}
-          <WorkspaceToast message="Files changed on the server." action={{ label: 'Refresh files', run: () => {
-            if (section === 'photos') photosGallery?.refresh();
-            return drive.refresh();
-          } }} />
+          <WorkspaceToast message="Files changed on the server." action={{ label: 'Refresh files', run: refreshView }} />
         {/key}
       {/if}
       {#if drive.error || drive.moreError}

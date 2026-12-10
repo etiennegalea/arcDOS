@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fs,
     io::{self, Read},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -16,9 +16,16 @@ use argon2::{
 };
 #[cfg(test)]
 use axum::body::Body;
-use axum::{Router, http::HeaderMap};
+use axum::{
+    Router,
+    http::{
+        HeaderMap, HeaderValue,
+        header::{COOKIE, SET_COOKIE},
+    },
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use connectrpc::{ConnectError, Limits, RequestContext, Response, ServiceRequest, ServiceResult};
+use rusqlite::{Connection, OpenFlags, params};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
@@ -28,6 +35,75 @@ use crate::{BoxError, auth, files};
 
 const SESSION_SECONDS: u32 = 900;
 pub(super) const SESSION_HEADER: &str = "x-arcdos-workspace-token";
+const VAULT_COOKIE: &str = "__Host-arcdos-vault";
+const MAX_BROWSER_GRANTS: i64 = 16_384;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct VaultPrincipal {
+    key: [u8; 32],
+    expires_at: Option<i64>,
+}
+
+impl VaultPrincipal {
+    pub(super) fn new(scope: &str, identity: &str) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(scope.as_bytes());
+        digest.update([0]);
+        digest.update(identity.as_bytes());
+        Self {
+            key: digest.finalize().into(),
+            expires_at: None,
+        }
+    }
+
+    pub(super) fn with_expiry(mut self, expires_at: i64) -> Self {
+        self.expires_at = Some(expires_at);
+        self
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BrowserGrant {
+    token: [u8; 32],
+    principal: VaultPrincipal,
+}
+
+impl BrowserGrant {
+    pub(super) fn from_headers(
+        headers: &HeaderMap,
+        principal: Option<VaultPrincipal>,
+    ) -> Option<Self> {
+        let principal = principal?;
+        let mut token = None;
+        for header in headers.get_all(COOKIE) {
+            for part in header.to_str().ok()?.split(';') {
+                if let Some((VAULT_COOKIE, value)) = part.trim().split_once('=')
+                    && token.replace(value).is_some()
+                {
+                    return None;
+                }
+            }
+        }
+        let token = token.filter(|value| valid_token(value))?;
+        Some(Self {
+            token: token_key(token),
+            principal,
+        })
+    }
+}
+
+fn browser_vault_cookie(token: &str) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{VAULT_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict"
+    ))
+    .expect("generated vault tokens use hex digits")
+}
+
+pub(super) fn expire_vault_cookie() -> HeaderValue {
+    HeaderValue::from_static(
+        "__Host-arcdos-vault=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
+    )
+}
 
 /// Administrator-owned configuration, stored outside every exposed storage root.
 #[derive(Clone, Default, Deserialize)]
@@ -144,12 +220,13 @@ impl Workspace {
 pub(super) struct Gate {
     hash: Arc<str>,
     sessions: Mutex<HashMap<[u8; 32], Instant>>,
+    browser: Mutex<Connection>,
     attempts: Mutex<(Instant, usize)>,
     verification: Arc<Semaphore>,
 }
 
 impl Gate {
-    fn new(hash: String) -> io::Result<Self> {
+    fn new(hash: String, state: &Path) -> Result<Self, BoxError> {
         let parsed =
             PasswordHash::new(&hash).map_err(|_| invalid("invalid workspace password hash"))?;
         if parsed.algorithm.as_str() != "argon2id"
@@ -159,20 +236,26 @@ impl Gate {
             || parsed.params.get_decimal("p") != Some(1)
             || parsed.hash.is_none_or(|value| value.len() != 32)
         {
-            return Err(invalid(
-                "use hash-workspace-password to generate the password hash",
-            ));
+            return Err(
+                invalid("use hash-workspace-password to generate the password hash").into(),
+            );
         }
+        let browser = open_browser_grants(state)?;
+        browser.execute(
+            "DELETE FROM browser_grants WHERE password_hash<>?1 OR expires_at<=unixepoch()",
+            [token_key(&hash)],
+        )?;
         Ok(Self {
             hash: hash.into(),
             sessions: Mutex::new(HashMap::new()),
+            browser: Mutex::new(browser),
             attempts: Mutex::new((Instant::now(), 0)),
             verification: Arc::new(Semaphore::new(1)),
         })
     }
 
     pub(super) fn valid(&self, token: &str) -> bool {
-        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if !valid_token(token) {
             return false;
         }
         let Ok(mut sessions) = self.sessions.lock() else {
@@ -182,7 +265,7 @@ impl Gate {
         sessions.contains_key(&token_key(token))
     }
 
-    async fn unlock(&self, password: String) -> Result<String, ConnectError> {
+    async fn verify_password(&self, password: String) -> Result<(), ConnectError> {
         if password.len() > 256 {
             return Err(ConnectError::invalid_argument("password is too long"));
         }
@@ -215,7 +298,12 @@ impl Gate {
         if !verified {
             return Err(ConnectError::permission_denied("Incorrect vault password"));
         }
-        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        Ok(())
+    }
+
+    async fn unlock(&self, password: String) -> Result<String, ConnectError> {
+        self.verify_password(password).await?;
+        let token = new_token();
         let mut sessions = self
             .sessions
             .lock()
@@ -238,6 +326,135 @@ impl Gate {
             sessions.remove(&token_key(token));
         }
     }
+
+    pub(super) fn valid_browser(&self, grant: BrowserGrant) -> bool {
+        self.browser.lock().is_ok_and(|db| {
+            db.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM browser_grants
+                 WHERE token=?1 AND principal=?2 AND password_hash=?3
+                 AND (expires_at IS NULL OR expires_at>unixepoch()))",
+            )
+            .and_then(|mut query| {
+                query.query_row(
+                    params![grant.token, grant.principal.key, token_key(&self.hash)],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .unwrap_or(false)
+        })
+    }
+
+    fn unlock_browser(
+        &self,
+        principal: VaultPrincipal,
+        previous: Option<BrowserGrant>,
+    ) -> Result<String, ConnectError> {
+        let token = new_token();
+        let mut db = self.browser.lock().map_err(|_| vault_unavailable())?;
+        let tx = db.transaction().map_err(|_| vault_unavailable())?;
+        tx.execute(
+            "DELETE FROM browser_grants WHERE expires_at<=unixepoch() OR (token=?1 AND principal=?2)",
+            params![previous.map(|grant| grant.token), principal.key],
+        )
+        .map_err(|_| vault_unavailable())?;
+        let inserted = tx
+            .execute(
+                "INSERT INTO browser_grants(token, principal, password_hash, expires_at)
+                 SELECT ?1,?2,?3,?4 WHERE (SELECT count(*) FROM browser_grants)<?5",
+                params![
+                    token_key(&token),
+                    principal.key,
+                    token_key(&self.hash),
+                    principal.expires_at,
+                    MAX_BROWSER_GRANTS,
+                ],
+            )
+            .map_err(|_| vault_unavailable())?;
+        tx.commit().map_err(|_| vault_unavailable())?;
+        if inserted == 0 {
+            return Err(ConnectError::resource_exhausted(
+                "Too many unlocked sessions",
+            ));
+        }
+        Ok(token)
+    }
+
+    fn lock_browser(&self, grant: BrowserGrant) -> Result<(), ConnectError> {
+        self.browser
+            .lock()
+            .map_err(|_| vault_unavailable())?
+            .execute(
+                "DELETE FROM browser_grants WHERE token=?1 AND principal=?2",
+                params![grant.token, grant.principal.key],
+            )
+            .map_err(|_| vault_unavailable())?;
+        Ok(())
+    }
+
+    pub(super) fn revoke_principal(&self, principal: VaultPrincipal) -> Result<(), ConnectError> {
+        self.browser
+            .lock()
+            .map_err(|_| vault_unavailable())?
+            .execute(
+                "DELETE FROM browser_grants WHERE principal=?1",
+                [principal.key],
+            )
+            .map_err(|_| vault_unavailable())?;
+        Ok(())
+    }
+}
+
+fn open_browser_grants(state: &Path) -> Result<Connection, BoxError> {
+    if let Err(error) = fs::DirBuilder::new().mode(0o700).create(state)
+        && error.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(error.into());
+    }
+    let metadata = fs::symlink_metadata(state)?;
+    if !metadata.is_dir() || metadata.mode() & 0o077 != 0 {
+        return Err(invalid("vault state must be stored in a private directory").into());
+    }
+    let path = state.join("vault-sessions.sqlite3");
+    if let Err(error) = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        && error.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(error.into());
+    }
+    let metadata = fs::symlink_metadata(&path)?;
+    if !metadata.is_file() || metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
+        return Err(invalid("vault session database must be a private regular file").into());
+    }
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.busy_timeout(Duration::from_secs(2))?;
+    db.execute_batch(
+        "PRAGMA synchronous=FULL;
+         CREATE TABLE IF NOT EXISTS browser_grants (
+           token BLOB PRIMARY KEY,
+           principal BLOB NOT NULL,
+           password_hash BLOB NOT NULL,
+           expires_at INTEGER
+         ) WITHOUT ROWID;",
+    )?;
+    Ok(db)
+}
+
+fn vault_unavailable() -> ConnectError {
+    ConnectError::internal("vault unavailable")
+}
+
+fn new_token() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+fn valid_token(token: &str) -> bool {
+    token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn token_key(token: &str) -> [u8; 32] {
@@ -283,6 +500,14 @@ struct Registry {
 }
 
 pub(super) fn router(web: &Path, data: &Path, config: WorkspaceConfig) -> Result<Router, BoxError> {
+    router_and_gate(web, data, config).map(|(router, _)| router)
+}
+
+pub(super) fn router_and_gate(
+    web: &Path,
+    data: &Path,
+    config: WorkspaceConfig,
+) -> Result<(Router, Option<Arc<Gate>>), BoxError> {
     let roots = config.roots(data)?;
     for setting in ["ARCDOS_AI_TOKEN_FILE", "ARCDOS_EXTRACT_TOKEN_FILE"] {
         if let Some(path) = std::env::var_os(setting)
@@ -305,9 +530,10 @@ pub(super) fn router(web: &Path, data: &Path, config: WorkspaceConfig) -> Result
                 )
                 .into());
             }
-            Some(Arc::new(Gate::new(auth::read_secret(
-                web, data, path, 40, 512,
-            )?)?))
+            Some(Arc::new(Gate::new(
+                auth::read_secret(web, data, path, 40, 512)?,
+                &roots[0].join("state"),
+            )?))
         }
         None => None,
     };
@@ -342,7 +568,10 @@ pub(super) fn router(web: &Path, data: &Path, config: WorkspaceConfig) -> Result
             storage: opened.storage,
         });
     }
-    let registry = Arc::new(Registry { workspaces, gate });
+    let registry = Arc::new(Registry {
+        workspaces,
+        gate: gate.clone(),
+    });
     let procedures = [
         service::WORKSPACE_SERVICE_LIST_WORKSPACES_SPEC.procedure,
         service::WORKSPACE_SERVICE_UNLOCK_WORKSPACE_SPEC.procedure,
@@ -359,33 +588,55 @@ pub(super) fn router(web: &Path, data: &Path, config: WorkspaceConfig) -> Result
             router.with_route_limits(procedure, limits)
         })
         .into_axum_service();
-    Ok(procedures.iter().fold(routes, |router, procedure| {
+    let routes = procedures.iter().fold(routes, |router, procedure| {
         router.route_service(procedure, connect.clone())
-    }))
+    });
+    Ok((routes, gate))
 }
 
 #[allow(refining_impl_trait)]
 impl service::WorkspaceService for Registry {
     async fn list_workspaces(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         _request: ServiceRequest<'_, pb::ListWorkspacesRequest>,
     ) -> ServiceResult<pb::ListWorkspacesResponse> {
         Response::ok(pb::ListWorkspacesResponse {
             workspaces: self.workspaces.iter().map(Workspace::message).collect(),
             secure_workspace_enabled: self.gate.is_some(),
+            vault_unlocked: self
+                .gate
+                .as_ref()
+                .zip(browser_grant(&ctx))
+                .is_some_and(|(gate, grant)| gate.valid_browser(grant)),
             ..Default::default()
         })
     }
     async fn unlock_workspace(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::UnlockWorkspaceRequest>,
     ) -> ServiceResult<pb::UnlockWorkspaceResponse> {
         let gate = self
             .gate
             .as_ref()
             .ok_or_else(|| ConnectError::not_found("vault is not configured"))?;
+        if request.browser_session {
+            let principal = ctx
+                .extensions()
+                .get::<VaultPrincipal>()
+                .copied()
+                .ok_or_else(|| ConnectError::unauthenticated("browser sign-in required"))?;
+            gate.verify_password(request.password.to_owned()).await?;
+            let gate = gate.clone();
+            let previous = browser_grant(&ctx);
+            let token =
+                tokio::task::spawn_blocking(move || gate.unlock_browser(principal, previous))
+                    .await
+                    .map_err(|_| vault_unavailable())??;
+            return Ok(Response::new(pb::UnlockWorkspaceResponse::default())
+                .with_header(SET_COOKIE, browser_vault_cookie(&token)));
+        }
         let token = gate.unlock(request.password.to_owned()).await?;
         Response::ok(pb::UnlockWorkspaceResponse {
             session_token: token,
@@ -395,17 +646,33 @@ impl service::WorkspaceService for Registry {
     }
     async fn lock_workspace(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, pb::LockWorkspaceRequest>,
     ) -> ServiceResult<pb::LockWorkspaceResponse> {
         if request.session_token.len() > 64 {
             return Err(ConnectError::invalid_argument("invalid session token"));
+        }
+        if request.session_token.is_empty() {
+            if let Some((gate, grant)) = self.gate.clone().zip(browser_grant(&ctx)) {
+                tokio::task::spawn_blocking(move || gate.lock_browser(grant))
+                    .await
+                    .map_err(|_| vault_unavailable())??;
+            }
+            return Ok(Response::new(pb::LockWorkspaceResponse::default())
+                .with_header(SET_COOKIE, expire_vault_cookie()));
         }
         if let Some(gate) = &self.gate {
             gate.lock(request.session_token);
         }
         Response::ok(pb::LockWorkspaceResponse::default())
     }
+}
+
+fn browser_grant(ctx: &RequestContext) -> Option<BrowserGrant> {
+    BrowserGrant::from_headers(
+        ctx.headers(),
+        ctx.extensions().get::<VaultPrincipal>().copied(),
+    )
 }
 
 #[cfg(test)]
@@ -464,10 +731,12 @@ mod tests {
 
     #[tokio::test]
     async fn expiry_revocation_and_bounded_unlock_verification_fail_closed() {
+        let fixture = tempfile::tempdir().unwrap();
+        let state = fixture.path().join("state");
         let password = "synthetic-password-for-gate-tests";
         let hash = hash_password(password).unwrap();
-        assert!(Gate::new(hash.replace("m=65536", "m=262144")).is_err());
-        let gate = Gate::new(hash).unwrap();
+        assert!(Gate::new(hash.replace("m=65536", "m=262144"), &state).is_err());
+        let gate = Gate::new(hash, &state).unwrap();
         let token = gate.unlock(password.into()).await.unwrap();
         assert!(gate.valid(&token));
         gate.sessions
@@ -482,5 +751,46 @@ mod tests {
         let _permit = gate.verification.clone().acquire_owned().await.unwrap();
         assert!(gate.unlock(password.into()).await.is_err());
         assert!(gate.sessions.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn browser_grants_survive_reopen_and_follow_authentication_and_password() {
+        let fixture = tempfile::tempdir().unwrap();
+        let state = fixture.path().join("state");
+        let password = "synthetic-password-for-browser-grants";
+        let hash = hash_password(password).unwrap();
+        let principal = VaultPrincipal::new("oidc-browser", "test-session-one");
+        let other = VaultPrincipal::new("oidc-browser", "test-session-two");
+        let make_grant = |token: &str, principal| BrowserGrant {
+            token: token_key(token),
+            principal,
+        };
+        let gate = Gate::new(hash.clone(), &state).unwrap();
+        let token = gate.unlock_browser(principal, None).unwrap();
+        let grant = make_grant(&token, principal);
+        assert!(gate.valid_browser(grant));
+        assert!(!gate.valid_browser(make_grant(&token, other)));
+        assert!(!gate.valid(&token));
+        drop(gate);
+
+        let gate = Gate::new(hash.clone(), &state).unwrap();
+        assert!(gate.valid_browser(grant));
+        let renewed_token = gate.unlock_browser(principal, Some(grant)).unwrap();
+        let renewed = make_grant(&renewed_token, principal);
+        assert!(!gate.valid_browser(grant));
+        assert!(gate.valid_browser(renewed));
+        gate.revoke_principal(principal).unwrap();
+        assert!(!gate.valid_browser(renewed));
+
+        let expired_principal = principal.with_expiry(1);
+        let expired = gate.unlock_browser(expired_principal, None).unwrap();
+        assert!(!gate.valid_browser(make_grant(&expired, expired_principal)));
+        let token = gate.unlock_browser(other, None).unwrap();
+        let grant = make_grant(&token, other);
+        drop(gate);
+        let changed = Gate::new(hash_password(password).unwrap(), &state).unwrap();
+        assert!(!changed.valid_browser(grant));
+        drop(changed);
+        assert!(!Gate::new(hash, &state).unwrap().valid_browser(grant));
     }
 }

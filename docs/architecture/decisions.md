@@ -236,3 +236,9 @@ Compare detections against one current representative per group and enforce a mi
 Use the existing password hash and short-lived unlock credential for hidden entries on any configured drive. Store explicit visibility on catalog entries and inherit it through ancestor directories. Preserve visibility when moving hidden items to the rubbish bin and remove inherited visibility when moving them back into the visible drive. Apply the same server-side visibility checks to direct content requests, transfer targets, search, file map and photo results. Publish drive-wide visibility invalidations without revealing hidden item identities in the locked change journal.
 
 Keep credential and cached views scoped to an unlocked browser page. Relocking revokes the token and clears previews, selections and derived views. Exclude hidden content from new worker requests. Retain the former secure mount's files on disk and stop serving that mount. [Vault setup and migration](../deployment/workspaces.md)
+
+## ADR 031 · Keep the vault unlocked for the browser session
+
+**Status** Accepted. Updates browser session handling in ADR 030.
+
+Keep the browser vault open across reloads using a Secure, HttpOnly session cookie. Store the credential digest in the private state directory and verify it against the current password hash and authenticated identity. Keycloak vault grants are bound to the specific ArcDOS login session. Cloudflare grants are bound to the verified subject and the browser cookie, and ArcDOS revokes the grant before redirecting to Cloudflare sign-out. Explicit lock revokes the browser grant. Browser grants have the primary session's lifetime. Existing clients using the bearer header keep the short-lived token flow. [Vault API](../api/files-v1.md)

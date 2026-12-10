@@ -29,10 +29,15 @@ use connectrpc::ConnectError;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use crate::{BoxError, WorkspaceConfig, auth::read_secret};
+use crate::{
+    BoxError, WorkspaceConfig,
+    auth::read_secret,
+    workspaces::{Gate, VaultPrincipal, expire_vault_cookie},
+};
 
 const SESSION_COOKIE: &str = "__Host-arcdos-session";
 const LOGIN_COOKIE: &str = "__Host-arcdos-login";
+const VAULT_SCOPE: &str = "oidc-browser";
 const CSRF_HEADER: HeaderName = HeaderName::from_static("x-csrf-token");
 const EDGE_TOKEN_HEADER: HeaderName = HeaderName::from_static("x-arcdos-edge-token");
 const COUNTRY_HEADER: HeaderName = HeaderName::from_static("cf-ipcountry");
@@ -103,6 +108,7 @@ impl KeycloakConfig {
 pub(super) struct OidcAccess {
     provider: OidcProvider,
     sessions: Arc<Store>,
+    vault: Option<Arc<Gate>>,
     refresh_locks: [Mutex<()>; 16],
     keycloak: bool,
     mfa_signer: Option<Signer>,
@@ -114,6 +120,7 @@ impl OidcAccess {
         data: &Path,
         keycloak: bool,
         mfa_signer: Option<Signer>,
+        vault: Option<Arc<Gate>>,
     ) -> Result<Arc<Self>, BoxError> {
         let database = if keycloak {
             "state/keycloak-sessions.sqlite3"
@@ -123,6 +130,7 @@ impl OidcAccess {
         Ok(Arc::new(Self {
             provider,
             sessions: Arc::new(Store::open(&data.join(database))?),
+            vault,
             refresh_locks: Default::default(),
             keycloak,
             mfa_signer,
@@ -152,7 +160,11 @@ async fn private_response(request: Request, next: Next) -> Response {
     response
 }
 
-async fn protect(State(state): State<Arc<OidcAccess>>, request: Request, next: Next) -> Response {
+async fn protect(
+    State(state): State<Arc<OidcAccess>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     let headers = request.headers();
     let verified = if headers.contains_key(AUTHORIZATION) {
         if !origin_allowed(headers, state.provider.public_origin(), false) {
@@ -162,7 +174,7 @@ async fn protect(State(state): State<Arc<OidcAccess>>, request: Request, next: N
                 .provider
                 .android_identity(token)
                 .await
-                .map(drop)
+                .map(|_| None)
                 .map_err(Denial::from)
         } else {
             Err(Denial::Unauthenticated)
@@ -171,10 +183,15 @@ async fn protect(State(state): State<Arc<OidcAccess>>, request: Request, next: N
         state
             .browser(headers, !request.method().is_safe())
             .await
-            .map(drop)
+            .map(|(_, _, principal)| Some(principal))
     };
     let mut response = match verified {
-        Ok(()) => next.run(request).await,
+        Ok(principal) => {
+            if let Some(principal) = principal {
+                request.extensions_mut().insert(principal);
+            }
+            next.run(request).await
+        }
         Err(error) => error.for_api(headers),
     };
     set_private_headers(&mut response);
@@ -279,7 +296,7 @@ impl OidcAccess {
         self: &Arc<Self>,
         headers: &HeaderMap,
         write: bool,
-    ) -> Result<(Identity, Session), Denial> {
+    ) -> Result<(Identity, Session, VaultPrincipal), Denial> {
         let (id, mut session) = self.local_session(headers, write).await?;
         if session.needs_refresh().map_err(|_| Denial::Internal)? {
             let state = self.clone();
@@ -298,10 +315,12 @@ impl OidcAccess {
             .await;
         match identity {
             Ok(identity) => {
+                let principal =
+                    VaultPrincipal::new(VAULT_SCOPE, &id).with_expiry(session.expires_at);
                 if !self.db(move |store| store.is_active(&id)).await? {
                     return Err(Denial::Unauthenticated);
                 }
-                Ok((identity, session))
+                Ok((identity, session, principal))
             }
             Err(arcdos_auth::OidcError::InvalidCredential | arcdos_auth::OidcError::Forbidden) => {
                 self.db(move |store| store.remove(&id)).await?;
@@ -378,7 +397,7 @@ async fn session_status(
     };
     let mut expired = false;
     match state.browser(&headers, false).await {
-        Ok((identity, session)) => {
+        Ok((identity, session, _)) => {
             status.user = Some(SessionUser {
                 subject: identity.subject,
                 name: identity.display_name,
@@ -391,7 +410,7 @@ async fn session_status(
     }
     let mut response = Json(status).into_response();
     if expired {
-        expire_cookie(&mut response, SESSION_COOKIE);
+        expire_session_cookies(&mut response);
     }
     Ok(response)
 }
@@ -534,6 +553,9 @@ async fn complete_login(
             ttl.as_secs()
         },
     );
+    response
+        .headers_mut()
+        .append(SET_COOKIE, expire_vault_cookie());
     Ok(response)
 }
 
@@ -542,7 +564,21 @@ async fn logout(
     headers: HeaderMap,
 ) -> Result<Response, Denial> {
     let (id, _) = state.local_session(&headers, true).await?;
-    if let Some(session) = state.db(move |store| store.remove(&id)).await?
+    let vault = state.vault.clone();
+    let session = state
+        .db(move |store| {
+            let session = store.remove(&id)?;
+            if let Some(vault) = vault
+                && vault
+                    .revoke_principal(VaultPrincipal::new(VAULT_SCOPE, &id))
+                    .is_err()
+            {
+                tracing::warn!("Could not revoke vault grants after local logout");
+            }
+            Ok(session)
+        })
+        .await?;
+    if let Some(session) = session
         && state
             .provider
             .revoke(
@@ -555,7 +591,7 @@ async fn logout(
         tracing::warn!("OIDC token revocation failed after local logout");
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
-    expire_cookie(&mut response, SESSION_COOKIE);
+    expire_session_cookies(&mut response);
     Ok(response)
 }
 
@@ -570,7 +606,7 @@ async fn revoke_subject(
     headers: HeaderMap,
     Json(request): Json<RevokeSubject>,
 ) -> Result<Response, Denial> {
-    let (identity, _) = state.browser(&headers, true).await?;
+    let (identity, _, _) = state.browser(&headers, true).await?;
     if !identity.roles.iter().any(|role| role == "drive-admins") {
         return Err(Denial::Forbidden);
     }
@@ -583,7 +619,7 @@ async fn revoke_subject(
         .await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
     if self_revoked {
-        expire_cookie(&mut response, SESSION_COOKIE);
+        expire_session_cookies(&mut response);
     }
     Ok(response)
 }
@@ -639,6 +675,13 @@ fn set_cookie(response: &mut Response, name: &str, value: &str, max_age: u64) {
 
 fn expire_cookie(response: &mut Response, name: &str) {
     set_cookie(response, name, "", 0);
+}
+
+fn expire_session_cookies(response: &mut Response) {
+    expire_cookie(response, SESSION_COOKIE);
+    response
+        .headers_mut()
+        .append(SET_COOKIE, expire_vault_cookie());
 }
 
 fn single_header<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {

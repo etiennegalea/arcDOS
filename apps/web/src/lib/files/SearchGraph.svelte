@@ -2,6 +2,7 @@
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { SearchHit, SearchLink } from '../gen/arcdos/search/v1/search_pb';
   import Icon from './Icon.svelte';
+  import MobileOptions from './MobileOptions.svelte';
   import type { ContentLoader } from './preview';
   import VectorLegend from './VectorLegend.svelte';
   import VectorPlot, { type PlotStatus } from './VectorPlot.svelte';
@@ -42,6 +43,7 @@
 <figure aria-label="Embedding graph">
   <figcaption>
     <strong>Related results</strong>
+    <MobileOptions label="Graph options" icon="settings">
     <select aria-label="Color by" bind:value={colorMode}>
       {#each colorModes as mode (mode.id)}<option value={mode.id}>{mode.label}</option>{/each}
     </select>
@@ -52,6 +54,7 @@
     <button class="rotate" type="button" aria-label="Auto-rotate" aria-pressed={autoRotate} disabled={!ready}
       title="Auto-rotate" onclick={() => { autoRotate = !autoRotate; }}><Icon name="auto-rotate" size={15} /></button>
     <button type="button" disabled={!ready} onclick={() => plot?.reset()}>Reset view</button>
+    </MobileOptions>
   </figcaption>
   <div class="plot">
     <VectorPlot bind:this={plot} bind:status={plotStatus} label="Interactive three-dimensional search result graph"

@@ -835,6 +835,16 @@ pub struct ListWorkspacesResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub secure_workspace_enabled: bool,
+    /// Whether the current browser session has unlocked the vault.
+    ///
+    /// Field 3: `vault_unlocked`
+    #[serde(
+        rename = "vaultUnlocked",
+        alias = "vault_unlocked",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub vault_unlocked: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -844,6 +854,7 @@ impl ::core::fmt::Debug for ListWorkspacesResponse {
         f.debug_struct("ListWorkspacesResponse")
             .field("workspaces", &self.workspaces)
             .field("secure_workspace_enabled", &self.secure_workspace_enabled)
+            .field("vault_unlocked", &self.vault_unlocked)
             .finish()
     }
 }
@@ -885,6 +896,9 @@ impl ::buffa::Message for ListWorkspacesResponse {
         if self.secure_workspace_enabled {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.vault_unlocked {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -905,6 +919,9 @@ impl ::buffa::Message for ListWorkspacesResponse {
         }
         if self.secure_workspace_enabled {
             ::buffa::types::put_bool_field(2u32, self.secure_workspace_enabled, buf);
+        }
+        if self.vault_unlocked {
+            ::buffa::types::put_bool_field(3u32, self.vault_unlocked, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -938,6 +955,13 @@ impl ::buffa::Message for ListWorkspacesResponse {
                 )?;
                 self.secure_workspace_enabled = ::buffa::types::decode_bool(buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.vault_unlocked = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -948,6 +972,7 @@ impl ::buffa::Message for ListWorkspacesResponse {
     fn clear(&mut self) {
         self.workspaces.clear();
         self.secure_workspace_enabled = false;
+        self.vault_unlocked = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -991,6 +1016,16 @@ pub struct UnlockWorkspaceRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub password: ::buffa::alloc::string::String,
+    /// Establish a browser session cookie instead of returning a bearer credential.
+    ///
+    /// Field 2: `browser_session`
+    #[serde(
+        rename = "browserSession",
+        alias = "browser_session",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub browser_session: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -999,6 +1034,7 @@ impl ::core::fmt::Debug for UnlockWorkspaceRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("UnlockWorkspaceRequest")
             .field("password", &self.password)
+            .field("browser_session", &self.browser_session)
             .finish()
     }
 }
@@ -1032,6 +1068,9 @@ impl ::buffa::Message for UnlockWorkspaceRequest {
         if !self.password.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.password) as u64;
         }
+        if self.browser_session {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1044,6 +1083,9 @@ impl ::buffa::Message for UnlockWorkspaceRequest {
         use ::buffa::Enumeration as _;
         if !self.password.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.password, buf);
+        }
+        if self.browser_session {
+            ::buffa::types::put_bool_field(2u32, self.browser_session, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1065,6 +1107,13 @@ impl ::buffa::Message for UnlockWorkspaceRequest {
                 )?;
                 ::buffa::types::merge_string(&mut self.password, buf)?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.browser_session = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1074,6 +1123,7 @@ impl ::buffa::Message for UnlockWorkspaceRequest {
     }
     fn clear(&mut self) {
         self.password.clear();
+        self.browser_session = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -1118,7 +1168,7 @@ pub struct UnlockWorkspaceResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub workspace: ::buffa::MessageField<Workspace, ::buffa::Inline<Workspace>>,
-    /// Ephemeral bearer credential. Keep only in page memory, never in URLs or storage.
+    /// Present for bearer sessions only. Keep in memory, never in URLs or storage.
     ///
     /// Field 2: `session_token`
     #[serde(
@@ -1128,6 +1178,8 @@ pub struct UnlockWorkspaceResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub session_token: ::buffa::alloc::string::String,
+    /// Lifetime of a bearer session in seconds.
+    ///
     /// Field 3: `expires_in_seconds`
     #[serde(
         rename = "expiresInSeconds",
@@ -1302,6 +1354,8 @@ pub const __UNLOCK_WORKSPACE_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyE
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct LockWorkspaceRequest {
+    /// Omit to revoke the current browser vault session.
+    ///
     /// Field 1: `session_token`
     #[serde(
         rename = "sessionToken",

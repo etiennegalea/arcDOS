@@ -729,6 +729,10 @@ pub struct ListWorkspacesResponseView<'a> {
     ///
     /// Field 2: `secure_workspace_enabled`
     pub secure_workspace_enabled: bool,
+    /// Whether the current browser session has unlocked the vault.
+    ///
+    /// Field 3: `vault_unlocked`
+    pub vault_unlocked: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for ListWorkspacesResponseView<'a> {
@@ -767,6 +771,13 @@ impl<'a> ::buffa::MessageView<'a> for ListWorkspacesResponseView<'a> {
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 view.secure_workspace_enabled = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.vault_unlocked = ::buffa::types::decode_bool(&mut cur)?;
             }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -820,6 +831,7 @@ impl<'a> ::buffa::MessageView<'a> for ListWorkspacesResponseView<'a> {
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             secure_workspace_enabled: self.secure_workspace_enabled,
+            vault_unlocked: self.vault_unlocked,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -840,6 +852,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ListWorkspacesResponseView<'a> {
                     + inner_size as u64;
         }
         if self.secure_workspace_enabled {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.vault_unlocked {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
@@ -863,6 +878,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ListWorkspacesResponseView<'a> {
         }
         if self.secure_workspace_enabled {
             ::buffa::types::put_bool_field(2u32, self.secure_workspace_enabled, buf);
+        }
+        if self.vault_unlocked {
+            ::buffa::types::put_bool_field(3u32, self.vault_unlocked, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -894,6 +912,9 @@ impl<'__a> ::serde::Serialize for ListWorkspacesResponseView<'__a> {
                     "secureWorkspaceEnabled",
                     &self.secure_workspace_enabled,
                 )?;
+        }
+        if self.vault_unlocked {
+            __map.serialize_entry("vaultUnlocked", &self.vault_unlocked)?;
         }
         __map.end()
     }
@@ -1004,6 +1025,13 @@ impl ListWorkspacesResponseOwnedView {
     pub fn secure_workspace_enabled(&self) -> bool {
         self.0.reborrow().secure_workspace_enabled
     }
+    /// Whether the current browser session has unlocked the vault.
+    ///
+    /// Field 3: `vault_unlocked`
+    #[must_use]
+    pub fn vault_unlocked(&self) -> bool {
+        self.0.reborrow().vault_unlocked
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<ListWorkspacesResponseView<'static>>>
 for ListWorkspacesResponseOwnedView {
@@ -1039,6 +1067,10 @@ impl ::serde::Serialize for ListWorkspacesResponseOwnedView {
 pub struct UnlockWorkspaceRequestView<'a> {
     /// Field 1: `password`
     pub password: &'a str,
+    /// Establish a browser session cookie instead of returning a bearer credential.
+    ///
+    /// Field 2: `browser_session`
+    pub browser_session: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for UnlockWorkspaceRequestView<'a> {
@@ -1078,6 +1110,13 @@ impl<'a> ::buffa::MessageView<'a> for UnlockWorkspaceRequestView<'a> {
                 )?;
                 view.password = ::buffa::types::borrow_str(&mut cur)?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.browser_session = ::buffa::types::decode_bool(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -1107,6 +1146,7 @@ impl<'a> ::buffa::MessageView<'a> for UnlockWorkspaceRequestView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::UnlockWorkspaceRequest {
             password: self.password.to_string(),
+            browser_session: self.browser_session,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -1121,6 +1161,9 @@ impl<'a> ::buffa::ViewEncode<'a> for UnlockWorkspaceRequestView<'a> {
         if !self.password.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.password) as u64;
         }
+        if self.browser_session {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1134,6 +1177,9 @@ impl<'a> ::buffa::ViewEncode<'a> for UnlockWorkspaceRequestView<'a> {
         use ::buffa::Enumeration as _;
         if !self.password.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.password, buf);
+        }
+        if self.browser_session {
+            ::buffa::types::put_bool_field(2u32, self.browser_session, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1158,6 +1204,9 @@ impl<'__a> ::serde::Serialize for UnlockWorkspaceRequestView<'__a> {
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
         if !::buffa::json_helpers::skip_if::is_empty_str(self.password) {
             __map.serialize_entry("password", self.password)?;
+        }
+        if self.browser_session {
+            __map.serialize_entry("browserSession", &self.browser_session)?;
         }
         __map.end()
     }
@@ -1259,6 +1308,13 @@ impl UnlockWorkspaceRequestOwnedView {
     pub fn password(&self) -> &'_ str {
         self.0.reborrow().password
     }
+    /// Establish a browser session cookie instead of returning a bearer credential.
+    ///
+    /// Field 2: `browser_session`
+    #[must_use]
+    pub fn browser_session(&self) -> bool {
+        self.0.reborrow().browser_session
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<UnlockWorkspaceRequestView<'static>>>
 for UnlockWorkspaceRequestOwnedView {
@@ -1298,10 +1354,12 @@ pub struct UnlockWorkspaceResponseView<'a> {
     pub workspace: ::buffa::MessageFieldView<
         super::super::__buffa::view::WorkspaceView<'a>,
     >,
-    /// Ephemeral bearer credential. Keep only in page memory, never in URLs or storage.
+    /// Present for bearer sessions only. Keep in memory, never in URLs or storage.
     ///
     /// Field 2: `session_token`
     pub session_token: &'a str,
+    /// Lifetime of a bearer session in seconds.
+    ///
     /// Field 3: `expires_in_seconds`
     pub expires_in_seconds: u32,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
@@ -1603,13 +1661,15 @@ impl UnlockWorkspaceResponseOwnedView {
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::WorkspaceView<'_>> {
         &self.0.reborrow().workspace
     }
-    /// Ephemeral bearer credential. Keep only in page memory, never in URLs or storage.
+    /// Present for bearer sessions only. Keep in memory, never in URLs or storage.
     ///
     /// Field 2: `session_token`
     #[must_use]
     pub fn session_token(&self) -> &'_ str {
         self.0.reborrow().session_token
     }
+    /// Lifetime of a bearer session in seconds.
+    ///
     /// Field 3: `expires_in_seconds`
     #[must_use]
     pub fn expires_in_seconds(&self) -> u32 {
@@ -1648,6 +1708,8 @@ impl ::serde::Serialize for UnlockWorkspaceResponseOwnedView {
 }
 #[derive(Clone, Debug, Default)]
 pub struct LockWorkspaceRequestView<'a> {
+    /// Omit to revoke the current browser vault session.
+    ///
     /// Field 1: `session_token`
     pub session_token: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
@@ -1866,6 +1928,8 @@ impl LockWorkspaceRequestOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
+    /// Omit to revoke the current browser vault session.
+    ///
     /// Field 1: `session_token`
     #[must_use]
     pub fn session_token(&self) -> &'_ str {
