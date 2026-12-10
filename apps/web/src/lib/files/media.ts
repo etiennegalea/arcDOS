@@ -1,7 +1,7 @@
 import type { ContentLoader } from './preview';
 
 const SCOPE = '/files/';
-const WORKER_PATH = '/media-worker.js';
+const WORKER_PATH = '/media-worker.js?v=2';
 const MEDIA_PATH = `${SCOPE}_media/`;
 const HANDSHAKE_MS = 3_000;
 const forwardedHeaders = ['accept-ranges', 'content-length', 'content-range', 'etag'];
@@ -54,7 +54,8 @@ async function relay(
   id: string,
   type: string,
   load: ContentLoader,
-  signal: AbortSignal
+  signal: AbortSignal,
+  transferStreams: boolean
 ) {
   const request = new AbortController();
   port.onmessage = (event) => {
@@ -81,7 +82,13 @@ async function relay(
       const value = response?.headers.get(name);
       return value === null || value === undefined ? [] : [[name, value]];
     });
-    port.postMessage({ status, type, headers: outgoing, body }, body ? [body] : []);
+    if (body && !transferStreams) {
+      const { port1, port2 } = new MessageChannel();
+      relayBody(body, port1, requestSignal);
+      port.postMessage({ status, type, headers: outgoing, bodyPort: port2 }, [port2]);
+    } else {
+      port.postMessage({ status, type, headers: outgoing, body }, body ? [body] : []);
+    }
     if (!body) await response.body?.cancel().catch(() => undefined);
   } catch {
     await response?.body?.cancel().catch(() => undefined);
@@ -89,6 +96,42 @@ async function relay(
   } finally {
     port.close();
   }
+}
+
+// Older browsers can transfer MessagePorts even when they cannot transfer ReadableStreams.
+// Send one chunk per worker pull so the file response still has backpressure.
+function relayBody(body: ReadableStream<Uint8Array>, port: MessagePort, signal: AbortSignal) {
+  const reader = body.getReader();
+  let reading = false;
+  let closed = false;
+  function finish() {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener('abort', abort);
+    port.close();
+    void reader.cancel().catch(() => undefined).finally(() => reader.releaseLock());
+  }
+  function abort() {
+    port.postMessage('error');
+    finish();
+  }
+  signal.addEventListener('abort', abort, { once: true });
+  port.onmessageerror = finish;
+  port.onmessage = async ({ data }) => {
+    if (data === 'cancel') finish();
+    if (data !== 'pull' || reading || closed) return;
+    reading = true;
+    try {
+      const { done, value } = await reader.read();
+      if (closed) return;
+      port.postMessage(done ? 'end' : value);
+      if (done) finish();
+    } catch {
+      if (!closed) abort();
+    } finally {
+      reading = false;
+    }
+  };
 }
 
 /** A transient path relayed only through the page that owns this preview. */
@@ -103,7 +146,6 @@ export async function openMediaStream(
     || !('serviceWorker' in navigator)
     || typeof AbortSignal.any !== 'function'
     || !location.pathname.startsWith(SCOPE)
-    || !supportsStreamTransfer()
   ) return null;
 
   const container = navigator.serviceWorker;
@@ -112,11 +154,12 @@ export async function openMediaStream(
   if (!worker || signal.aborted) return null;
 
   const key = crypto.randomUUID().replaceAll('-', '');
+  const transferStreams = supportsStreamTransfer();
   container.addEventListener('message', (event: MessageEvent) => {
     const data = event.data;
     if (!event.isTrusted || event.source !== worker || data?.type !== 'arcdos-media' || data.key !== key) return;
     const port = event.ports[0];
-    if (port) void relay(port, data, id, type, load, signal);
+    if (port) void relay(port, data, id, type, load, signal, transferStreams);
   }, { signal });
   return MEDIA_PATH + key;
 }

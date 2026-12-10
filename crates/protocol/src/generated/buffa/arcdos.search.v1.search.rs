@@ -2479,6 +2479,17 @@ pub struct VectorFile {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub faces: ::buffa::alloc::vec::Vec<PhotoFace>,
+    /// Capture calendar date from media metadata as YYYY-MM-DD. Empty when unknown.
+    /// Returned only in the Photos listing.
+    ///
+    /// Field 11: `capture_date`
+    #[serde(
+        rename = "captureDate",
+        alias = "capture_date",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub capture_date: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2496,6 +2507,7 @@ impl ::core::fmt::Debug for VectorFile {
             .field("supports_image_topic", &self.supports_image_topic)
             .field("photo_people", &self.photo_people)
             .field("faces", &self.faces)
+            .field("capture_date", &self.capture_date)
             .finish()
     }
 }
@@ -2574,6 +2586,9 @@ impl ::buffa::Message for VectorFile {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if !self.capture_date.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.capture_date) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2628,6 +2643,9 @@ impl ::buffa::Message for VectorFile {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if !self.capture_date.is_empty() {
+            ::buffa::types::put_string_field(11u32, &self.capture_date, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2733,6 +2751,13 @@ impl ::buffa::Message for VectorFile {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.faces.push(elem);
             }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.capture_date, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2751,6 +2776,7 @@ impl ::buffa::Message for VectorFile {
         self.supports_image_topic = false;
         self.photo_people.clear();
         self.faces.clear();
+        self.capture_date.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

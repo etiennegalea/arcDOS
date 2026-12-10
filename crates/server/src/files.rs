@@ -1,4 +1,5 @@
 mod ai_client;
+mod capture_date;
 mod catalog;
 mod extract_client;
 mod faces;

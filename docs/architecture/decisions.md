@@ -242,3 +242,9 @@ Keep credential and cached views scoped to an unlocked browser page. Relocking r
 **Status** Accepted. Updates browser session handling in ADR 030.
 
 Keep the browser vault open across reloads using a Secure, HttpOnly session cookie. Store the credential digest in the private state directory and verify it against the current password hash and authenticated identity. Keycloak vault grants are bound to the specific ArcDOS login session. Cloudflare grants are bound to the verified subject and the browser cookie, and ArcDOS revokes the grant before redirecting to Cloudflare sign-out. Explicit lock revokes the browser grant. Browser grants have the primary session's lifetime. Existing clients using the bearer header keep the short-lived token flow. [Vault API](../api/files-v1.md)
+
+## ADR 032 · Index capture dates for Photos
+
+**Status** Accepted.
+
+Read capture metadata through the confined filesystem in the native background indexer. Bound reads and parsing independently of file size and store only the resulting calendar date for the indexed revision in the private workspace catalog. Schedule supported existing files after upgrading. The authorized Photos listing serves current capture dates from the catalog without opening files for metadata extraction or involving an inference worker. Preserve the local calendar day when known and use the file's modification day when no date is available. [Search API](../api/search-v1.md)

@@ -14,7 +14,7 @@
   import IndexingStatus from './IndexingStatus.svelte';
   import MobileOptions from './MobileOptions.svelte';
   import PaneResize from './PaneResize.svelte';
-  import { photoDate } from './photo-layout';
+  import { photoDays, type PhotoEntry } from './photo-layout';
   import PhotosGallery from './PhotosGallery.svelte';
   import Preview from './Preview.svelte';
   import SearchDialog from './SearchDialog.svelte';
@@ -80,7 +80,7 @@
   let vaultUnlocked = $state(false);
   let vaultChannel: BroadcastChannel | undefined;
   let photosGallery = $state<ReturnType<typeof PhotosGallery>>();
-  let photoEntries = $state.raw<Entry[]>([]);
+  let photoEntries = $state.raw<PhotoEntry[]>([]);
   let activeOperation: AbortController | undefined;
   let navigation: AbortController | undefined;
   let inspectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -101,7 +101,8 @@
     ? drive.folder?.name || activeWorkspace?.name || 'My files'
     : sections.find((item) => item.id === section)?.label ?? 'My files');
   const favorites = $derived(new Set(drive.favorites));
-  const listing = $derived(section === 'photos' ? photoEntries : drive.entries);
+  const listing = $derived(section === 'photos' ? photoEntries.map(({ entry }) => entry) : drive.entries);
+  const photoDates = $derived(new Map(photoEntries.map(({ entry, date }) => [entry.entryId, date])));
   const layout = $derived(section === 'photos' ? drive.photoLayout : drive.layout);
   const viewSort = $derived(section === 'photos' ? photoSort : sort);
   const lookup = $derived(new Map(listing.map((entry) => [entry.entryId, entry])));
@@ -110,11 +111,12 @@
       section === 'favorites' ? listing.filter((entry) => favorites.has(entry.entryId)) : listing,
       filter, section === 'photos' && viewSort === 'default' ? 'newest' : viewSort, section
     );
-    if (section !== 'photos' || layout !== 'grid') return sorted;
-    return sorted.map((entry) => ({ entry, day: photoDate(entry)?.getTime() ?? -Infinity }))
+    if (section !== 'photos') return sorted;
+    return sorted.map((entry) => ({ entry, day: photoDates.get(entry.entryId)?.getTime() ?? -Infinity }))
       .sort((left, right) => left.day === right.day ? 0 : right.day - left.day)
       .map(({ entry }) => entry);
   });
+  const galleryDays = $derived(section === 'photos' ? photoDays(entries, photoDates) : undefined);
   const selection = $derived([...selected].map((id) => lookup.get(id)).filter((entry): entry is Entry => Boolean(entry)));
   const canSetHidden = $derived(vaultUnlocked && !operationBusy && !drive.folder?.hidden);
   const canHideSelection = $derived(canSetHidden && selection.some((entry) => !entry.hidden));
@@ -124,7 +126,7 @@
   const dialogTitle = $derived(dialog?.kind === 'create-folder' ? 'New folder'
     : dialog?.kind === 'create-file' ? 'Create file'
     : dialog?.kind === 'rename' ? 'Rename item' : 'Move to trash');
-  const pageOptions = $derived(section === 'photos' ? 'Recently modified' : section === 'recent' ? 'Recently opened' : 'Name A–Z');
+  const pageOptions = $derived(section === 'photos' ? 'Newest day first' : section === 'recent' ? 'Recently opened' : 'Name A–Z');
   const sidebarMaximum = $derived(Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Math.round(windowWidth * 0.42))));
   const previewMaximum = $derived(Math.min(maxPreviewWidth,
     Math.max(minPreviewWidth, windowWidth - sidebarActualWidth - minFileListWidth)));
@@ -643,8 +645,9 @@
     if (searchOpen || (preview && event.key === 'Escape')) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('.preview')) return;
+    const dayToggle = target instanceof HTMLInputElement && target.hasAttribute('data-select-photo-day');
     if (target instanceof HTMLElement && (target.isContentEditable
-      || target.closest('input, textarea, select, [role="textbox"]'))) return;
+      || (!dayToggle && target.closest('input, textarea, select, [role="textbox"]')))) return;
     const first = selection[0];
     const key = event.key.toLowerCase();
     if (key === 'escape') clearSelection();
@@ -667,7 +670,7 @@
       event.preventDefault();
       pickDialog({ kind: 'trash', entries: selection });
     } else if (key === ' ' && first?.kind === EntryKind.FILE && selection.length === 1
-      && !(target instanceof HTMLButtonElement)) {
+      && !dayToggle && !(target instanceof HTMLButtonElement)) {
       event.preventDefault();
       openCanvasEntry(first);
     }
@@ -808,7 +811,7 @@
         {#if !compact}{@render workspacePreferences(drive.client)}{/if}
       </header>
 
-      {#snippet workspaceBody(client: FileClient, gallery?: Snippet<[Snippet]>, mediaPreview?: Snippet, galleryKey = '')}
+      {#snippet workspaceBody(client: FileClient, gallery?: Snippet<[Snippet]>, mediaPreview?: Snippet, galleryKey = '', canSelectDays = false)}
       <div class="drive-body" style:--drive-preview-limit={`${previewMaximum}px`}>
       <div class="drive-content">
         {#if drive.authError}<p class="drive-gate-error" role="alert">{drive.authError}</p>{/if}
@@ -895,9 +898,10 @@
           {#if !gallery && drive.loading && !listing.length}
             <div class="drive-placeholder" role="status">Loading files…</div>
           {:else}
-            <Entries {entries} view={layout} {selected} {favorites} photoGrid={Boolean(gallery)} listLabel={gallery ? 'Photos' : undefined}
+            <Entries {entries} view={layout} {selected} {favorites} photoDays={gallery ? galleryDays : undefined}
+              {canSelectDays} listLabel={gallery ? 'Photos' : undefined}
               resetKey={`${section}/${drive.location.folderId}/${viewSort}/${filter}/${galleryKey}`}
-              readOnly={!writable} hasMore={!!drive.next && !drive.moreError} loadingMore={drive.loadingMore}
+              readOnly={!writable} hasMore={!gallery && !!drive.next && !drive.moreError} loadingMore={!gallery && drive.loadingMore}
               autoLoad={!filter.trim()} onLoadMore={() => drive.loadMore()}
               onOpen={openCanvasEntry} onInspect={scheduleInspection}
               onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}
@@ -911,7 +915,7 @@
         {#if gallery}{@render gallery(canvas)}{:else}{@render canvas()}{/if}
 
         <footer class="drive-footer">
-          <IndexingStatus {client} />
+          <IndexingStatus {client} onSettled={() => photosGallery?.refreshMetadata()} />
           {#if !gallery}
             <span class="drive-footer-details">{drive.total.toLocaleString()} {drive.total === 1n ? 'item' : 'items'}{selected.size ? ` (${selected.size} selected)` : ''}{!drive.totalKnown && drive.next ? ' loaded' : ''}</span>
           {/if}
@@ -929,10 +933,10 @@
       {/snippet}
       {#if section === 'photos'}
         {#key drive.client}
-          <PhotosGallery client={drive.client} bind:entries={photoEntries} bind:this={photosGallery}
+          <PhotosGallery client={drive.client} bind:items={photoEntries} bind:this={photosGallery}
             previewEntry={preview} onClose={closePreview} onDownload={download} onOpenFolder={openContainingFolder}>
-            {#snippet children(gallery, mediaPreview, galleryKey)}
-              {@render workspaceBody(drive.client!, gallery, mediaPreview, galleryKey)}
+            {#snippet children(gallery, mediaPreview, galleryKey, canSelectDays)}
+              {@render workspaceBody(drive.client!, gallery, mediaPreview, galleryKey, canSelectDays)}
             {/snippet}
           </PhotosGallery>
         {/key}

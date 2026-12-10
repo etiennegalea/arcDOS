@@ -1,21 +1,35 @@
 import type { Entry } from '../gen/arcdos/files/v1/files_pb';
 
-type PhotoDay = { date: Date | null; start: number; end: number };
-type PhotoTile = { row: number; left: number; width: number };
-type PhotoRow = { top: number; height: number; start: number; end: number };
+export type PhotoEntry = { entry: Entry; date: Date | null };
+export type PhotoDay = { date: Date | null; start: number; end: number };
 
-export function photoDate(entry: Entry): Date | null {
+type PhotoTile = { row: number; left: number; width: number };
+type PhotoRow = { top: number; height: number; start: number; end: number; day?: PhotoDay & { top: number } };
+const dayHeaderHeight = 38;
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeZone: 'UTC' });
+
+export function photoDate(entry: Entry, captureDate: string): Date | null {
+  // Store calendar days at UTC midnight so formatting cannot move a captured day across time zones.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(captureDate)) {
+    const captured = new Date(`${captureDate}T00:00:00Z`);
+    if (Number.isFinite(captured.getTime()) && captured.toISOString().slice(0, 10) === captureDate) return captured;
+  }
   if (!entry.modifiedAt) return null;
-  const date = new Date(Number(entry.modifiedAt.seconds) * 1_000);
-  if (!Number.isFinite(date.getTime())) return null;
-  date.setHours(0, 0, 0, 0);
-  return date;
+  const modified = new Date(Number(entry.modifiedAt.seconds) * 1_000);
+  if (!Number.isFinite(modified.getTime())) return null;
+  const day = new Date(0);
+  day.setUTCFullYear(modified.getFullYear(), modified.getMonth(), modified.getDate());
+  return day;
 }
 
-export function photoDays(entries: readonly Entry[]): PhotoDay[] {
+export function formatPhotoDate(day: Date | null) {
+  return day ? dayFormat.format(day) : 'Date unknown';
+}
+
+export function photoDays(entries: readonly Entry[], dates: ReadonlyMap<string, Date | null>): PhotoDay[] {
   const days: PhotoDay[] = [];
   for (const [index, entry] of entries.entries()) {
-    const date = photoDate(entry);
+    const date = dates.get(entry.entryId) ?? null;
     const last = days.at(-1);
     if (last && last.date?.getTime() === date?.getTime()) last.end = index + 1;
     else days.push({ date, start: index, end: index + 1 });
@@ -23,7 +37,7 @@ export function photoDays(entries: readonly Entry[]): PhotoDay[] {
   return days;
 }
 
-export function layoutPhotos(days: readonly PhotoDay[], width: number, aspectAt: (index: number) => number) {
+export function layoutPhotos(days: readonly PhotoDay[], width: number, aspectAt: (index: number) => number, listRowHeight?: number) {
   const rows: PhotoRow[] = [];
   const tiles: PhotoTile[] = [];
   const markers: { date: Date | null; offset: number }[] = [];
@@ -35,7 +49,19 @@ export function layoutPhotos(days: readonly PhotoDay[], width: number, aspectAt:
   let top = 0;
 
   for (const day of days) {
+    const header = { ...day, top };
     markers.push({ date: day.date, offset: top });
+    top += dayHeaderHeight;
+    if (listRowHeight !== undefined) {
+      for (let index = day.start; index < day.end; index++) {
+        tiles.push({ row: rows.length, left: 0, width });
+        rows.push({ top, height: listRowHeight, start: index, end: index + 1, day: index === day.start ? header : undefined });
+        top += listRowHeight;
+      }
+      top += dayGap;
+      continue;
+    }
+
     let start = day.start;
     let aspects: number[] = [];
     let sum = 0;
@@ -49,7 +75,7 @@ export function layoutPhotos(days: readonly PhotoDay[], width: number, aspectAt:
         tiles.push({ row: rows.length, left, width: tileWidth });
         left += tileWidth + gap;
       }
-      rows.push({ top, height, start, end: start + aspects.length });
+      rows.push({ top, height, start, end: start + aspects.length, day: start === day.start ? header : undefined });
       start += aspects.length;
       top += height + gap;
       aspects = [];

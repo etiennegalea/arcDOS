@@ -7,18 +7,19 @@
   import { searchableFileTypes } from './file-types';
   import Icon from './Icon.svelte';
   import MobileOptions from './MobileOptions.svelte';
+  import { photoDate, type PhotoEntry } from './photo-layout';
   import Preview from './Preview.svelte';
   import PhotoFaces from './PhotoFaces.svelte';
 
-  type Photo = VectorFile & { entry: Entry };
-  let { client, entries = $bindable<Entry[]>([]), previewEntry, onClose, onDownload, onOpenFolder, children }: {
+  type Photo = VectorFile & PhotoEntry;
+  let { client, items = $bindable<PhotoEntry[]>([]), previewEntry, onClose, onDownload, onOpenFolder, children }: {
     client: FileClient;
-    entries?: Entry[];
+    items?: PhotoEntry[];
     previewEntry: Entry | null;
     onClose: () => void;
     onDownload: (entry: Entry) => void;
     onOpenFolder: () => void;
-    children: Snippet<[Snippet<[Snippet]>, Snippet, string]>;
+    children: Snippet<[Snippet<[Snippet]>, Snippet, string, boolean]>;
   } = $props();
 
   const imageExtensions = searchableFileTypes.find((type) => type.id === 'images')!.extensions;
@@ -48,6 +49,8 @@
   let peopleValue = $state('');
   let peopleError = $state('');
   let peopleRequest = $state.raw<AbortController>();
+  let metadataRequest: AbortController | undefined;
+  let refreshAfterLoad = false;
 
   const photosById = $derived(new Map(photos.map((photo) => [photo.entry.entryId, photo])));
   const active = $derived(previewEntry ? photosById.get(previewEntry.entryId) : undefined);
@@ -70,12 +73,12 @@
       if (!terms.length || visualIds.has(photo.entry.entryId)) return true;
       const metadata = fold([photo.path, photo.imageTopic, ...photo.tags, ...names].join(' '));
       return terms.every((term) => metadata.includes(term));
-    }).map((photo) => photo.entry);
+    }).map(({ entry, date }) => ({ entry, date }));
   });
-  const mediaCount = $derived(filtered.some((entry) => videoExtensions.includes(extension(entry.name))) ? 'media item' : 'photo');
+  const mediaCount = $derived(filtered.some(({ entry }) => videoExtensions.includes(extension(entry.name))) ? 'media item' : 'photo');
   const resetKey = $derived(JSON.stringify([query, category, person, faceGroup, format, mediaType, refreshCount]));
 
-  $effect(() => { entries = filtered; });
+  $effect(() => { items = filtered; });
   $effect(() => { void previewEntry?.entryId; untrack(resetPreview); });
 
   function fold(value: string) {
@@ -160,34 +163,78 @@
   });
 
   async function loadPhotos(source: FileClient, signal: AbortSignal) {
+    metadataRequest?.abort();
     pending = true;
     loadError = '';
     photos = [];
     const collected = new SvelteMap<string, Photo>();
-    let token = '';
     try {
-      do {
-        const page = await source.search.listVectorFiles({ pageToken: token, photosOnly: true, includeVideos: true }, rpcOptions(signal));
-        if (signal.aborted) return;
-        for (const photo of page.files) {
-          const entry = photo.entry;
-          if (entry?.kind === EntryKind.FILE && !entry.trashed && extensions.includes(extension(entry.name))) {
-            collected.set(entry.entryId, { ...photo, entry });
-          }
-        }
+      await readPhotoPages(source, signal, (batch) => {
+        for (const photo of batch) collected.set(photo.entry.entryId, photo);
         if (!photos.length && collected.size) photos = [...collected.values()];
-        if (page.nextPageToken && page.nextPageToken <= token) throw new Error('Photo listing could not continue.');
-        token = page.nextPageToken;
-      } while (token);
-      photos = [...collected.values()];
+      });
+      if (!signal.aborted) photos = [...collected.values()];
     } catch (error) {
       if (!signal.aborted) {
         photos = [...collected.values()];
         loadError = fileError(error);
       }
     } finally {
-      if (!signal.aborted) pending = false;
+      if (!signal.aborted) {
+        pending = false;
+        if (refreshAfterLoad) {
+          refreshAfterLoad = false;
+          refreshMetadata();
+        }
+      }
     }
+  }
+
+  async function readPhotoPages(source: FileClient, signal: AbortSignal, receive: (batch: Photo[]) => void) {
+    let token = '';
+    do {
+      const page = await source.search.listVectorFiles({
+        pageToken: token, photosOnly: true, includeVideos: true
+      }, rpcOptions(signal));
+      if (signal.aborted) return;
+      const batch = page.files.flatMap((photo) => {
+        const entry = photo.entry;
+        return entry?.kind === EntryKind.FILE && !entry.trashed && extensions.includes(extension(entry.name))
+          ? [{ ...photo, entry, date: photoDate(entry, photo.captureDate) }] : [];
+      });
+      receive(batch);
+      if (page.nextPageToken && page.nextPageToken <= token) throw new Error('Photo listing could not continue.');
+      token = page.nextPageToken;
+    } while (token);
+  }
+
+  export function refreshMetadata() {
+    if (pending) {
+      refreshAfterLoad = true;
+      return;
+    }
+    if (!photos.length) return;
+    metadataRequest?.abort();
+    const request = new AbortController();
+    metadataRequest = request;
+    const updates = new SvelteMap<string, { revision: string; captureDate: string; date: Date | null }>();
+    void readPhotoPages(client, request.signal, (batch) => {
+      for (const { entry, captureDate, date } of batch) updates.set(entry.entryId, { revision: entry.revision, captureDate, date });
+    }).then(() => {
+      if (request.signal.aborted) return;
+      let changed = false;
+      const refreshed = photos.map((photo) => {
+        const update = updates.get(photo.entry.entryId);
+        if (!update || update.revision !== photo.entry.revision || update.captureDate === photo.captureDate) return photo;
+        changed = true;
+        return { ...photo, captureDate: update.captureDate, date: update.date };
+      });
+      if (changed) photos = refreshed;
+    }).catch(() => {
+      // Keep using the loaded gallery if background metadata refresh fails.
+    }).finally(() => {
+      if (metadataRequest === request) metadataRequest = undefined;
+    });
   }
 
   function resetPreview() {
@@ -236,7 +283,10 @@
     });
   }
 
-  onDestroy(() => peopleRequest?.abort());
+  onDestroy(() => {
+    peopleRequest?.abort();
+    metadataRequest?.abort();
+  });
 </script>
 
 {#snippet gallery(canvas: Snippet)}
@@ -356,7 +406,7 @@
 {/if}
 {/snippet}
 
-{@render children(gallery, mediaPreview, resetKey)}
+{@render children(gallery, mediaPreview, resetKey, !pending && !loadError)}
 
 <style>
   .gallery { display: flex; flex: 1; min-height: 0; flex-direction: column; }

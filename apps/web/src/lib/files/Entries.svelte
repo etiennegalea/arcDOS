@@ -6,7 +6,7 @@
   import { searchableFileTypes } from './file-types';
   import Icon from './Icon.svelte';
   import PhotoDateScrollbar from './PhotoDateScrollbar.svelte';
-  import { layoutPhotos, photoDays, photoRowAt } from './photo-layout';
+  import { formatPhotoDate, layoutPhotos, photoRowAt, type PhotoDay } from './photo-layout';
   import { thumbnailMedia, type ThumbnailImage } from './thumbnail-frame';
 
   type ThumbnailLoader = (entry: Entry, signal: AbortSignal) => Promise<ThumbnailImage | null>;
@@ -31,7 +31,8 @@
     listLabel?: string;
     readOnly?: boolean;
     autoLoad?: boolean;
-    photoGrid?: boolean;
+    photoDays?: readonly PhotoDay[];
+    canSelectDays?: boolean;
     loadThumbnail?: ThumbnailLoader;
   };
 
@@ -39,7 +40,7 @@
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
     readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
-    listLabel = 'Files and folders', photoGrid = false
+    listLabel = 'Files and folders', photoDays, canSelectDays = false
   }: Props = $props();
 
   const OVERSCAN = 4;
@@ -69,36 +70,56 @@
     base: ReadonlySet<string>; moved: boolean; entry?: Entry } | undefined;
   let selectionFrame: number | undefined;
 
-  const mosaic = $derived(photoGrid && view === 'grid');
-  const days = $derived(mosaic ? photoDays(entries) : []);
+  const grouped = $derived(photoDays !== undefined);
+  const mosaic = $derived(grouped && view === 'grid');
   const photoAspects = new SvelteMap<string, { revision: string; ratio: number }>();
   let photoAspectVersion = $state(0);
   let photoAspectFrame: number | undefined;
   const photoLayout = $derived.by(() => {
     void photoAspectVersion;
-    const groups = days;
+    const groups = photoDays ?? [];
     const width = viewportWidth;
     const items = entries;
+    const listRowHeight = view === 'list' ? LIST_ROW : undefined;
     return untrack(() => layoutPhotos(groups, width, (index) => {
       const entry = items[index];
       const known = photoAspects.get(entry.entryId);
       return known?.revision === entry.revision ? known.ratio : isMovie(entry) ? 16 / 9 : 4 / 3;
-    }));
+    }, listRowHeight));
   });
   let columns = $derived(view === 'grid' ? Math.max(1, Math.floor(viewportWidth / GRID_COLUMN)) : 1);
   let rowHeight = $derived(view === 'grid' ? GRID_ROW : LIST_ROW);
-  let rows = $derived(mosaic ? photoLayout.rows.length : Math.ceil(entries.length / columns));
-  let totalHeight = $derived(mosaic ? photoLayout.height : rows * rowHeight);
-  let firstVisibleRow = $derived(mosaic ? photoRowAt(photoLayout.rows, scrollTop)
+  let rows = $derived(grouped ? photoLayout.rows.length : Math.ceil(entries.length / columns));
+  let totalHeight = $derived(grouped ? photoLayout.height : rows * rowHeight);
+  let firstVisibleRow = $derived(grouped ? photoRowAt(photoLayout.rows, scrollTop)
     : Math.min(Math.max(0, rows - 1), Math.floor(scrollTop / rowHeight)));
-  let afterVisibleRow = $derived(mosaic ? photoRowAt(photoLayout.rows, scrollTop + viewportHeight) + 1
+  let afterVisibleRow = $derived(grouped ? photoRowAt(photoLayout.rows, scrollTop + viewportHeight) + 1
     : Math.ceil((scrollTop + viewportHeight) / rowHeight));
   let firstRow = $derived(Math.max(0, firstVisibleRow - OVERSCAN));
   let firstIndex = $derived(indexAtRow(firstRow));
   let rendered = $derived(entries.slice(firstIndex, indexAtRow(afterVisibleRow + OVERSCAN)));
 
   function indexAtRow(row: number) {
-    return mosaic ? photoLayout.rows[row]?.start ?? (rows ? entries.length : 0) : row * columns;
+    return grouped ? photoLayout.rows[row]?.start ?? (rows ? entries.length : 0) : row * columns;
+  }
+
+  function daySelection(day: PhotoDay) {
+    if (!selected.size) return false;
+    const first = selected.has(entries[day.start].entryId);
+    for (let index = day.start + 1; index < day.end; index++) {
+      if (selected.has(entries[index].entryId) !== first) return 'mixed';
+    }
+    return first;
+  }
+
+  function toggleDay(day: PhotoDay, checked: boolean) {
+    const next = new SvelteSet(selected);
+    for (let index = day.start; index < day.end; index++) {
+      const { entryId } = entries[index];
+      if (checked) next.add(entryId);
+      else next.delete(entryId);
+    }
+    onSelectionChange?.(next, checked ? entries[day.start].entryId : undefined);
   }
 
   function isMovie(entry: Entry) {
@@ -163,14 +184,14 @@
     if (event.ctrlKey || event.metaKey || event.shiftKey) onSelect(entry, event);
     else {
       onSelectionChange?.(new Set([entry.entryId]), entry.entryId);
-      if (photoGrid) onOpen(entry);
+      if (grouped) onOpen(entry);
       else if (entry.kind !== EntryKind.DIRECTORY) onInspect(entry);
     }
   }
 
   function beginSelection(event: PointerEvent) {
     if (!onSelectionChange || event.button !== 0 || event.pointerType === 'touch' ||
-        (event.target instanceof Element && event.target.closest('button, input, a, select, textarea'))) return;
+        (event.target instanceof Element && event.target.closest('button, input, label, a, select, textarea'))) return;
     const bounds = viewport.getBoundingClientRect();
     const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-entry-index]') : null;
     gesture = { pointerId: event.pointerId, x: event.clientX - bounds.left + viewport.scrollLeft,
@@ -200,7 +221,7 @@
       width: Math.abs(x - gesture.x), height: Math.abs(y - gesture.y) };
     marquee = box;
     const next = new SvelteSet(gesture.base);
-    if (mosaic) {
+    if (grouped) {
       const { rows, tiles } = photoLayout;
       const last = photoRowAt(rows, box.top + box.height);
       for (let index = photoRowAt(rows, box.top); index <= last; index++) {
@@ -299,12 +320,12 @@
     const jump = Math.max(columns, Math.floor(viewportHeight / rowHeight) * columns);
     let target: number;
     switch (event.key) {
-      case 'ArrowDown': target = mosaic ? moveInPhotos(index, 1, false) : index + columns; break;
-      case 'ArrowUp': target = mosaic ? moveInPhotos(index, -1, false) : index - columns; break;
+      case 'ArrowDown': target = grouped ? moveInPhotos(index, 1, false) : index + columns; break;
+      case 'ArrowUp': target = grouped ? moveInPhotos(index, -1, false) : index - columns; break;
       case 'ArrowRight': if (view === 'list') return; target = index + 1; break;
       case 'ArrowLeft': if (view === 'list') return; target = index - 1; break;
-      case 'PageDown': target = mosaic ? moveInPhotos(index, 1, true) : index + jump; break;
-      case 'PageUp': target = mosaic ? moveInPhotos(index, -1, true) : index - jump; break;
+      case 'PageDown': target = grouped ? moveInPhotos(index, 1, true) : index + jump; break;
+      case 'PageUp': target = grouped ? moveInPhotos(index, -1, true) : index - jump; break;
       case 'Home': target = 0; break;
       case 'End': target = entries.length - 1; break;
       default: return;
@@ -312,7 +333,7 @@
     event.preventDefault();
     target = Math.min(entries.length - 1, Math.max(0, target));
     if (event.shiftKey && target !== index) onSelect(entries[target], event);
-    const row = mosaic ? photoLayout.rows[photoLayout.tiles[target].row] : null;
+    const row = grouped ? photoLayout.rows[photoLayout.tiles[target].row] : null;
     const top = row?.top ?? Math.floor(target / columns) * rowHeight;
     const bottom = top + (row?.height ?? rowHeight);
     if (top < viewport.scrollTop) viewport.scrollTop = top;
@@ -495,7 +516,7 @@
 
 <div class="entries">
   {#if view === 'list' && entries.length}
-    <div class="entry-header" aria-hidden="true">
+    <div class="entry-header" class:grouped-header={grouped} aria-hidden="true">
       <span>Name</span>
       <span class="modified">Modified</span>
       <span class="size">Size</span>
@@ -503,7 +524,7 @@
     </div>
   {/if}
 
-  <div class="entry-scroll-area" class:with-photo-scrollbar={mosaic}>
+  <div class="entry-scroll-area" class:with-photo-scrollbar={grouped}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The scrollable canvas is the keyboard anchor for its context menu.) -->
   <div
     class="entry-viewport"
@@ -538,9 +559,10 @@
         class:grid-view={view === 'grid' && !mosaic}
         class:list-view={view === 'list'}
         class:photo-view={mosaic}
+        class:grouped-view={grouped}
         class="entry-window"
         aria-label={listLabel}
-        style:top={mosaic ? '0px' : `${firstRow * rowHeight}px`}
+        style:top={grouped ? '0px' : `${firstRow * rowHeight}px`}
         style:--entry-columns={columns}
         style:--entry-height={`${rowHeight}px`}
       >
@@ -550,9 +572,23 @@
           {@const favorite = favorites.has(entry.entryId)}
           {@const icon = entryIcon(entry)}
           {@const thumbnail = view === 'grid' ? thumbnails.get(thumbnailKey(entry)) : null}
-          {@const tile = mosaic ? photoLayout.tiles[index] : undefined}
+          {@const tile = grouped ? photoLayout.tiles[index] : undefined}
           {@const photoRow = tile ? photoLayout.rows[tile.row] : undefined}
           {@const movie = mosaic && isMovie(entry)}
+          {#if photoRow?.day && photoRow.start === index}
+            {@const day = photoRow.day}
+            {@const label = formatPhotoDate(day.date)}
+            {@const state = daySelection(day)}
+            <li class="photo-day" role="presentation" style:top={`${day.top}px`} style:height={`${photoRow.top - day.top}px`}>
+              <label>
+                <input type="checkbox" data-select-photo-day
+                  aria-label={day.date ? `Select day ${label}` : 'Select items with unknown dates'}
+                  checked={state === true} indeterminate={state === 'mixed'} disabled={!canSelectDays || !onSelectionChange}
+                  onchange={(event) => toggleDay(day, event.currentTarget.checked)} />
+                <span>{label}</span>
+              </label>
+            </li>
+          {/if}
           <li
             class="entry-item"
             class:marked
@@ -578,7 +614,7 @@
               ondragstart={(event) => beginDrag(entry, event)}
               ondragend={endDrag}
               onclick={(event) => openOrSelect(entry, event)}
-              ondblclick={photoGrid ? undefined : () => onOpen(entry)}
+              ondblclick={grouped ? undefined : () => onOpen(entry)}
               onkeydown={(event) => { void navigateKey(index, entry, event); }}
             >
               <span class="entry-icon" class:folder-icon={icon === 'folder'} class:image-icon={icon === 'image'}>
@@ -603,7 +639,7 @@
             </button>
             <span class="modified" title={dateLabel(entry)}>{dateLabel(entry)}</span>
             <span class="size">{sizeLabel(entry)}</span>
-            {#if !photoGrid && view === 'list' && onFavorite}<button
+            {#if !grouped && view === 'list' && onFavorite}<button
               type="button"
               class="entry-star"
               aria-label={favorite ? `Unfavorite ${entry.name}` : `Favorite ${entry.name}`}
@@ -618,7 +654,7 @@
       </ul>
     </div>
   </div>
-  {#if mosaic}
+  {#if grouped}
     <PhotoDateScrollbar {viewport} markers={photoLayout.markers} {scrollTop} {viewportHeight} contentHeight={totalHeight} />
   {/if}
   </div>
@@ -663,6 +699,7 @@
   }
 
   .entry-header .size, .list-view .size { text-align: right; }
+  .entry-header.grouped-header { padding-inline-end: calc(0.6rem + 24px); scrollbar-gutter: auto; }
 
   .entry-scroll-area { position: relative; display: flex; flex: 1; min-height: 0; }
   .with-photo-scrollbar { padding-inline-end: 24px; }
@@ -831,8 +868,27 @@
 
   .grid-view .entry-title { padding-inline: 0.14rem; }
   .grid-view .modified, .grid-view .size { display: none; }
-  .photo-view { bottom: 0; overflow: clip; }
-  .photo-view .entry-item { position: absolute; border: 0; }
+  .grouped-view { bottom: 0; overflow: clip; }
+  .grouped-view .entry-item { position: absolute; }
+  .photo-day {
+    position: absolute;
+    inset-inline: 0;
+    display: flex;
+    align-items: center;
+    color: var(--drive-text);
+    font-weight: 650;
+  }
+  .photo-day label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 100%;
+    padding-inline: 0.4rem;
+    cursor: pointer;
+  }
+  .photo-day label:has(input:disabled) { cursor: default; }
+  .photo-day input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--drive-accent); }
+  .photo-view .entry-item { border: 0; }
   .photo-view .entry-name, .photo-view .entry-icon, .photo-view img {
     display: grid;
     place-items: center;

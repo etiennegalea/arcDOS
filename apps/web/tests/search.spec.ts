@@ -210,6 +210,146 @@ test('lays out Photos by day at their original ratios and reveals dates while us
   await expect(scrollbar).not.toHaveAttribute('aria-valuetext', /.+/);
 });
 
+async function mockLargeGalleryMovie(page: Page) {
+  // An H.264 color clip with its movie atom after the samples. Inserting a free atom keeps
+  // sample offsets intact and exercises the first-frame decode with real tail byte ranges.
+  const clip = await readFile(new URL('./fixtures/gallery-movie.mp4', import.meta.url));
+  const moov = clip.lastIndexOf('moov') - 4;
+  expect(moov).toBeGreaterThan(0);
+  expect(clip.readUInt32BE(moov)).toBe(clip.length - moov);
+  const padding = Buffer.alloc(9 * 1024 * 1024);
+  padding.writeUInt32BE(padding.length);
+  padding.write('free', 4);
+  const movie = Buffer.concat([clip.subarray(0, moov), padding, clip.subarray(moov)]);
+  const entry = {
+    ...file, entryId: 'large-gallery-movie', name: 'camera-export.mov',
+    sizeBytes: BigInt(movie.length)
+  };
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files: [{ entry, path: entry.name }] })));
+  const ranges: number[] = [];
+  await page.route('**/api/files/v1/large-gallery-movie/content', (route) => {
+    const range = /^bytes=(\d*)-(\d*)$/.exec(route.request().headers().range ?? '');
+    const type = 'video/quicktime';
+    const headers = { 'Accept-Ranges': 'bytes' };
+    if (!range) return route.fulfill({ contentType: type, headers, body: movie });
+    const start = range[1] ? Number(range[1]) : Math.max(0, movie.length - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), movie.length - 1) : movie.length - 1;
+    if (start > end) {
+      return route.fulfill({ status: 416, headers: { ...headers, 'Content-Range': `bytes */${movie.length}` } });
+    }
+    ranges.push(start);
+    return route.fulfill({
+      status: 206, contentType: type, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${movie.length}` },
+      body: movie.subarray(start, end + 1)
+    });
+  });
+
+  return { entry, ranges };
+}
+
+for (const transferStreams of [true, false]) {
+  const transferMode = transferStreams ? 'with' : 'without';
+  test(`shows a Photos thumbnail for a large movie with metadata at the end ${transferMode} transferable streams`, async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await mockWorkspace(page, baseURL);
+    if (!transferStreams) {
+      await page.addInitScript(() => {
+        const postMessage = MessagePort.prototype.postMessage;
+        MessagePort.prototype.postMessage = function (message: unknown, options?: Transferable[] | StructuredSerializeOptions) {
+          const transfer = Array.isArray(options) ? options : options?.transfer;
+          if (transfer?.some((item) => item instanceof ReadableStream)) {
+            throw new DOMException('Stream cannot be transferred', 'DataCloneError');
+          }
+          Reflect.apply(postMessage, this, [message, options]);
+        };
+      });
+    }
+    const { entry, ranges } = await mockLargeGalleryMovie(page);
+    await page.goto('/files/?view=photos');
+    const gallery = page.getByRole('region', { name: 'Photo gallery' });
+    const tile = gallery.getByRole('button', { name: entry.name, exact: true });
+    await expect(tile.locator('img')).toHaveJSProperty('naturalWidth', 48, { timeout: 12_000 });
+    await expect(tile.locator('img')).toHaveJSProperty('naturalHeight', 32);
+    expect(ranges.some((start) => start > 8 * 1024 * 1024)).toBe(true);
+  });
+}
+
+test.describe('Photos capture days', () => {
+  test.use({ locale: 'en-US', timezoneId: 'America/Los_Angeles' });
+
+  test('groups by capture date and selects every filtered item in a day', async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await mockWorkspace(page, baseURL);
+    const time = (value: string) => create(TimestampSchema, { seconds: BigInt(Date.parse(value) / 1000) });
+    const photo = (entryId: string, name: string, captureDate: string, modified: string) => ({
+      entry: { ...file, entryId, name, modifiedAt: time(modified) }, path: name, captureDate
+    });
+    const after = photo('later-photo', 'later.jpg', '2024-06-08', '2020-01-01T12:00:00Z');
+    const fallback = photo('fallback-photo', 'fallback.jpg', '', '2024-06-08T02:00:00Z');
+    const clip = photo('captured-movie', 'capture.mp4', '2024-06-07', '2026-03-01T12:00:00Z');
+    const captured = Array.from({ length: 60 }, (_, index) =>
+      photo(`capture-${index}`, `capture-${index}.jpg`, '2024-06-07', '2026-02-01T12:00:00Z'));
+    await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+      route.fulfill(wire(ListVectorFilesResponseSchema, { files: [...captured, clip, fallback, after] })));
+    await page.route('**/api/files/v1/**/content', (route) => route.fulfill({ status: 404 }));
+
+    await page.goto('/files/?view=photos');
+    const gallery = page.getByRole('region', { name: 'Photo gallery' });
+    const laterDay = gallery.getByRole('checkbox', { name: 'Select day June 8, 2024', exact: true });
+    const earlierDay = gallery.getByRole('checkbox', { name: 'Select day June 7, 2024', exact: true });
+    await expect(laterDay).toBeVisible();
+    await expect(earlierDay).toBeVisible();
+    expect((await laterDay.boundingBox())!.y).toBeLessThan((await earlierDay.boundingBox())!.y);
+    const firstPhoto = gallery.getByRole('button', { name: 'capture-0.jpg', exact: true });
+    await firstPhoto.press('Space');
+    await expect(earlierDay).toHaveJSProperty('indeterminate', true);
+    await laterDay.check();
+    await earlierDay.check();
+    await expect(page.getByRole('button', { name: '63 selected', exact: true })).toBeVisible();
+    await expect(earlierDay).toBeChecked();
+    await earlierDay.press('Space');
+    await expect(page.getByRole('button', { name: '1 selected', exact: true })).toBeVisible();
+    await earlierDay.press('Control+c');
+    await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'List view', exact: true }).click();
+    await gallery.getByRole('combobox', { name: 'Media type' }).selectOption('videos');
+    await expect(laterDay).toHaveCount(0);
+    await earlierDay.check();
+    await expect(gallery.getByRole('button', { name: 'capture.mp4', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('updates an open gallery when indexing finds a capture date', async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await page.clock.install();
+    await mockWorkspace(page, baseURL);
+    const entry = {
+      ...file, entryId: 'pending-photo', name: 'pending.jpg',
+      modifiedAt: create(TimestampSchema, { seconds: BigInt(Date.UTC(2026, 6, 12, 12) / 1000) })
+    };
+    let indexed = false;
+    await page.route(indexingRpc, (route) => route.fulfill(wire(GetIndexingStatusResponseSchema, {
+      totalItems: 1n, pendingItems: indexed ? 0n : 1n, completedItems: indexed ? 1n : 0n
+    })));
+    await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+      route.fulfill(wire(ListVectorFilesResponseSchema, {
+        files: [{ entry, path: entry.name, captureDate: indexed ? '2024-06-07' : '' }]
+      })));
+    await page.route('**/api/files/v1/pending-photo/content', (route) => route.fulfill({ status: 404 }));
+
+    await page.goto('/files/?view=photos');
+    const fallbackDay = page.getByRole('checkbox', { name: 'Select day July 12, 2026', exact: true });
+    await fallbackDay.check();
+    await expect(page.getByText('Indexing 0 of 1 items', { exact: true })).toBeVisible();
+    indexed = true;
+    await page.clock.runFor(2500);
+    await expect(page.getByRole('checkbox', { name: 'Select day June 7, 2024', exact: true })).toBeChecked();
+    await expect(fallbackDay).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '1 selected', exact: true })).toBeVisible();
+  });
+});
+
 test('filters automatic face groups and keeps a corrected face out of its original group', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);

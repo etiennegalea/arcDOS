@@ -5,7 +5,7 @@
   const activePollMs = 2_000;
   const idlePollMs = 30_000;
 
-  let { client }: { client: FileClient } = $props();
+  let { client, onSettled }: { client: FileClient; onSettled?: () => void } = $props();
   let snapshot = $state.raw<GetIndexingStatusResponse | null>(null);
   let unavailable = $state(false);
 
@@ -44,8 +44,12 @@
       try {
         const response = await activeClient.search.getIndexingStatus({}, rpcOptions(request.signal));
         if (stopped || request.signal.aborted) return;
+        const previous = snapshot;
         snapshot = response;
         unavailable = false;
+        if (previous && !response.scanning && !response.retrying && response.pendingItems === 0n &&
+            (previous.scanning || previous.retrying || previous.pendingItems > 0n ||
+             previous.completedItems !== response.completedItems)) onSettled?.();
       } catch {
         if (!stopped && !request.signal.aborted) unavailable = true;
       } finally {

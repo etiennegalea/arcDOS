@@ -39,8 +39,8 @@ export async function loadThumbnail(entry: Entry, load: ContentLoader, signal: A
 
 async function videoFrame(entry: Entry, type: string, load: ContentLoader, signal: AbortSignal, resolution: number) {
   const video = document.createElement('video');
-  if (!video.canPlayType(type)) return null;
-  video.preload = 'auto';
+  // Some browsers can decode the file even when canPlayType rejects its container MIME type.
+  video.preload = 'metadata';
   video.muted = true;
   video.playsInline = true;
 
@@ -64,10 +64,20 @@ async function videoFrame(entry: Entry, type: string, load: ContentLoader, signa
     try {
       await new Promise<void>((resolve, reject) => {
         const options = { once: true, signal: listeners.signal };
+        const frameReady = () => {
+          if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) resolve();
+        };
         signal.throwIfAborted();
         signal.addEventListener('abort', () => reject(signal.reason), options);
         video.addEventListener('error', () => reject(new Error('Could not decode a movie thumbnail.')), options);
-        video.addEventListener('loadeddata', () => resolve(), options);
+        const frameEvents = { signal: listeners.signal };
+        video.addEventListener('loadeddata', frameReady, frameEvents);
+        video.addEventListener('seeked', frameReady, frameEvents);
+        video.addEventListener('canplay', frameReady, frameEvents);
+        video.addEventListener('loadedmetadata', () => {
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) frameReady();
+          else if (video.duration > 0) video.currentTime = Math.min(0.1, video.duration / 2);
+        }, options);
         video.src = url;
       });
       signal.throwIfAborted();

@@ -312,6 +312,7 @@ impl search_service::SearchService for FileApi {
                         supports_image_topic: file.supports_image_topic,
                         photo_people: file.photo_people,
                         faces: file.faces.into_iter().map(photo_face).collect(),
+                        capture_date: file.capture_date,
                         ..Default::default()
                     })
                 })

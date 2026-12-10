@@ -136,7 +136,7 @@ test('streams native audio ranges through its owning page', async ({ page }) => 
   const ranges: string[] = [];
   const authorizations: string[] = [];
   const server = createServer((request, response) => {
-    const path = request.url;
+    const path = new URL(request.url ?? '/', 'http://localhost').pathname;
     if (path === '/files/') {
       response.setHeader('Content-Type', 'text/html');
       response.end('<!doctype html><title>ArcDOS media test</title>');

@@ -69,6 +69,7 @@ dependencies = [
  "base64 0.22.1",
  "buffa",
  "buffa-types",
+ "chrono",
  "connectrpc",
  "futures-util",
  "notify",

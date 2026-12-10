@@ -126,7 +126,7 @@ async fn locked_vault_filters_search_maps_photos_counts_and_metadata_writes() {
     fs::create_dir(fixture.files.join("private")).unwrap();
     fs::write(
         fixture.files.join("private/vaultneedle-private.jpg"),
-        "private",
+        jpeg_with_capture_time(),
     )
     .unwrap();
     fs::write(fixture.files.join("vaultneedle-public.jpg"), "public").unwrap();
@@ -190,7 +190,16 @@ async fn locked_vault_filters_search_maps_photos_counts_and_metadata_writes() {
         let (status, private_map) =
             rpc_with_vault(&app, VECTOR_FILES, request, None, Some(vault)).await;
         assert_eq!(status, StatusCode::OK, "{private_map}");
-        assert_eq!(private_map["files"].as_array().unwrap().len(), 2);
+        let files = private_map["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        let private = files
+            .iter()
+            .find(|file| file["entry"]["name"] == "vaultneedle-private.jpg")
+            .unwrap();
+        assert_eq!(
+            private["captureDate"].as_str(),
+            photos_only.then_some("2012-03-04")
+        );
     }
     let status = ok(
         &app,
@@ -226,6 +235,98 @@ fn tag_request(hit: &Value, tags: Value) -> Value {
         "expectedRevision": hit["entry"]["revision"],
         "tags": tags,
     })
+}
+
+fn jpeg_with_capture_time() -> Vec<u8> {
+    let mut exif = b"Exif\0\0II*\0\x08\0\0\0".to_vec();
+    // TIFF IFD0 links to the EXIF IFD, which stores DateTimeOriginal.
+    exif.extend([1, 0, 0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+    exif.extend([1, 0, 0x03, 0x90, 2, 0, 20, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0]);
+    exif.extend(b"2012:03:04 23:59:58\0");
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+    jpeg.extend(((exif.len() + 2) as u16).to_be_bytes());
+    jpeg.extend(exif);
+    jpeg.extend([0xff, 0xd9]);
+    jpeg
+}
+
+fn movie_with_capture_time() -> Vec<u8> {
+    let mut media = Vec::new();
+    media.extend(20u32.to_be_bytes());
+    media.extend(b"ftypisom\0\0\0\0isom");
+    media.extend(116u32.to_be_bytes());
+    media.extend(b"moov");
+    media.extend(108u32.to_be_bytes());
+    media.extend(b"mvhd\0\0\0\0");
+    // ISO base media creation time uses seconds from 1904-01-01.
+    media.extend((2_082_844_800u32 + 1_577_836_800).to_be_bytes());
+    media.resize(136, 0);
+    media
+}
+
+#[tokio::test]
+async fn photo_listing_returns_current_capture_dates_from_image_and_video_metadata() {
+    let fixture = Fixture::new();
+    let image = fixture.files.join("capturefixture.jpg");
+    fs::write(&image, jpeg_with_capture_time()).unwrap();
+    fs::write(
+        fixture.files.join("capturefixture.mp4"),
+        movie_with_capture_time(),
+    )
+    .unwrap();
+    fs::write(
+        fixture.files.join("capturefixture.png"),
+        b"no capture metadata",
+    )
+    .unwrap();
+    let app = fixture.app();
+    wait_for_hits(&app, "capturefixture", 3).await;
+
+    let request = json!({"photosOnly": true, "includeVideos": true});
+    let gallery = ok(&app, VECTOR_FILES, request.clone()).await;
+    let captures: std::collections::BTreeMap<_, _> = gallery["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| (file["path"].as_str().unwrap(), file["captureDate"].as_str()))
+        .collect();
+    assert_eq!(
+        captures,
+        [
+            ("capturefixture.jpg", Some("2012-03-04")),
+            ("capturefixture.mp4", Some("2020-01-01")),
+            ("capturefixture.png", None),
+        ]
+        .into()
+    );
+    let map = ok(&app, VECTOR_FILES, json!({})).await;
+    assert!(
+        map["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|file| file.get("captureDate").is_none())
+    );
+
+    fs::write(image, b"replacement without capture metadata").unwrap();
+    let updated = ok(&app, VECTOR_FILES, request.clone()).await;
+    assert!(
+        updated["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|file| file["path"] != "capturefixture.jpg" || file.get("captureDate").is_none())
+    );
+    wait_for_hits(&app, "capturefixture", 3).await;
+    let indexed = ok(&app, VECTOR_FILES, request).await;
+    let image = indexed["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["path"] == "capturefixture.jpg")
+        .unwrap();
+    assert!(image.get("captureDate").is_none());
+    assert!(image["entry"]["modifiedAt"].is_string());
 }
 
 #[tokio::test]

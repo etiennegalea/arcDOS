@@ -148,6 +148,9 @@ message VectorFile {
   repeated string photo_people = 9;
   // Detected faces for this revision, returned only in the Photos listing.
   repeated PhotoFace faces = 10;
+  // Capture calendar date from media metadata as YYYY-MM-DD. Empty when unknown.
+  // Returned only in the Photos listing.
+  string capture_date = 11;
 }
 
 message ListVectorFilesResponse {

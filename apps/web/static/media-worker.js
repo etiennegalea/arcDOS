@@ -20,6 +20,62 @@ function failure(status) {
   return new globalThis.Response(null, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 
+function bodyFromPage(port) {
+  let settle;
+  let timer;
+  function finish() {
+    globalThis.clearTimeout(timer);
+    settle?.();
+    settle = undefined;
+  }
+  function cancel() {
+    port.postMessage('cancel');
+    port.close();
+    finish();
+  }
+
+  return new globalThis.ReadableStream({
+    start(controller) {
+      function fail() {
+        controller.error(new Error('Could not stream media from its page'));
+        cancel();
+      }
+      port.onmessageerror = fail;
+      port.onmessage = ({ data }) => {
+        if (data instanceof globalThis.Uint8Array) controller.enqueue(data);
+        else if (data === 'end') {
+          controller.close();
+          port.close();
+        } else {
+          fail();
+          return;
+        }
+        finish();
+      };
+    },
+    pull(controller) {
+      return new Promise((resolve) => {
+        settle = resolve;
+        timer = globalThis.setTimeout(() => {
+          controller.error(new Error('Timed out waiting for media from its page'));
+          cancel();
+        }, replyTimeoutMs);
+        port.postMessage('pull');
+      });
+    },
+    cancel
+  });
+}
+
+function discardBody(reply) {
+  if (reply?.body instanceof globalThis.ReadableStream) {
+    void reply.body.cancel().catch(() => undefined);
+  } else if (reply?.bodyPort instanceof globalThis.MessagePort) {
+    reply.bodyPort.postMessage('cancel');
+    reply.bodyPort.close();
+  }
+}
+
 function makeResponse(reply) {
   const status = reply?.status;
   if (status !== 200 && status !== 206 && status !== 416) {
@@ -34,13 +90,15 @@ function makeResponse(reply) {
     if (forwardedHeaders.has(name) && (status !== 416 || name === 'content-range')) headers.set(name, value);
   }
   if (status === 416) return new globalThis.Response(null, { status, headers });
-  if (!(reply.body instanceof globalThis.ReadableStream)) return failure(503);
   if (!contentTypes.test(reply.type)) {
-    void reply.body.cancel().catch(() => undefined);
+    discardBody(reply);
     return failure(503);
   }
+  const body = reply.body instanceof globalThis.ReadableStream ? reply.body
+    : reply.bodyPort instanceof globalThis.MessagePort ? bodyFromPage(reply.bodyPort) : null;
+  if (!body) return failure(503);
   headers.set('Content-Type', reply.type);
-  return new globalThis.Response(reply.body, { status, headers });
+  return new globalThis.Response(body, { status, headers });
 }
 
 async function mediaResponse(event, key) {
@@ -66,9 +124,7 @@ async function mediaResponse(event, key) {
       try {
         finish(makeResponse(data));
       } catch {
-        if (data?.body instanceof globalThis.ReadableStream) {
-          void data.body.cancel().catch(() => undefined);
-        }
+        discardBody(data);
         finish(failure(503));
       }
     };

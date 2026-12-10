@@ -81,6 +81,7 @@ pub(super) struct VectorFile {
     pub image_topic_override: Option<String>,
     pub photo_people: Vec<String>,
     pub faces: Vec<Face>,
+    pub capture_date: String,
 }
 
 pub(super) struct CopyJob {
@@ -501,7 +502,7 @@ impl Store {
             "SELECT e.id,
                     CASE WHEN s.indexed_path=e.path AND s.indexed_revision=s.revision
                          THEN s.revision END,
-                    s.content_sha256, t.topic
+                    s.content_sha256, t.topic, CASE WHEN ?3 THEN s.capture_date END
              FROM entries e LEFT JOIN search_state s ON e.id=s.entry_id
              LEFT JOIN image_topic_overrides t ON t.entry_id=e.id
              WHERE e.id>?1 AND e.area=0 AND e.path!=''
@@ -529,6 +530,7 @@ impl Store {
                 row.get::<_, Option<String>>(1)?,
                 row.get(2)?,
                 row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
             ));
         }
         let has_next = candidates.len() > PAGE_SIZE;
@@ -542,7 +544,7 @@ impl Store {
             String::new()
         };
         let mut files = Vec::new();
-        for (id, indexed_revision, content_hash, override_topic) in candidates {
+        for (id, indexed_revision, content_hash, override_topic, capture_date) in candidates {
             if let Some(entry) = self.current_search_entry(&id, None)?
                 && entry.entry.kind == Kind::File
             {
@@ -564,13 +566,15 @@ impl Store {
                 } else {
                     Vec::new()
                 };
+                let indexed = indexed_revision.as_deref() == Some(entry.revision.as_str());
                 files.push(VectorFile {
-                    indexed: indexed_revision.as_deref() == Some(entry.revision.as_str()),
+                    indexed,
                     content_hash,
                     supports_image_topic,
                     image_topic_override: override_topic.filter(|_| supports_image_topic),
                     photo_people,
                     faces,
+                    capture_date: capture_date.filter(|_| indexed).unwrap_or_default(),
                     hit: self.search_hit(entry)?,
                 });
             }

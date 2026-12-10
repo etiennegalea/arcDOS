@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use super::{
-    Error, Result,
+    Error, Result, capture_date,
     catalog::{Area, Location, VISIBLE_ENTRY},
     extract_client::{self, ExtractClient, Passage},
     store::revision,
@@ -140,6 +140,23 @@ PRAGMA user_version=9;
 COMMIT;
 ";
 
+pub(super) fn migrate_capture_dates(conn: &Connection) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "ALTER TABLE search_state ADD COLUMN capture_date TEXT;
+         PRAGMA user_version=12;",
+    )?;
+    tx.execute(
+        "INSERT INTO index_jobs (entry_id)
+         SELECT e.id FROM entries e JOIN search_state s ON s.entry_id=e.id
+         WHERE e.area=0 AND s.entry_kind=1 AND s.extension IN (SELECT value FROM json_each(?1))
+         ON CONFLICT(entry_id) DO NOTHING",
+        [serde_json::to_string(capture_date::EXTENSIONS)?],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct SearchFilter {
     pub folder_prefix: String,
@@ -206,6 +223,7 @@ pub(super) struct Document {
     content_hash: Option<[u8; 32]>,
     passages: Vec<Passage>,
     extraction_version: Option<&'static str>,
+    capture_date: Option<String>,
     pub retry: bool,
 }
 
@@ -225,6 +243,7 @@ impl Document {
         let mut content_hash = None;
         let mut passages = Vec::new();
         let mut extraction_version = None;
+        let mut capture_date = None;
         let mut retry = false;
         let kind = match before.kind {
             Kind::Directory => "folder directory",
@@ -252,6 +271,23 @@ impl Document {
                                 } else {
                                     text.nfc().collect()
                                 };
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                } else if let Some(media_extension) = capture_date::EXTENSIONS
+                    .iter()
+                    .find(|media_extension| extension.eq_ignore_ascii_case(media_extension))
+                {
+                    match root.open_file(&job.path) {
+                        Ok(mut file) => {
+                            if Entry::from_file(&file)? != before {
+                                return Ok(None);
+                            }
+                            capture_date = capture_date::capture_date(&mut file, media_extension);
+                            if Entry::from_file(&file)? != before {
+                                return Ok(None);
                             }
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
@@ -328,6 +364,7 @@ impl Document {
             content_hash,
             passages,
             extraction_version,
+            capture_date,
             retry,
         }))
     }
@@ -417,6 +454,13 @@ pub(super) fn observe(
         ],
     )?;
     if same_revision {
+        // A catalog upgraded from before extension tracking gets its extension on observation.
+        if capture_date::EXTENSIONS.contains(&extension.as_str()) {
+            conn.execute(
+                "INSERT INTO index_jobs (entry_id) VALUES (?1) ON CONFLICT(entry_id) DO NOTHING",
+                [id],
+            )?;
+        }
         return Ok(false);
     }
     conn.execute(
@@ -487,7 +531,7 @@ pub(super) fn write_batch(conn: &Connection, documents: &[(Job, Document)]) -> R
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
         let mut mark_indexed = tx.prepare_cached(
-            "UPDATE search_state SET indexed_revision=?2, indexed_path=?3, content_sha256=?4, extraction_version=?5
+            "UPDATE search_state SET indexed_revision=?2, indexed_path=?3, content_sha256=?4, extraction_version=?5, capture_date=?6
              WHERE document_id=?1",
         )?;
         let mut remove_job = tx.prepare_cached("DELETE FROM index_jobs WHERE entry_id=?1")?;
@@ -530,7 +574,8 @@ pub(super) fn write_batch(conn: &Connection, documents: &[(Job, Document)]) -> R
                 job.revision,
                 job.path,
                 document.content_hash.as_ref().map(|hash| hash.as_slice()),
-                document.extraction_version
+                document.extraction_version,
+                document.capture_date,
             ])?;
             remove_passages.execute([rowid])?;
             for (ordinal, passage) in document.passages.iter().enumerate() {
@@ -834,7 +879,8 @@ pub(super) fn rebuild(conn: &Connection) -> Result<()> {
         "BEGIN IMMEDIATE;
          DELETE FROM file_search;
          DELETE FROM extracted_passages;
-         UPDATE search_state SET indexed_revision=NULL, indexed_path=NULL, content_sha256=NULL, extraction_version=NULL;
+         UPDATE search_state SET indexed_revision=NULL, indexed_path=NULL, content_sha256=NULL,
+             extraction_version=NULL, capture_date=NULL;
          INSERT INTO index_jobs (entry_id) SELECT id FROM entries WHERE area=0 AND path<>''
          ON CONFLICT(entry_id) DO UPDATE SET ready_at=0, attempts=0;
          COMMIT;",

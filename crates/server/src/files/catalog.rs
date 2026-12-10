@@ -204,7 +204,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 11 {
+        if version > 12 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -278,6 +278,9 @@ impl Catalog {
                  PRAGMA user_version=11;
                  COMMIT;",
             )?;
+        }
+        if version < 12 {
+            index::migrate_capture_dates(&conn)?;
         }
         Ok(Self(conn))
     }
@@ -1167,7 +1170,57 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            11
+            12
+        );
+    }
+
+    #[test]
+    fn capture_date_migration_requeues_existing_media_and_leaves_existing_content() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = directory.path().join("metadata.db");
+        let catalog = Catalog::open(&db).unwrap();
+        catalog
+            .connection()
+            .execute_batch(
+                "ALTER TABLE search_state DROP COLUMN capture_date;
+                 PRAGMA user_version=11;
+                 INSERT INTO entries (id, area, path, identity) VALUES
+                     ('existing-image', 0, 'old.jpg', '{}'),
+                     ('existing-video', 0, 'old.mp4', '{}'),
+                     ('existing-text', 0, 'old.txt', '{}'),
+                     ('trashed-video', 1, 'trashed.mp4', '{}');
+                 INSERT INTO search_state (
+                     entry_id, revision, indexed_revision, indexed_path, entry_kind, extension
+                 ) VALUES
+                     ('existing-image', 'rev', 'rev', 'old.jpg', 1, 'jpg'),
+                     ('existing-video', 'rev', 'rev', 'old.mp4', 1, 'mp4'),
+                     ('existing-text', 'rev', 'rev', 'old.txt', 1, 'txt'),
+                     ('trashed-video', 'rev', 'rev', 'trashed.mp4', 1, 'mp4');
+                 INSERT INTO file_search (rowid, name, path, tags, content, metadata)
+                     SELECT document_id, 'old.txt', 'old.txt', '', 'fixtureword', 'file txt'
+                     FROM search_state WHERE entry_id='existing-text';",
+            )
+            .unwrap();
+        drop(catalog);
+
+        let catalog = Catalog::open(&db).unwrap();
+        let conn = catalog.connection();
+        let jobs = index::jobs(conn, 10).unwrap();
+        assert_eq!(
+            jobs.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(),
+            ["existing-image", "existing-video"]
+        );
+        assert_eq!(
+            index::candidates(
+                conn,
+                "fixtureword",
+                &index::SearchFilter::default(),
+                1,
+                true
+            )
+            .unwrap()[0]
+                .id,
+            "existing-text"
         );
     }
 

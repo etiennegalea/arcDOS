@@ -3844,6 +3844,11 @@ pub struct VectorFileView<'a> {
     ///
     /// Field 10: `faces`
     pub faces: ::buffa::RepeatedView<'a, super::super::__buffa::view::PhotoFaceView<'a>>,
+    /// Capture calendar date from media metadata as YYYY-MM-DD. Empty when unknown.
+    /// Returned only in the Photos listing.
+    ///
+    /// Field 11: `capture_date`
+    pub capture_date: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for VectorFileView<'a> {
@@ -3953,6 +3958,13 @@ impl<'a> ::buffa::MessageView<'a> for VectorFileView<'a> {
                 )?;
                 view.supports_image_topic = ::buffa::types::decode_bool(&mut cur)?;
             }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.capture_date = ::buffa::types::borrow_str(&mut cur)?;
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -4045,6 +4057,7 @@ impl<'a> ::buffa::MessageView<'a> for VectorFileView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            capture_date: self.capture_date.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -4104,6 +4117,9 @@ impl<'a> ::buffa::ViewEncode<'a> for VectorFileView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if !self.capture_date.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.capture_date) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4160,6 +4176,9 @@ impl<'a> ::buffa::ViewEncode<'a> for VectorFileView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if !self.capture_date.is_empty() {
+            ::buffa::types::put_string_field(11u32, &self.capture_date, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -4214,6 +4233,9 @@ impl<'__a> ::serde::Serialize for VectorFileView<'__a> {
         }
         if !self.faces.is_empty() {
             __map.serialize_entry("faces", &*self.faces)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.capture_date) {
+            __map.serialize_entry("captureDate", self.capture_date)?;
         }
         __map.end()
     }
@@ -4379,6 +4401,14 @@ impl VectorFileOwnedView {
         &self,
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::PhotoFaceView<'_>> {
         &self.0.reborrow().faces
+    }
+    /// Capture calendar date from media metadata as YYYY-MM-DD. Empty when unknown.
+    /// Returned only in the Photos listing.
+    ///
+    /// Field 11: `capture_date`
+    #[must_use]
+    pub fn capture_date(&self) -> &'_ str {
+        self.0.reborrow().capture_date
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<VectorFileView<'static>>>

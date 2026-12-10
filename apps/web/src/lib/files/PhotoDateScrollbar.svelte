@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { formatPhotoDate } from './photo-layout';
+
   let { viewport, markers, scrollTop, viewportHeight, contentHeight }: {
     viewport: HTMLDivElement | undefined;
     markers: readonly { date: Date | null; offset: number }[];
@@ -7,9 +9,8 @@
     contentHeight: number;
   } = $props();
 
-  const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' });
-  const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'short' });
-  const yearFormat = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' });
+  const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
+  const yearFormat = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
   const minimumThumb = 32;
   const labelSpacing = 24;
   let track = $state<HTMLDivElement>();
@@ -32,8 +33,7 @@
       if (markers[middle].offset <= scrollTop) first = middle;
       else afterLast = middle;
     }
-    const date = markers[first].date;
-    return date ? dayFormat.format(date) : 'Date unknown';
+    return formatPhotoDate(markers[first].date);
   });
   const milestones = $derived.by(() => {
     if (!active) return [];
@@ -42,8 +42,8 @@
     let previous: Date | null = null;
     for (const { date, offset } of markers) {
       if (!date) continue;
-      const year = !previous || previous.getFullYear() !== date.getFullYear();
-      const changed = year || previous?.getMonth() !== date.getMonth();
+      const year = !previous || previous.getUTCFullYear() !== date.getUTCFullYear();
+      const changed = year || previous?.getUTCMonth() !== date.getUTCMonth();
       previous = date;
       if (!changed) continue;
       const top = thumbHeight / 2 + Math.min(offset / maxScroll, 1) * thumbTravel;
