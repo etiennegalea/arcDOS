@@ -1,5 +1,19 @@
+<script module lang="ts">
+  import type { Snippet } from 'svelte';
+
+  export type PhotoGalleryView = {
+    controls: Snippet;
+    gallery: Snippet<[Snippet]>;
+    preview: Snippet;
+    footer: Snippet<[number]>;
+    key: string;
+    pending: boolean;
+    canSelectDays: boolean;
+  };
+</script>
+
 <script lang="ts">
-  import { onDestroy, untrack, type Snippet } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { PhotoFace, VectorFile } from '../gen/arcdos/search/v1/search_pb';
@@ -19,7 +33,7 @@
     onClose: () => void;
     onDownload: (entry: Entry) => void;
     onOpenFolder: () => void;
-    children: Snippet<[Snippet<[Snippet]>, Snippet, string, boolean]>;
+    children: Snippet<[PhotoGalleryView]>;
   } = $props();
 
   const imageExtensions = searchableFileTypes.find((type) => type.id === 'images')!.extensions;
@@ -29,7 +43,6 @@
   const noSelection = new Set<string>();
 
   let field: HTMLInputElement;
-  let photoFilters: ReturnType<typeof MobileOptions>;
   let photos = $state.raw<Photo[]>([]);
   let pending = $state(true);
   let loadError = $state('');
@@ -76,7 +89,7 @@
     }).map(({ entry, date }) => ({ entry, date }));
   });
   const mediaCount = $derived(filtered.some(({ entry }) => videoExtensions.includes(extension(entry.name))) ? 'media item' : 'photo');
-  const resetKey = $derived(JSON.stringify([query, category, person, faceGroup, format, mediaType, refreshCount]));
+  const resetKey = $derived(JSON.stringify([query, category, person, faceGroup, format, mediaType, includeVisual, refreshCount]));
 
   $effect(() => { items = filtered; });
   $effect(() => { void previewEntry?.entryId; untrack(resetPreview); });
@@ -116,10 +129,7 @@
   }
 
   export function refresh() { refreshCount += 1; }
-  export function focusSearch() {
-    photoFilters?.show();
-    field?.focus();
-  }
+  export function focusSearch() { field?.focus(); }
 
   $effect(() => {
     void refreshCount;
@@ -289,14 +299,15 @@
   });
 </script>
 
-{#snippet gallery(canvas: Snippet)}
-<section class="gallery" aria-label="Photo gallery">
-  <MobileOptions id="drive-photo-filters" label="Photo filters" showTrigger={false} bind:this={photoFilters}>
-  <div class="controls">
+{#snippet controls()}
     <label class="photo-search">
       <Icon name="search" size={17} />
-      <input type="search" bind:this={field} bind:value={query} maxlength="256" aria-label="Search photos" placeholder="Search photos" />
+      <input type="search" bind:this={field} bind:value={query} maxlength="256" aria-label="Search photos" placeholder="Search" />
     </label>
+    <button class="drive-semantic-toggle photo-match" type="button" aria-label="Match image content" title="Match image content"
+      aria-pressed={includeVisual} onclick={() => { includeVisual = !includeVisual; }}><Icon name="sparkles" size={18} /></button>
+  <MobileOptions label="Photo filters" always active={Boolean(category || person || faceGroup || format || mediaType)}>
+  <div class="controls">
     <label class="filter">
       Category
       <select bind:value={category}>
@@ -339,13 +350,19 @@
         <option value="videos">Videos</option>
       </select>
     </label>
-    <label class="photo-match"><input type="checkbox" bind:checked={includeVisual} /> Match image content</label>
   </div>
   </MobileOptions>
-  <div class="gallery-status">
-    <span role="status">{pending ? 'Discovering photos…' : searching ? 'Searching photos…' : `${filtered.length.toLocaleString()} ${mediaCount}${filtered.length === 1 ? '' : 's'}`}</span>
+{/snippet}
+
+{#snippet footer(selected: number)}
+  <div class="drive-footer-details photo-footer">
     {#if searchError}<span role="status">Content search is unavailable. Showing metadata matches.</span>{/if}
+    <span role="status">{pending ? 'Discovering photos…' : searching ? 'Searching photos…' : `${filtered.length.toLocaleString()} ${mediaCount}${filtered.length === 1 ? '' : 's'}${selected ? ` (${selected} selected)` : ''}`}</span>
   </div>
+{/snippet}
+
+{#snippet gallery(canvas: Snippet)}
+<section class="gallery" aria-label="Photo gallery" aria-busy={pending}>
   {#if loadError}
     <p class="gallery-error" role="alert">{loadError} <button type="button" onclick={refresh}>Try again</button></p>
   {/if}
@@ -406,22 +423,35 @@
 {/if}
 {/snippet}
 
-{@render children(gallery, mediaPreview, resetKey, !pending && !loadError)}
+{@render children({ controls, gallery, preview: mediaPreview, footer, key: resetKey, pending, canSelectDays: !pending && !loadError })}
 
 <style>
   .gallery { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-  .controls { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; margin-bottom: .65rem; }
-  .photo-search { display: flex; min-width: min(12rem, 100%); flex: 1 1 12rem; align-items: center; gap: .4rem; border: 1px solid var(--drive-border); border-radius: .45rem; padding: 0 .55rem; }
-  .photo-search input { width: 100%; padding: .5rem 0; background: transparent; border: none; }
-  .photo-search:focus-within { outline: 1px solid var(--drive-accent); }
+  .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; align-items: end; }
+  .photo-search {
+    box-sizing: border-box;
+    display: flex;
+    min-width: 0;
+    min-height: 2.5rem;
+    flex: 1;
+    align-items: center;
+    gap: .4rem;
+    border: 1px solid var(--drive-border);
+    border-radius: .48rem;
+    padding: 0 .55rem;
+    background: var(--drive-bg);
+    color: var(--drive-muted);
+  }
+  .photo-search :global(svg) { flex: none; }
+  .photo-search input { width: 100%; min-width: 0; padding: .4rem 0; background: transparent; border: none; }
+  .photo-search:focus-within { outline: 2px solid var(--drive-accent); outline-offset: 1px; }
   .photo-search input:focus { outline: none; }
   .filter { display: grid; min-width: 0; gap: .2rem; color: var(--drive-muted); font-size: .75rem; }
   input, select, textarea, button { color: var(--drive-text); font: inherit; }
   select, textarea, .photo-actions button, .gallery-error button { background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; padding: .42rem .5rem; }
-  select { max-width: min(100%, 12rem); }
-  .gallery-status { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; color: var(--drive-muted); font-size: .8rem; }
-  .photo-match { display: flex; align-items: center; gap: .15rem; color: var(--drive-muted); font-size: .8rem; }
-  .gallery-status { margin-bottom: .5rem; }
+  select { width: 100%; }
+  .photo-match { width: 2.5rem; height: 2.5rem; border-radius: .48rem; }
+  .photo-footer { display: grid; text-align: right; gap: .15rem; }
   .gallery-error { color: var(--drive-text); font-size: .85rem; }
   .photo-details { display: grid; gap: .35rem; padding: .45rem 1rem; color: var(--drive-muted); font-size: .83rem; }
   .photo-details p { margin: 0; overflow-wrap: anywhere; }
@@ -432,9 +462,7 @@
     background: transparent; color: #fff; pointer-events: auto; cursor: pointer; }
   .face-box.current, .face-box:focus-visible { border-color: #f5cd69; }
   .face-box span { position: absolute; top: 0; left: 0; background: #16262e; padding: .08rem .3rem; font-size: .75rem; }
-  @media (max-width: 630px) {
-    .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
-    .photo-search, .photo-match { grid-column: 1 / -1; }
-    select { width: 100%; max-width: 100%; }
+  @media (max-width: 360px) {
+    .photo-search :global(svg) { display: none; }
   }
 </style>

@@ -70,6 +70,12 @@ async function openSearch(page: Page) {
   return page.getByRole('dialog', { name: 'Search workspace' });
 }
 
+async function setPhotoFilter(page: Page, name: string, value: string) {
+  await page.getByRole('button', { name: 'Photo filters', exact: true }).click();
+  await page.getByRole('combobox', { name, exact: true }).selectOption(value);
+  await page.getByRole('button', { name: 'Close photo filters', exact: true }).click();
+}
+
 test('browses photos across folders, combines filters, and corrects people labels', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
@@ -109,16 +115,23 @@ test('browses photos across folders, combines filters, and corrects people label
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Photos' }).click();
   await expect(page).toHaveURL(/view=photos/);
   const gallery = page.getByRole('region', { name: 'Photo gallery' });
-  await expect(gallery.getByText('3 photos', { exact: true })).toBeVisible();
+  const footer = page.locator('.drive-footer');
+  await expect(footer.getByText('3 photos', { exact: true })).toBeVisible();
   expect(tokens).toEqual(['', 'cursor-1', 'cursor-2']);
-  const query = gallery.getByRole('searchbox', { name: 'Search photos' });
+  const query = page.getByRole('searchbox', { name: 'Search photos', exact: true });
+  await expect(page.locator('.drive-top').getByRole('searchbox', { name: 'Search photos', exact: true })).toBeVisible();
+  await expect(page.locator('.drive-heading')).toHaveCount(0);
+  const match = page.getByRole('button', { name: 'Match image content', exact: true });
+  await expect(match).toHaveAttribute('aria-pressed', 'true');
   await query.fill('blue water');
   await expect(gallery.getByRole('button', { name: 'second.png', exact: true })).toBeVisible();
-  await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
+  await expect(footer.getByText('1 photo', { exact: true })).toBeVisible();
   await query.clear();
-  await gallery.getByRole('combobox', { name: 'Category' }).selectOption('topic:cycling');
-  await gallery.getByRole('combobox', { name: 'People and pets' }).selectOption('maya');
-  await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
+  await match.click();
+  await expect(match).toHaveAttribute('aria-pressed', 'false');
+  await setPhotoFilter(page, 'Category', 'topic:cycling');
+  await setPhotoFilter(page, 'People and pets', 'maya');
+  await expect(footer.getByText('1 photo', { exact: true })).toBeVisible();
   await gallery.getByRole('button', { name: 'first.jpg', exact: true }).click();
   const preview = page.getByRole('dialog', { name: 'first.jpg' });
   await preview.getByRole('button', { name: 'Edit people and pets' }).click();
@@ -127,9 +140,9 @@ test('browses photos across folders, combines filters, and corrects people label
   await expect(preview.getByText('Luna', { exact: true })).toBeVisible();
   await preview.getByRole('button', { name: 'Close preview' }).click();
   await expect(gallery.getByText('No photos match these filters.')).toBeVisible();
-  await gallery.getByRole('combobox', { name: 'People and pets' }).selectOption('luna');
-  await gallery.getByRole('combobox', { name: 'Format' }).selectOption('jpg');
-  await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
+  await setPhotoFilter(page, 'People and pets', 'luna');
+  await setPhotoFilter(page, 'Format', 'jpg');
+  await expect(footer.getByText(/^1 photo/)).toBeVisible();
   await expect(gallery.getByRole('button', { name: 'first.jpg', exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 320, height: 720 });
@@ -142,12 +155,56 @@ test('browses photos across folders, combines filters, and corrects people label
   await expect(nav).toBeHidden();
   await menu.click();
   await nav.getByRole('button', { name: 'Photos', exact: true }).click();
-  await expect(gallery.getByRole('searchbox', { name: 'Search photos' })).toBeHidden();
-  await page.getByRole('button', { name: 'Search and filter photos', exact: true }).click();
-  await expect(gallery.getByRole('searchbox', { name: 'Search photos' })).toBeFocused();
-  await expect(gallery.getByRole('combobox', { name: 'Media type' })).toBeVisible();
-  await gallery.getByRole('button', { name: 'Close photo filters' }).click();
-  await expect(gallery.getByRole('searchbox', { name: 'Search photos' })).toBeHidden();
+  await expect(query).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await expect(query).toBeFocused();
+  await page.getByRole('button', { name: 'Photo filters', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Media type', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Close photo filters', exact: true }).click();
+  await expect(query).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test('reserves photo tiles during loading and outlines an unlocked vault thumbnail', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const png = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
+  const shared = { ...file, entryId: 'placeholder-shared', name: 'shared.png', sizeBytes: BigInt(png.length) };
+  const vaulted = { ...shared, entryId: 'placeholder-vaulted', name: 'vaulted.png', hidden: true };
+  const listing = Promise.withResolvers<void>();
+  const images = Promise.withResolvers<void>();
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', async (route) => {
+    await listing.promise;
+    await route.fulfill(wire(ListVectorFilesResponseSchema, {
+      files: [shared, vaulted].map((entry) => ({ entry, path: entry.name }))
+    }));
+  });
+  await page.route('**/api/files/v1/placeholder-*/content', async (route) => {
+    await images.promise;
+    await route.fulfill({ contentType: 'image/png', body: png });
+  });
+
+  try {
+    await page.goto('/files/?view=photos');
+    const gallery = page.getByRole('region', { name: 'Photo gallery' });
+    await expect(gallery.locator('.photo-loading-grid span').first()).toBeVisible();
+    listing.resolve();
+    const vaultedTile = gallery.getByRole('button', { name: vaulted.name, exact: true });
+    const sharedTile = gallery.getByRole('button', { name: shared.name, exact: true });
+    await expect(vaultedTile.locator('.photo-tile-placeholder')).toBeVisible();
+    await expect(sharedTile.locator('.photo-tile-placeholder')).toBeVisible();
+    await expect(gallery.locator('.photo-loading-grid')).toHaveCount(0);
+    images.resolve();
+    await expect(vaultedTile.locator('.vault-thumbnail img')).toHaveJSProperty('naturalWidth', 32);
+    await expect(sharedTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+    await expect(sharedTile.locator('.vault-thumbnail')).toHaveCount(0);
+    const gradient = await vaultedTile.locator('.vault-thumbnail')
+      .evaluate((thumbnail) => getComputedStyle(thumbnail, '::after').borderImageSource);
+    expect(gradient).toContain('linear-gradient');
+  } finally {
+    listing.resolve();
+    images.resolve();
+  }
 });
 
 test('lays out Photos by day at their original ratios and reveals dates while using the scrollbar', async ({ page, baseURL }) => {
@@ -185,6 +242,10 @@ test('lays out Photos by day at their original ratios and reveals dates while us
   await expect(video.locator('img')).toHaveJSProperty('naturalWidth', 32);
   await expect(video.locator('.entry-play')).toBeVisible();
   await expect(gallery.getByText('picture-0.png', { exact: true })).toHaveCount(0);
+  await expect.poll(async () => {
+    const bounds = await newest.boundingBox();
+    return bounds ? bounds.width / bounds.height : 0;
+  }).toBeCloseTo(2, 1);
   const pictureBounds = (await newest.boundingBox())!;
   const videoBounds = (await video.boundingBox())!;
   const secondBounds = (await nextDay.boundingBox())!;
@@ -227,7 +288,7 @@ async function mockLargeGalleryMovie(page: Page) {
   };
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
     route.fulfill(wire(ListVectorFilesResponseSchema, { files: [{ entry, path: entry.name }] })));
-  const ranges: number[] = [];
+  const ranges: { start: number; end: number }[] = [];
   await page.route('**/api/files/v1/large-gallery-movie/content', (route) => {
     const range = /^bytes=(\d*)-(\d*)$/.exec(route.request().headers().range ?? '');
     const type = 'video/quicktime';
@@ -238,7 +299,7 @@ async function mockLargeGalleryMovie(page: Page) {
     if (start > end) {
       return route.fulfill({ status: 416, headers: { ...headers, 'Content-Range': `bytes */${movie.length}` } });
     }
-    ranges.push(start);
+    ranges.push({ start, end });
     return route.fulfill({
       status: 206, contentType: type, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${movie.length}` },
       body: movie.subarray(start, end + 1)
@@ -271,7 +332,8 @@ for (const transferStreams of [true, false]) {
     const tile = gallery.getByRole('button', { name: entry.name, exact: true });
     await expect(tile.locator('img')).toHaveJSProperty('naturalWidth', 48, { timeout: 12_000 });
     await expect(tile.locator('img')).toHaveJSProperty('naturalHeight', 32);
-    expect(ranges.some((start) => start > 8 * 1024 * 1024)).toBe(true);
+    expect(ranges.some(({ start }) => start > 8 * 1024 * 1024)).toBe(true);
+    expect(ranges.reduce((total, { start, end }) => total + end - start + 1, 0)).toBeLessThan(4 * 1024 * 1024);
   });
 }
 
@@ -307,6 +369,7 @@ test.describe('Photos capture days', () => {
     await laterDay.check();
     await earlierDay.check();
     await expect(page.getByRole('button', { name: '63 selected', exact: true })).toBeVisible();
+    await expect(page.locator('.drive-footer')).toContainText('63 media items (63 selected)');
     await expect(earlierDay).toBeChecked();
     await earlierDay.press('Space');
     await expect(page.getByRole('button', { name: '1 selected', exact: true })).toBeVisible();
@@ -314,7 +377,7 @@ test.describe('Photos capture days', () => {
     await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: 'List view', exact: true }).click();
-    await gallery.getByRole('combobox', { name: 'Media type' }).selectOption('videos');
+    await setPhotoFilter(page, 'Media type', 'videos');
     await expect(laterDay).toHaveCount(0);
     await earlierDay.check();
     await expect(gallery.getByRole('button', { name: 'capture.mp4', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -377,9 +440,9 @@ test('filters automatic face groups and keeps a corrected face out of its origin
   });
   await page.goto('/files/?view=photos');
   const gallery = page.getByRole('region', { name: 'Photo gallery' });
-  const filter = gallery.getByRole('combobox', { name: 'Face group' });
-  await filter.selectOption('group-a');
-  await expect(gallery.getByText('2 photos', { exact: true })).toBeVisible();
+  const filter = page.getByRole('combobox', { name: 'Face group' });
+  await setPhotoFilter(page, 'Face group', 'group-a');
+  await expect(page.locator('.drive-footer').getByText('2 photos', { exact: true })).toBeVisible();
   await gallery.getByRole('button', { name: 'first.jpg', exact: true }).click();
   const preview = page.getByRole('dialog', { name: 'first.jpg' });
   const correction = preview.getByRole('form', { name: 'Face corrections' });
@@ -390,8 +453,9 @@ test('filters automatic face groups and keeps a corrected face out of its origin
   await correction.getByRole('button', { name: 'Save face correction' }).click();
   await expect(correction.getByRole('textbox', { name: 'Group name' })).toHaveValue('');
   await preview.getByRole('button', { name: 'Close preview' }).click();
-  await expect(gallery.getByText('1 photo', { exact: true })).toBeVisible();
+  await expect(page.locator('.drive-footer').getByText(/^1 photo/)).toBeVisible();
   await expect(gallery.getByRole('button', { name: 'second.jpg', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Photo filters', exact: true }).click();
   await expect(filter.getByRole('option', { name: 'Maya (1)' })).toHaveCount(1);
 });
 
@@ -434,7 +498,7 @@ test('manages media with the shared file controls in Photos', async ({ page, bas
   await page.goto('/files/?view=photos');
   const gallery = page.getByRole('region', { name: 'Photo gallery' });
   await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
-  await gallery.getByLabel('Media type').selectOption('videos');
+  await setPhotoFilter(page, 'Media type', 'videos');
   await expect(gallery.getByRole('button', { name: picture.name, exact: true })).toHaveCount(0);
   const video = gallery.getByRole('button', { name: 'clip.webm', exact: true });
   await expect(video.locator('img')).toHaveJSProperty('naturalWidth', 32);

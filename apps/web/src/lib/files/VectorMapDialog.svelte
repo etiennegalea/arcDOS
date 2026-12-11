@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import { VectorSpace, type ImageNeighbor, type VectorFile } from '../gen/arcdos/search/v1/search_pb';
@@ -12,8 +12,9 @@
   import type { IndexedPoint } from './vector-connections.worker';
   import { colorGroup, colorModes, groupColor, layoutFiles, projectedConnections, projectedNeighbors, spaceLabel, supportsImageTopic, type ColorMode, type Connection, type Point } from './vector-map';
 
-  let { client, onClose, onOpen, onTopicsChanged }: {
+  let { client, vaultUnlocked, onClose, onOpen, onTopicsChanged }: {
     client: FileClient;
+    vaultUnlocked: boolean;
     onClose: () => void;
     onOpen: (entry: Entry) => void;
     onTopicsChanged?: () => void;
@@ -33,6 +34,7 @@
   let colorMode = $state<ColorMode>('extension');
   let showConnections = $state(true);
   let showThumbnails = $state(true);
+  let vaultOnly = $state(false);
   let compact = $state(false);
   let autoRotate = $state(true);
   let bodyWidth = $state(0);
@@ -61,7 +63,10 @@
 
   const topicMode = $derived(view === 'topics');
   const pointColor = $derived(topicMode ? 'topic' : colorMode);
-  const points = $derived(layoutFiles(files, topicMode));
+  const mapFiles = $derived(vaultUnlocked
+    ? vaultOnly ? files.filter((file) => file.entry?.hidden) : files
+    : files.filter((file) => !file.entry?.hidden));
+  const points = $derived(layoutFiles(mapFiles, topicMode));
   const sortedPoints = $derived([...points].sort((a, b) => pathOrder.compare(a.file.path, b.file.path)));
   const embedded = $derived(points.reduce((count, point) => count + Number(Boolean(point.space)), 0));
   const term = $derived(query.trim().toLowerCase());
@@ -209,6 +214,16 @@
     if (!savingTopic) topicTargets = [];
   }
 
+  async function toggleVaultOnly() {
+    vaultOnly = !vaultOnly;
+    changeView();
+    topicNotice = '';
+    if (!selected) selectedId = '';
+    await tick();
+    if (selected) plot?.focus(selected);
+    else plot?.reset();
+  }
+
   function toggleBatch(id: string) {
     if (batchIds.includes(id)) batchIds = batchIds.filter((selected) => selected !== id);
     else if (batchIds.length < topicBatchLimit) batchIds = [...batchIds, id];
@@ -306,6 +321,11 @@
       {#if compact}{@render mapFilter()}{/if}
       </MobileOptions>
       <div class="map-controls" role="group" aria-label="Map controls">
+        {#if vaultUnlocked}
+          <button class="icon-button vault-filter" type="button" aria-label="Vaulted items only"
+            title="Vaulted items only" aria-pressed={vaultOnly} disabled={savingTopic}
+            onclick={toggleVaultOnly}><Icon name="lock" size={17} /></button>
+        {/if}
         <button class="icon-button" type="button" aria-label="Connections" aria-pressed={showConnections}
           aria-busy={calculating} disabled={!plotReady || !visible.length}
           title={topicMode ? 'Connections · Link images with the same primary topic' : 'Connections · Show text links and visual matches for the selected image'}
@@ -333,7 +353,9 @@
         {:else if error}
           <div class="canvas-message" role="alert"><p>{error}</p><button type="button" onclick={() => { attempt += 1; }}>Try again</button></div>
         {:else if !points.length}
-          <p class="canvas-message" role="status">{topicMode ? 'No supported images yet.' : 'No files have been discovered in this workspace yet.'}</p>
+          <p class="canvas-message" role="status">{vaultUnlocked && vaultOnly
+            ? topicMode ? 'No vaulted images yet.' : 'No vaulted files yet.'
+            : topicMode ? 'No supported images yet.' : 'No files have been discovered in this workspace yet.'}</p>
         {:else if !visible.length}
           <p class="canvas-message" role="status">No files match these filters.</p>
         {:else if plotStatus === 'unavailable'}
@@ -483,6 +505,7 @@
   .icon-button { flex: none; width: 2rem; padding: 0; }
   button:hover:enabled { background: var(--drive-hover); }
   button[aria-pressed='true'] { border-color: var(--drive-accent); background: var(--drive-selected); }
+  .vault-filter[aria-pressed='true'] { border-color: var(--drive-vault-border); background: var(--drive-vault-unlocked); color: var(--drive-vault-text); }
   button:disabled { opacity: 0.5; }
   .map-body {
     --map-sidebar-track: min(var(--map-sidebar-width, clamp(15rem, 27vw, 21rem)), var(--map-sidebar-max));

@@ -15,7 +15,7 @@
   import MobileOptions from './MobileOptions.svelte';
   import PaneResize from './PaneResize.svelte';
   import { photoDays, type PhotoEntry } from './photo-layout';
-  import PhotosGallery from './PhotosGallery.svelte';
+  import PhotosGallery, { type PhotoGalleryView } from './PhotosGallery.svelte';
   import Preview from './Preview.svelte';
   import SearchDialog from './SearchDialog.svelte';
   import { loadThumbnail } from './thumbnail-frame';
@@ -779,7 +779,8 @@
       onResize={(width) => { sidebarWidth = width; }} onCommit={(width) => savePaneWidth(sidebarPreference, width)} />
 
     <main class="drive-main" aria-busy={drive.loading}>
-      <header class="drive-top">
+      {#snippet workspaceHeader(client: FileClient, photoControls?: Snippet)}
+      <header class="drive-top" class:drive-top-photos={Boolean(photoControls)}>
         <button class="drive-search-launch drive-mobile-control" type="button" aria-label="Workspace menu"
           title="Workspace menu" popovertarget="drive-sidebar"><Icon name="menu" size={20} /></button>
         <nav class="drive-crumbs" aria-label="Breadcrumb">
@@ -792,39 +793,43 @@
                 <button type="button" onclick={() => navigate('files', index ? crumb : undefined)}>{crumb.name || 'My files'}</button>
               {/if}
             {/each}
+          {:else if photoControls}
+            <h1 class="drive-photo-title" aria-current="page">{heading}</h1>
           {:else}
             <span aria-current="page">{heading}</span>
           {/if}
         </nav>
-        <button class="drive-search-launch" type="button" aria-label={compact && section === 'photos' ? 'Search and filter photos' : 'Search files'}
-          title={compact && section === 'photos' ? 'Search and filter photos' : 'Search files (Ctrl or Cmd + K)'}
-          aria-controls={compact && section === 'photos' ? 'drive-photo-filters' : undefined}
-          aria-haspopup={section === 'photos' ? undefined : 'dialog'} onclick={launchSearch}>
-          <Icon name="search" size={18} />
-        </button>
+        {#if photoControls}
+          {@render photoControls()}
+        {:else}
+          <button class="drive-search-launch" type="button" aria-label="Search files"
+            title="Search files (Ctrl or Cmd + K)" aria-haspopup="dialog" onclick={launchSearch}>
+            <Icon name="search" size={18} />
+          </button>
+        {/if}
         <button class="drive-search-launch" type="button" aria-label="File map" title="File map" aria-haspopup="dialog" onclick={openVectorMap}>
           <Icon name="network" size={18} />
         </button>
-        {#if jobs.length}
+        {#if jobs.length && !(photoControls && compact)}
           <TransferPanel {jobs} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
         {/if}
-        {#if !compact}{@render workspacePreferences(drive.client)}{/if}
+        {#if !compact}{@render workspacePreferences(client)}{/if}
       </header>
+      {/snippet}
 
-      {#snippet workspaceBody(client: FileClient, gallery?: Snippet<[Snippet]>, mediaPreview?: Snippet, galleryKey = '', canSelectDays = false)}
+      {#snippet workspaceBody(client: FileClient, photos?: PhotoGalleryView)}
+      {@render workspaceHeader(client, photos?.controls)}
       <div class="drive-body" style:--drive-preview-limit={`${previewMaximum}px`}>
       <div class="drive-content">
         {#if drive.authError}<p class="drive-gate-error" role="alert">{drive.authError}</p>{/if}
-        <div class="drive-heading">
-          <div>
-            <span class="drive-eyebrow">{section === 'files' ? 'Shared storage' : 'Workspace'}</span>
-            <h1>{heading}</h1>
-          </div>
+        {#if allowsDestination}
+          <input type="file" multiple hidden bind:this={fileInput} onchange={uploadSelected} />
+        {/if}
+        {#snippet creationControls()}
           <div class="drive-create">
             {#if allowsDestination}
-              <input type="file" multiple hidden bind:this={fileInput} onchange={uploadSelected} />
               <button class="drive-primary" type="button" disabled={!writable}
-                aria-label="Upload" title={gallery ? 'Upload to the workspace root' : 'Upload'} onclick={() => fileInput?.click()}>
+                aria-label="Upload" title={photos ? 'Upload to the workspace root' : 'Upload'} onclick={() => fileInput?.click()}>
                 <Icon name="upload" size={16} /> <span>Upload</span>
               </button>
             {/if}
@@ -832,16 +837,36 @@
               type="button" aria-label="File options" title="File options"
               popovertarget="drive-file-options"><Icon name="settings" size={19} /></button>
           </div>
-        </div>
+        {/snippet}
+        {#snippet selectionControl()}
+          <button class="drive-selection" type="button" onclick={clearSelection} title="Clear selection">{selection.length} selected <Icon name="close" size={13} /></button>
+        {/snippet}
+        {#if !photos}
+          <div class="drive-heading">
+            <div>
+              <span class="drive-eyebrow">{section === 'files' ? 'Shared storage' : 'Workspace'}</span>
+              <h1>{heading}</h1>
+            </div>
+            {@render creationControls()}
+          </div>
+        {/if}
 
         {#if section === 'trash'}
           <p class="drive-bin-notice">Items are permanently deleted after 30 days.</p>
+        {/if}
+        <div class="drive-subheader" class:drive-photo-subheader={Boolean(photos)}>
+        {#if photos && compact}
+          {#if selection.length}<div class="drive-file-actions">{@render selectionControl()}</div>{/if}
+          {@render creationControls()}
+          {#if jobs.length}
+            <TransferPanel {jobs} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
+          {/if}
         {/if}
         <MobileOptions id="drive-file-options" label="File options" showTrigger={false}>
         <div class="drive-toolbar">
           <div class="drive-file-actions" aria-label="File actions">
             {#if selection.length}
-              <button class="drive-selection" type="button" onclick={clearSelection} title="Clear selection">{selection.length} selected <Icon name="close" size={13} /></button>
+              {#if !photos || !compact}{@render selectionControl()}{/if}
               {#if section === 'trash'}
                 <button type="button" onclick={restore} disabled={operationBusy}>Restore</button>
               {:else}
@@ -861,15 +886,15 @@
                 <button type="button" disabled={operationBusy} onclick={() => stash('move')}>Cut</button>
                 <button type="button" disabled={operationBusy} onclick={() => pickDialog({ kind: 'trash', entries: selection })}>Trash</button>
               {/if}
-            {:else}
+            {:else if !photos}
               <span class="drive-loaded">{listing.length} {listing.length === 1 ? 'item' : 'items'}{drive.next ? ' loaded' : ''}</span>
             {/if}
             {#if clipboard && allowsDestination}
-              <button type="button" disabled={!writable} title={gallery ? 'Paste into the workspace root' : undefined} onclick={paste}>Paste</button>
+              <button type="button" disabled={!writable} title={photos ? 'Paste into the workspace root' : undefined} onclick={paste}>Paste</button>
             {/if}
           </div>
           <div class="drive-display">
-            {#if !gallery}
+            {#if !photos}
               <div class="drive-filter drive-folder-filter">
                 <Icon name="filter" size={15} />
                 <input type="search" bind:value={filter} aria-label="Filter files" placeholder="Filter files" />
@@ -879,8 +904,8 @@
               <span class="drive-sr-only">Sort files</span>
               <select value={viewSort} aria-label="Sort files" onchange={(event) => setSort(event.currentTarget.value as Sort)}>
                 <option value="default">{pageOptions}</option>
-                {#if gallery || section === 'recent'}<option value="name">Name A–Z</option>{/if}
-                {#if !gallery}<option value="newest">Newest first</option>{/if}
+                {#if photos || section === 'recent'}<option value="name">Name A–Z</option>{/if}
+                {#if !photos}<option value="newest">Newest first</option>{/if}
                 <option value="largest">Largest first</option>
               </select>
             </label>
@@ -889,19 +914,21 @@
               <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onclick={() => drive.setLayout('grid')}><Icon name="grid" size={17} /></button>
             </div>
             <button class="drive-icon-button" type="button" aria-label="Refresh" title="Refresh" disabled={drive.loading} onclick={refreshView}><Icon name="refresh" size={17} /></button>
+            {#if photos && !compact}{@render creationControls()}{/if}
           </div>
         </div>
         </MobileOptions>
+        </div>
 
         {#snippet canvas()}
         <div class="drive-entries">
-          {#if !gallery && drive.loading && !listing.length}
+          {#if !photos && drive.loading && !listing.length}
             <div class="drive-placeholder" role="status">Loading files…</div>
           {:else}
-            <Entries {entries} view={layout} {selected} {favorites} photoDays={gallery ? galleryDays : undefined}
-              {canSelectDays} listLabel={gallery ? 'Photos' : undefined}
-              resetKey={`${section}/${drive.location.folderId}/${viewSort}/${filter}/${galleryKey}`}
-              readOnly={!writable} hasMore={!gallery && !!drive.next && !drive.moreError} loadingMore={!gallery && drive.loadingMore}
+            <Entries {entries} view={layout} {selected} {favorites} photoDays={photos ? galleryDays : undefined}
+              canSelectDays={photos?.canSelectDays} loadingPhotos={photos?.pending} listLabel={photos ? 'Photos' : undefined}
+              resetKey={`${section}/${drive.location.folderId}/${viewSort}/${filter}/${photos?.key ?? ''}`}
+              readOnly={!writable} hasMore={!photos && !!drive.next && !drive.moreError} loadingMore={!photos && drive.loadingMore}
               autoLoad={!filter.trim()} onLoadMore={() => drive.loadMore()}
               onOpen={openCanvasEntry} onInspect={scheduleInspection}
               onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}
@@ -912,11 +939,13 @@
           {/if}
         </div>
         {/snippet}
-        {#if gallery}{@render gallery(canvas)}{:else}{@render canvas()}{/if}
+        {#if photos}{@render photos.gallery(canvas)}{:else}{@render canvas()}{/if}
 
-        <footer class="drive-footer">
+        <footer class="drive-footer" class:drive-photo-footer={Boolean(photos)}>
           <IndexingStatus {client} onSettled={() => photosGallery?.refreshMetadata()} />
-          {#if !gallery}
+          {#if photos}
+            {@render photos.footer(selection.length)}
+          {:else}
             <span class="drive-footer-details">{drive.total.toLocaleString()} {drive.total === 1n ? 'item' : 'items'}{selected.size ? ` (${selected.size} selected)` : ''}{!drive.totalKnown && drive.next ? ' loaded' : ''}</span>
           {/if}
         </footer>
@@ -929,14 +958,14 @@
         </div>
       {/if}
       </div>
-      {#if photoModal}{@render mediaPreview?.()}{/if}
+      {#if photoModal}{@render photos?.preview()}{/if}
       {/snippet}
       {#if section === 'photos'}
         {#key drive.client}
           <PhotosGallery client={drive.client} bind:items={photoEntries} bind:this={photosGallery}
             previewEntry={preview} onClose={closePreview} onDownload={download} onOpenFolder={openContainingFolder}>
-            {#snippet children(gallery, mediaPreview, galleryKey, canSelectDays)}
-              {@render workspaceBody(drive.client!, gallery, mediaPreview, galleryKey, canSelectDays)}
+            {#snippet children(photos)}
+              {@render workspaceBody(drive.client!, photos)}
             {/snippet}
           </PhotosGallery>
         {/key}
@@ -964,7 +993,7 @@
         onClose={() => { searchOpen = false; }} onOpen={openEntry} onOpenMap={openVectorMap} />
     {/if}
     {#if vectorMapOpen}
-      <VectorMapDialog client={drive.client} onClose={() => { vectorMapOpen = false; }} onOpen={openEntry}
+      <VectorMapDialog client={drive.client} {vaultUnlocked} onClose={() => { vectorMapOpen = false; }} onOpen={openEntry}
         onTopicsChanged={() => photosGallery?.refresh()} />
     {/if}
     <div class="drive-toasts">

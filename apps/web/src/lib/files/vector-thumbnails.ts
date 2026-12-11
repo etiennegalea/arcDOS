@@ -14,6 +14,7 @@ type Tile = {
   texture: CanvasTexture<HTMLCanvasElement>;
   object: Points<BufferGeometry, PointsMaterial>;
   color?: string;
+  vaulted?: boolean;
 };
 
 export function createVectorThumbnails(scene: Scene, redraw: () => void) {
@@ -28,7 +29,8 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
 
   function display(tile: Tile, point: Point) {
     const color = point.id === highlightedId ? '#e5f0ff' : groupColor(colorGroup(point.file, colorMode));
-    if (tile.color !== color) paintTile(tile, color);
+    const vaulted = point.file.entry?.hidden === true;
+    if (tile.color !== color || tile.vaulted !== vaulted) paintTile(tile, color, vaulted);
     tile.object.position.set(...point.position);
     tile.object.visible = true;
     visibleIds.add(point.id);
@@ -136,9 +138,11 @@ function makeTile(frame: HTMLCanvasElement, movie: boolean, geometry: BufferGeom
   return { frame, movie, texture, object };
 }
 
-function paintTile(tile: Tile, color: string) {
+function paintTile(tile: Tile, color: string, vaulted: boolean) {
   const { image } = tile.texture;
   const size = image.width;
+  const inset = vaulted ? 7 : 4;
+  const width = size - 2 * inset;
   const context = image.getContext('2d')!;
   context.clearRect(0, 0, size, size);
   context.save();
@@ -147,14 +151,24 @@ function paintTile(tile: Tile, color: string) {
   context.clip();
   context.fillStyle = color;
   context.fillRect(0, 0, size, size);
+  if (vaulted) {
+    context.beginPath();
+    context.roundRect(2, 2, size - 4, size - 4, 12);
+    context.clip();
+    const gradient = context.createLinearGradient(0, 0, size, size);
+    gradient.addColorStop(0, '#ffc4ea');
+    gradient.addColorStop(1, '#bba2ff');
+    context.fillStyle = gradient;
+    context.fillRect(2, 2, size - 4, size - 4);
+  }
   context.beginPath();
-  context.roundRect(4, 4, size - 8, size - 8, 10);
+  context.roundRect(inset, inset, width, width, 14 - inset);
   context.clip();
   context.fillStyle = '#111b2c';
-  context.fillRect(4, 4, size - 8, size - 8);
-  const { width, height } = tile.frame;
-  const side = Math.min(width, height);
-  context.drawImage(tile.frame, (width - side) / 2, (height - side) / 2, side, side, 4, 4, size - 8, size - 8);
+  context.fillRect(inset, inset, width, width);
+  const { width: frameWidth, height: frameHeight } = tile.frame;
+  const side = Math.min(frameWidth, frameHeight);
+  context.drawImage(tile.frame, (frameWidth - side) / 2, (frameHeight - side) / 2, side, side, inset, inset, width, width);
   if (tile.movie) {
     context.fillStyle = '#101827d9';
     context.fillRect(61, 58, 31, 34);
@@ -167,5 +181,6 @@ function paintTile(tile: Tile, color: string) {
   }
   context.restore();
   tile.color = color;
+  tile.vaulted = vaulted;
   tile.texture.needsUpdate = true;
 }
