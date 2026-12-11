@@ -11,10 +11,11 @@
   import SearchGraph from './SearchGraph.svelte';
   import { searchableFileTypes } from './file-types';
 
-  let { client, folderId, semanticEnabled = $bindable(true), allowChanges, allowVisibilityChanges, onAction, onOpen, onClose, onOpenMap }: {
+  let { client, folderId, semanticEnabled = $bindable(true), busy = $bindable(false), allowChanges, allowVisibilityChanges, onAction, onOpen, onClose, onOpenMap }: {
     client: FileClient;
     folderId: string;
     semanticEnabled?: boolean;
+    busy?: boolean;
     allowChanges: boolean;
     allowVisibilityChanges: boolean;
     onAction: (action: EntryAction, entry: Entry) => void;
@@ -57,6 +58,8 @@
   let tagError = $state('');
   let tagRequest: AbortController | undefined;
   let tagButton: HTMLButtonElement | undefined;
+
+  $effect(() => { busy = searching || saving; });
 
   const term = $derived(query.trim());
   const activeId = $derived(hoveredId || focusedId);

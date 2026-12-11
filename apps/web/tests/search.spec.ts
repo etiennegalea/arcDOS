@@ -1253,7 +1253,10 @@ test('shows indexing phases and polls less often when idle', async ({ page, base
   }
 
   const progress = page.getByRole('progressbar', { name: 'Indexing progress', includeHidden: true });
+  const logo = page.locator('.drive-sidebar .brand-mark');
+  const animationRate = () => logo.evaluate((mark) => mark.getAnimations({ subtree: true })[0]?.playbackRate);
   await expect(page.getByText('Indexing 1 of 4 items', { exact: true })).toBeVisible();
+  await expect.poll(animationRate).toBeGreaterThan(1);
   await expect(progress).toHaveAttribute('value', '25');
   await expect(progress).toHaveAttribute('max', '100');
   await expect(page.getByText('Shared filesystem', { exact: true })).toHaveCount(0);
@@ -1286,6 +1289,8 @@ test('shows indexing phases and polls less often when idle', async ({ page, base
   await page.clock.runFor(2_000);
   await expect(page.getByText('Index up to date', { exact: true })).toBeVisible();
   await expect(progress).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect.poll(animationRate).toBe(1);
 
   unavailable = true;
   const idleRequests = requests;
@@ -1574,27 +1579,36 @@ test('follows the system theme, remembers an override, and holds the colorful ri
   await expect(root).toHaveCSS('color', 'rgb(36, 48, 42)');
 });
 
-test('resizes the sidebar by pointer and keyboard and remembers the width', async ({ page, baseURL }) => {
+test('condenses the sidebar by click, keeps navigation, and remembers the layout', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/files/');
-  const handle = page.getByRole('separator', { name: 'Resize sidebar' });
-  await expect(handle).toBeVisible();
-  await expect(handle).toHaveAttribute('aria-valuenow', '212');
-  const bounds = await handle.boundingBox();
-  if (!bounds) throw new Error('Expected sidebar resize bounds.');
-  const y = bounds.y + bounds.height / 2;
-  const x = bounds.x + bounds.width / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 80, y, { steps: 4 });
-  await page.mouse.up();
-  await expect(handle).toHaveAttribute('aria-valuenow', '292');
-  await handle.press('ArrowLeft');
-  await expect(handle).toHaveAttribute('aria-valuenow', '276');
+  const sidebar = page.locator('#drive-sidebar');
+  const condense = page.getByRole('button', { name: 'Condense sidebar' });
+  const expand = page.getByRole('button', { name: 'Expand sidebar' });
+  const nav = sidebar.getByRole('navigation', { name: 'Workspace' });
+  const sidebarWidth = () => sidebar.evaluate((element) => element.getBoundingClientRect().width);
+  await expect(condense).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(sidebarWidth).toBe(212);
+  const mark = condense.locator('.brand-mark');
+  await mark.hover();
+  await expect.poll(() => mark.evaluate((element) => element.getAnimations({ subtree: true })[0]?.playbackRate)).toBeGreaterThan(1);
+  await condense.click();
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(sidebarWidth).toBe(70);
+  await expect(page.getByRole('separator', { name: 'Resize sidebar' })).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Favorites' }).click();
+  await expect(nav.getByRole('button', { name: 'Favorites' })).toHaveAttribute('aria-current', 'page');
   await page.reload();
-  await expect(handle).toHaveAttribute('aria-valuenow', '276');
+  await expect(expand).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(handle).toBeHidden();
+  await expect(expand).toBeHidden();
+  await page.getByRole('button', { name: 'Workspace menu', exact: true }).click();
+  await expect(nav.getByText('Favorites', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Close workspace menu' }).click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expand.press('Enter');
+  await expect(condense).toBeFocused();
+  await expect.poll(sidebarWidth).toBe(212);
 });

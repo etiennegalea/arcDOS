@@ -8,6 +8,7 @@
   interface Props {
     entry: Entry;
     load: ContentLoader;
+    busy?: boolean;
     modal?: boolean;
     photoFullscreen?: boolean;
     extraDetails?: Snippet;
@@ -22,7 +23,7 @@
     | { kind: 'image' | 'pdf' | 'audio' | 'video'; url: string }
     | { kind: 'loading' | 'folder' };
 
-  let { entry, load, modal = false, photoFullscreen = false, extraDetails, imageOverlay, onClose, onDownload, onOpenFolder }: Props = $props();
+  let { entry, load, busy = $bindable(false), modal = false, photoFullscreen = false, extraDetails, imageOverlay, onClose, onDownload, onOpenFolder }: Props = $props();
   let panel = $state<HTMLElement>();
   let dialog = $state<HTMLDialogElement>();
   let photoDetailsOpen = $state(false);
@@ -39,6 +40,8 @@
   const isModal = $derived(modal || photoFullscreen);
   const typeLabel = $derived(entry.kind === EntryKind.DIRECTORY ? 'Folder'
     : entry.name.includes('.') ? `${entry.name.split('.').at(-1)?.toUpperCase()} file` : 'File');
+
+  $effect(() => { busy = preview.kind === 'loading'; });
 
   function sizeLabel() {
     if (entry.kind === EntryKind.DIRECTORY) return 'Not calculated';

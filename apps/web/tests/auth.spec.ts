@@ -309,6 +309,25 @@ test('starts Keycloak sign-in via the server login route', async ({ page }) => {
   await expect(page).toHaveTitle('Synthetic Keycloak redirect');
 });
 
+test('animates the sign-in background and honors reduced motion', async ({ page }) => {
+  await page.route('**/auth/session', (route) => route.fulfill({ json: { mode: 'oidc' } }));
+  await page.goto('/files/');
+  await expect(page.getByRole('button', { name: 'Sign in with Keycloak' })).toBeVisible();
+  const canvas = page.locator('.drive-gate-lights canvas');
+  await expect(canvas).toBeVisible();
+  const readFrame = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+  const initial = await readFrame();
+  await expect.poll(readFrame).not.toBe(initial);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(page.locator('.brand-mark i').first()).toHaveCSS('animation-name', 'none');
+  const stillFrame = await readFrame();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  expect(await readFrame()).toBe(stillFrame);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect.poll(readFrame).not.toBe(stillFrame);
+  expect((await page.request.get('/arcdos.svg')).ok()).toBe(true);
+});
+
 test('sends CSRF headers for Keycloak uploads and sign-out', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   const { calls } = await mockSignedIn(page, baseURL, 'oidc');

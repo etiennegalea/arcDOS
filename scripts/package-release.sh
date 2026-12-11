@@ -86,6 +86,7 @@ def package():
         "deploy/keycloak/themes/arcdos/login/theme.properties",
         "deploy/keycloak/themes/arcdos/login/messages/messages_en.properties",
         "deploy/keycloak/themes/arcdos/login/resources/css/arcdos.css",
+        "deploy/keycloak/themes/arcdos/login/resources/js/arcdos-flow.js",
         "deploy/keycloak/.env.example",
         "deploy/workspaces.example.json",
         "docs/deployment/cloudflare-tunnel.md",

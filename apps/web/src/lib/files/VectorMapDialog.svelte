@@ -12,9 +12,10 @@
   import type { IndexedPoint } from './vector-connections.worker';
   import { colorGroup, colorModes, groupColor, layoutFiles, projectedConnections, projectedNeighbors, spaceLabel, supportsImageTopic, type ColorMode, type Connection, type Point } from './vector-map';
 
-  let { client, vaultUnlocked, onClose, onOpen, onTopicsChanged }: {
+  let { client, vaultUnlocked, busy = $bindable(false), onClose, onOpen, onTopicsChanged }: {
     client: FileClient;
     vaultUnlocked: boolean;
+    busy?: boolean;
     onClose: () => void;
     onOpen: (entry: Entry) => void;
     onTopicsChanged?: () => void;
@@ -99,6 +100,8 @@
   const calculating = $derived(showConnections && useWorker && calculated?.points !== projected);
   const sidebarMaximum = $derived(Math.min(600, Math.max(sidebarMinimum, bodyWidth - 320)));
   const plotReady = $derived(plotStatus === 'ready');
+
+  $effect(() => { busy = loading || calculating || savingTopic; });
 
   onMount(() => {
     dialog.showModal();

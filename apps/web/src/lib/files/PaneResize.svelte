@@ -1,6 +1,6 @@
 <script lang="ts">
   let { panel, width, minimum, maximum, onResize, onCommit }: {
-    panel: 'sidebar' | 'preview' | 'map-sidebar';
+    panel: 'preview' | 'map-sidebar';
     width: number;
     minimum: number;
     maximum: number;
@@ -8,7 +8,6 @@
     onCommit?: (width: number) => void;
   } = $props();
 
-  const direction = $derived(panel === 'sidebar' ? 1 : -1);
   let drag: { pointerId: number; x: number; width: number; lastWidth?: number } | undefined;
 
   function bounded(next: number) {
@@ -25,7 +24,7 @@
 
   function move(event: PointerEvent) {
     if (drag?.pointerId !== event.pointerId) return;
-    drag.lastWidth = bounded(drag.width + direction * (event.clientX - drag.x));
+    drag.lastWidth = bounded(drag.width + drag.x - event.clientX);
     onResize(drag.lastWidth);
   }
 
@@ -39,8 +38,8 @@
   function resizeByKey(event: KeyboardEvent) {
     let next: number;
     switch (event.key) {
-      case 'ArrowLeft': next = width - direction * 16; break;
-      case 'ArrowRight': next = width + direction * 16; break;
+      case 'ArrowLeft': next = width + 16; break;
+      case 'ArrowRight': next = width - 16; break;
       case 'Home': next = minimum; break;
       case 'End': next = maximum; break;
       default: return;
@@ -55,7 +54,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable separator is a keyboard-focusable window splitter.) -->
 <div role="separator" tabindex="0" aria-label={panel === 'map-sidebar' ? 'Resize map sidebar' : `Resize ${panel}`} aria-controls={`drive-${panel}`}
   aria-orientation="vertical" aria-valuemin={minimum} aria-valuemax={maximum} aria-valuenow={width}
-  class:sidebar={panel === 'sidebar'} class:preview={panel === 'preview'} class:map-sidebar={panel === 'map-sidebar'}
+  class:preview={panel === 'preview'} class:map-sidebar={panel === 'map-sidebar'}
   onpointerdown={begin} onpointermove={move} onlostpointercapture={end} onkeydown={resizeByKey}></div>
 
 <style>
@@ -67,7 +66,6 @@
     cursor: col-resize;
     touch-action: none;
   }
-  .sidebar { left: var(--drive-sidebar-track); transform: translateX(-50%); }
   .preview { right: var(--drive-preview-track); transform: translateX(50%); }
   .map-sidebar { right: var(--map-sidebar-track); transform: translateX(50%); }
   div::before {

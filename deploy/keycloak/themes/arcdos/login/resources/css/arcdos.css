@@ -29,9 +29,22 @@
 }
 
 body#keycloak-bg {
-  background: var(--arcdos-bg);
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 12% 18%, light-dark(#c1e9da99, #1b514988), transparent 49%),
+    radial-gradient(ellipse at 88% 76%, light-dark(#ded3f8bb, #382a6488), transparent 53%),
+    radial-gradient(ellipse at 26% 103%, light-dark(#f4ddcb, #462b3888), transparent 45%),
+    var(--arcdos-bg);
+  background-attachment: fixed;
   color: var(--arcdos-text);
   font-family: system-ui, sans-serif;
+}
+
+#keycloak-bg > arcdos-flow {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
 }
 
 #keycloak-bg .pf-v5-c-login {
@@ -66,7 +79,11 @@ body#keycloak-bg {
   flex: 0 0 2.35rem;
   height: 2.35rem;
   border-radius: 0.65rem;
-  background: var(--arcdos-primary) center / 1.25rem no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f6fff8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E");
+  background:
+    center / 1.35rem no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f5fffc' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E"),
+    radial-gradient(circle at 22% 18%, #42ebbb, transparent 62%),
+    radial-gradient(circle at 83% 86%, #a571fd, transparent 67%),
+    radial-gradient(circle at 12% 91%, #fca98b, transparent 48%), #101d2a;
 }
 
 #keycloak-bg .pf-v5-c-login__main {

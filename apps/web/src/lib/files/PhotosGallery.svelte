@@ -26,9 +26,10 @@
   import PhotoFaces from './PhotoFaces.svelte';
 
   type Photo = VectorFile & PhotoEntry;
-  let { client, items = $bindable<PhotoEntry[]>([]), previewEntry, onClose, onDownload, onOpenFolder, children }: {
+  let { client, items = $bindable<PhotoEntry[]>([]), busy = $bindable(false), previewEntry, onClose, onDownload, onOpenFolder, children }: {
     client: FileClient;
     items?: PhotoEntry[];
+    busy?: boolean;
     previewEntry: Entry | null;
     onClose: () => void;
     onDownload: (entry: Entry) => void;
@@ -56,6 +57,7 @@
   let includeVisual = $state(true);
   let searchError = $state(false);
   let searching = $state(false);
+  let previewBusy = $state(false);
   let visualIds = $state.raw<ReadonlySet<string>>(noSelection);
   let activeFaceId = $state('');
   let editingPeople = $state(false);
@@ -67,6 +69,7 @@
 
   const photosById = $derived(new Map(photos.map((photo) => [photo.entry.entryId, photo])));
   const active = $derived(previewEntry ? photosById.get(previewEntry.entryId) : undefined);
+  $effect(() => { busy = pending || searching || (active !== undefined && previewBusy); });
   const activeImage = $derived(active && imageExtensions.includes(extension(active.entry.name)) ? active : undefined);
   const terms = $derived(fold(query).match(/[\p{L}\p{N}]+/gu) ?? []);
   const categories = $derived(unique(photos.map((photo) => photo.imageTopic)));
@@ -375,7 +378,7 @@
 
 {#snippet mediaPreview()}
 {#if active}
-  <Preview entry={active.entry} load={client.content} photoFullscreen {onClose} {onDownload} {onOpenFolder}>
+  <Preview entry={active.entry} load={client.content} bind:busy={previewBusy} photoFullscreen {onClose} {onDownload} {onOpenFolder}>
     {#snippet imageOverlay()}
       {#each active.faces as face, index (face.faceId)}
         {#if !face.hidden}

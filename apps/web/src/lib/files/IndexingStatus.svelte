@@ -5,7 +5,9 @@
   const activePollMs = 2_000;
   const idlePollMs = 30_000;
 
-  let { client, onSettled }: { client: FileClient; onSettled?: () => void } = $props();
+  let { client, onSettled, busy = $bindable(false) }: {
+    client: FileClient; onSettled?: () => void; busy?: boolean;
+  } = $props();
   let snapshot = $state.raw<GetIndexingStatusResponse | null>(null);
   let unavailable = $state(false);
 
@@ -28,6 +30,8 @@
     if (snapshot.semanticActive) return { text: 'Updating semantic index…', active: true, value: undefined };
     return { text: 'Index up to date', active: false, value: undefined };
   });
+
+  $effect(() => { busy = snapshot !== null && display.active; });
 
   $effect(() => {
     const activeClient = client;

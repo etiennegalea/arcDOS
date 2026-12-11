@@ -7,6 +7,7 @@
   import ThemeControl from '../ThemeControl.svelte';
   import { EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
   import { fileError, requireEntry, rpcOptions, vaultChannelName, withReplacement, type FileClient } from './client';
+  import BrandMark from './BrandMark.svelte';
   import { Drive, locationFrom, viewEntries, type Section, type Sort } from './drive.svelte';
   import Entries from './Entries.svelte';
   import EntryMenu, { type CanvasMenuTarget, type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
@@ -25,13 +26,11 @@
   import WorkspaceStatus from './WorkspaceStatus.svelte';
   import WorkspaceStorage from './WorkspaceStorage.svelte';
   import WorkspaceToast from './WorkspaceToast.svelte';
-  import { createTransferQueue, type TransferCounts, type TransferJob } from './transfers';
+  import { createTransferQueue, isActiveTransfer, type TransferCounts, type TransferJob } from './transfers';
 
   const drive = new Drive();
-  const sidebarPreference = 'arcdos.sidebar-width';
+  const sidebarPreference = 'arcdos.sidebar-condensed';
   const previewPreference = 'arcdos.preview-width';
-  const minSidebarWidth = 160;
-  const maxSidebarWidth = 400;
   const minPreviewWidth = 224;
   const maxPreviewWidth = 640;
   const minFileListWidth = 240;
@@ -53,9 +52,10 @@
   let searchOpen = $state(false);
   let vectorMapOpen = $state(false);
   let entryMenu = $state.raw<EntryMenuTarget | CanvasMenuTarget>();
-  let sidebarWidth = $state<number>();
+  let sidebarCondensed = $state(false);
   let sidebarActualWidth = $state(0);
   let sidebar = $state<HTMLElement>();
+  let mobileSidebarOpen = $state(false);
   let previewWidth = $state<number>();
   let previewActualWidth = $state(0);
   let windowWidth = $state(0);
@@ -71,6 +71,12 @@
   let dialogName = $state('');
   let dialogError = $state('');
   let operationBusy = $state(false);
+  let indexingBusy = $state(false);
+  let photosBusy = $state(false);
+  let searchBusy = $state(false);
+  let mapBusy = $state(false);
+  let previewBusy = $state(false);
+  let openedFileBusy = $state(false);
   let notice = $state.raw<{ message: string; warning: boolean }>();
   let fileInput = $state<HTMLInputElement>();
   let jobs = $state.raw<readonly TransferJob[]>([]);
@@ -96,6 +102,11 @@
   const section = $derived(drive.location.section);
   const photoModal = $derived(section === 'photos' && preview !== null);
   const compact = $derived(windowWidth > 0 && windowWidth <= 630);
+  const condensed = $derived(sidebarCondensed && !compact);
+  const processing = $derived(drive.loading || drive.loadingMore || operationBusy || indexingBusy
+    || jobs.some(isActiveTransfer) || (section === 'photos' && photosBusy)
+    || (searchOpen && searchBusy) || (vectorMapOpen && mapBusy)
+    || (preview !== null && !photoModal && previewBusy) || (drive.openedFile !== null && openedFileBusy));
   const account = $derived(drive.session && 'user' in drive.session ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
     ? drive.folder?.name || activeWorkspace?.name || 'My files'
@@ -127,12 +138,12 @@
     : dialog?.kind === 'create-file' ? 'Create file'
     : dialog?.kind === 'rename' ? 'Rename item' : 'Move to trash');
   const pageOptions = $derived(section === 'photos' ? 'Newest day first' : section === 'recent' ? 'Recently opened' : 'Name A–Z');
-  const sidebarMaximum = $derived(Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Math.round(windowWidth * 0.42))));
   const previewMaximum = $derived(Math.min(maxPreviewWidth,
     Math.max(minPreviewWidth, windowWidth - sidebarActualWidth - minFileListWidth)));
 
   onMount(() => {
-    sidebarWidth = readPaneWidth(sidebarPreference, minSidebarWidth, maxSidebarWidth);
+    try { sidebarCondensed = localStorage.getItem(sidebarPreference) === 'true'; }
+    catch { /* Storage is optional for layout preferences. */ }
     previewWidth = readPaneWidth(previewPreference, minPreviewWidth, maxPreviewWidth);
     if (typeof BroadcastChannel === 'function') vaultChannel = new BroadcastChannel(vaultChannelName);
     drive.onVaultLocked = () => changeVaultAccess(false);
@@ -313,6 +324,12 @@
 
   function closeSidebar() {
     if (sidebar?.matches(':popover-open')) sidebar.hidePopover();
+  }
+
+  function toggleSidebar() {
+    sidebarCondensed = !sidebarCondensed;
+    try { localStorage.setItem(sidebarPreference, String(sidebarCondensed)); }
+    catch { /* The new layout still applies to the current page. */ }
   }
 
   function launchSearch() {
@@ -683,13 +700,14 @@
 </svelte:head>
 <svelte:window onkeydown={shortcuts} bind:innerWidth={windowWidth} />
 
-<div class="arc-workspace" style:--drive-preview-width={previewWidth === undefined ? undefined : `${previewWidth}px`}
-  style:--drive-sidebar-width={sidebarWidth === undefined ? undefined : `${sidebarWidth}px`}>
+<div class="arc-workspace" class:drive-condensed={condensed}
+  style:--drive-preview-width={previewWidth === undefined ? undefined : `${previewWidth}px`}>
   {#if !drive.client}
     <main class="drive-gate">
+      <svelte:element this={'arcdos-flow'} class="drive-gate-lights" aria-hidden="true" />
       <section class="drive-connect" aria-labelledby="connect-title">
         <div class="drive-connect-header">
-          <div class="drive-brand"><span class="drive-brand-mark"><Icon name="folder" size={22} /></span> ArcDOS</div>
+          <div class="drive-brand"><BrandMark busy={drive.checkingSession || drive.connecting} /> ArcDOS</div>
           <ThemeControl />
         </div>
         <div class="drive-connect-title">
@@ -741,42 +759,54 @@
       {/if}
     {/snippet}
     <aside class="drive-sidebar" id="drive-sidebar" popover={compact ? 'auto' : undefined}
-      bind:this={sidebar} bind:offsetWidth={sidebarActualWidth}>
+      bind:this={sidebar} bind:offsetWidth={sidebarActualWidth}
+      ontoggle={(event) => { mobileSidebarOpen = event.newState === 'open'; }}>
       <div class="drive-sidebar-heading">
-        <div class="drive-brand"><span class="drive-brand-mark"><Icon name="folder" size={21} /></span> ArcDOS</div>
-        <button class="drive-search-launch drive-mobile-control" type="button" aria-label="Close workspace menu"
-          popovertarget="drive-sidebar" popovertargetaction="hide"><Icon name="close" size={18} /></button>
+        {#if compact}
+          <div class="drive-brand"><BrandMark busy={mobileSidebarOpen && processing} /> ArcDOS</div>
+          <button class="drive-search-launch drive-mobile-control" type="button" aria-label="Close workspace menu"
+            popovertarget="drive-sidebar" popovertargetaction="hide"><Icon name="close" size={18} /></button>
+        {:else}
+          {@const toggleLabel = condensed ? 'Expand sidebar' : 'Condense sidebar'}
+          <button class="drive-brand drive-sidebar-toggle" type="button" aria-label={toggleLabel} title={toggleLabel}
+            aria-expanded={!condensed} aria-controls="drive-sidebar-details" onclick={toggleSidebar}>
+            <BrandMark busy={processing} />
+            <span class="drive-sidebar-wordmark">ArcDOS</span>
+            <span class="drive-sidebar-toggle-icon"><Icon name={condensed ? 'chevron-right' : 'chevron-left'} size={15} /></span>
+          </button>
+        {/if}
       </div>
       <span class="drive-eyebrow drive-sidebar-label">Workspace</span>
       <nav aria-label="Workspace">
         {#each sections as item (item.id)}
           <button type="button" class:drive-current={section === item.id} aria-current={section === item.id ? 'page' : undefined}
+            aria-label={item.label} title={condensed ? item.label : undefined}
             onclick={() => navigate(item.id)}>
             <Icon name={item.icon} size={17} />
             <span>{item.label}</span>
           </button>
         {/each}
       </nav>
-      <WorkspaceStorage client={drive.client} selectedId={activeWorkspace?.workspaceId}
-        onSelect={chooseWorkspace} onVaultStatus={readVaultStatus} />
-      {#if compact}<div class="drive-sidebar-controls">{@render workspacePreferences(drive.client)}</div>{/if}
-      <div class="drive-sidebar-foot">
-        {#if account}
-          <span class="drive-account" title={account.name}>{account.name}</span>
-          {#if drive.session?.mode === 'cloudflare'}<span>Cloudflare Access</span>{/if}
-        {:else}
-          <span>{drive.session?.mode === 'disabled' ? 'Authentication disabled' : 'Development session'}</span>
-        {/if}
-        <WorkspaceStatus />
-        {#if drive.session?.mode !== 'disabled'}
-          <button type="button" disabled={drive.signingOut} onclick={signOut}>
-            {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
-          </button>
-        {/if}
+      <div id="drive-sidebar-details" class="drive-sidebar-details" hidden={condensed}>
+        <WorkspaceStorage client={drive.client} selectedId={activeWorkspace?.workspaceId}
+          onSelect={chooseWorkspace} onVaultStatus={readVaultStatus} />
+        {#if compact}<div class="drive-sidebar-controls">{@render workspacePreferences(drive.client)}</div>{/if}
+        <div class="drive-sidebar-foot">
+          {#if account}
+            <span class="drive-account" title={account.name}>{account.name}</span>
+            {#if drive.session?.mode === 'cloudflare'}<span>Cloudflare Access</span>{/if}
+          {:else}
+            <span>{drive.session?.mode === 'disabled' ? 'Authentication disabled' : 'Development session'}</span>
+          {/if}
+          <WorkspaceStatus />
+          {#if drive.session?.mode !== 'disabled'}
+            <button type="button" disabled={drive.signingOut} onclick={signOut}>
+              {drive.signingOut ? 'Signing out…' : account ? 'Sign out' : 'Disconnect'}
+            </button>
+          {/if}
+        </div>
       </div>
     </aside>
-    <PaneResize panel="sidebar" width={sidebarActualWidth} minimum={minSidebarWidth} maximum={sidebarMaximum}
-      onResize={(width) => { sidebarWidth = width; }} onCommit={(width) => savePaneWidth(sidebarPreference, width)} />
 
     <main class="drive-main" aria-busy={drive.loading}>
       {#snippet workspaceHeader(client: FileClient, photoControls?: Snippet)}
@@ -942,7 +972,7 @@
         {#if photos}{@render photos.gallery(canvas)}{:else}{@render canvas()}{/if}
 
         <footer class="drive-footer" class:drive-photo-footer={Boolean(photos)}>
-          <IndexingStatus {client} onSettled={() => photosGallery?.refreshMetadata()} />
+          <IndexingStatus {client} bind:busy={indexingBusy} onSettled={() => photosGallery?.refreshMetadata()} />
           {#if photos}
             {@render photos.footer(selection.length)}
           {:else}
@@ -954,7 +984,8 @@
         <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
           onResize={(width) => { previewWidth = width; }} onCommit={(width) => savePaneWidth(previewPreference, width)} />
         <div class="drive-preview" id="drive-preview" bind:offsetWidth={previewActualWidth}>
-          <Preview entry={preview} load={client.content} onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
+          <Preview entry={preview} load={client.content} bind:busy={previewBusy}
+            onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
         </div>
       {/if}
       </div>
@@ -962,7 +993,7 @@
       {/snippet}
       {#if section === 'photos'}
         {#key drive.client}
-          <PhotosGallery client={drive.client} bind:items={photoEntries} bind:this={photosGallery}
+          <PhotosGallery client={drive.client} bind:items={photoEntries} bind:this={photosGallery} bind:busy={photosBusy}
             previewEntry={preview} onClose={closePreview} onDownload={download} onOpenFolder={openContainingFolder}>
             {#snippet children(photos)}
               {@render workspaceBody(drive.client!, photos)}
@@ -974,7 +1005,7 @@
       {/if}
     </main>
     {#if drive.openedFile}
-      <Preview entry={drive.openedFile} load={drive.client.content} modal
+      <Preview entry={drive.openedFile} load={drive.client.content} bind:busy={openedFileBusy} modal
         onClose={closeOpenedFile}
         onDownload={download} onOpenFolder={openEntry} />
     {/if}
@@ -989,11 +1020,11 @@
     {/if}
     {#if searchOpen}
       <SearchDialog client={drive.client} folderId={section === 'files' ? drive.location.folderId : ''}
-        bind:semanticEnabled allowChanges={!operationBusy} allowVisibilityChanges={vaultUnlocked} onAction={runEntryAction}
+        bind:semanticEnabled bind:busy={searchBusy} allowChanges={!operationBusy} allowVisibilityChanges={vaultUnlocked} onAction={runEntryAction}
         onClose={() => { searchOpen = false; }} onOpen={openEntry} onOpenMap={openVectorMap} />
     {/if}
     {#if vectorMapOpen}
-      <VectorMapDialog client={drive.client} {vaultUnlocked} onClose={() => { vectorMapOpen = false; }} onOpen={openEntry}
+      <VectorMapDialog client={drive.client} {vaultUnlocked} bind:busy={mapBusy} onClose={() => { vectorMapOpen = false; }} onOpen={openEntry}
         onTopicsChanged={() => photosGallery?.refresh()} />
     {/if}
     <div class="drive-toasts">

@@ -1,5 +1,5 @@
 .arc-workspace {
-  --drive-sidebar-track: clamp(160px, var(--drive-sidebar-width, 13.25rem), min(400px, 42vw));
+  --drive-sidebar-track: 13.25rem;
   --drive-vault-text: light-dark(#572674, #fae3ff);
   --drive-vault-accent: light-dark(#74378d, #f3afe9);
   --drive-vault-border: light-dark(#b288c3, #a366a5);
@@ -41,16 +41,6 @@
   font-weight: 740;
   letter-spacing: -0.04em;
 }
-.drive-brand-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 2.35rem;
-  height: 2.35rem;
-  border-radius: 0.65rem;
-  color: #f6fff8;
-  background: var(--drive-primary-bg);
-}
 .drive-eyebrow {
   color: var(--drive-muted);
   font-size: 0.69rem;
@@ -60,14 +50,22 @@
 }
 
 .drive-gate {
+  position: relative;
+  isolation: isolate;
   grid-column: 1 / -1;
   display: grid;
   justify-items: center;
-  align-content: center;
+  align-content: safe center;
   overflow: auto;
   padding: 1.5rem;
   box-sizing: border-box;
+  background:
+    radial-gradient(ellipse at 12% 18%, light-dark(#c1e9da99, #1b514988), transparent 49%),
+    radial-gradient(ellipse at 88% 76%, light-dark(#ded3f8bb, #382a6488), transparent 53%),
+    radial-gradient(ellipse at 26% 103%, light-dark(#f4ddcb, #462b3888), transparent 45%),
+    var(--drive-bg);
 }
+.drive-gate-lights { position: fixed; z-index: -1; inset: 0; pointer-events: none; }
 .drive-connect {
   box-sizing: border-box;
   width: min(100%, 27rem);
@@ -115,6 +113,32 @@
   overflow: auto;
 }
 .drive-sidebar-heading { display: flex; align-items: center; justify-content: space-between; padding-inline: 0.45rem; }
+.drive-sidebar .drive-sidebar-toggle {
+  position: relative;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0.72rem;
+  background: transparent;
+  color: var(--drive-text);
+  font-size: 1.18rem;
+  font-weight: 740;
+  text-align: start;
+}
+.drive-sidebar-toggle-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  margin-inline-start: auto;
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 0.35rem;
+  color: var(--drive-muted);
+}
+.drive-sidebar-toggle:is(:hover, :focus-visible) .drive-sidebar-toggle-icon {
+  background: var(--drive-control-hover);
+  color: var(--drive-text);
+}
 .drive-sidebar-label { margin: 1.1rem 0 0.1rem 0.55rem; }
 .drive-sidebar nav { display: grid; gap: 0.25rem; }
 .drive-sidebar nav button {
@@ -135,6 +159,21 @@
   color: var(--drive-accent-text);
   font-weight: 700;
 }
+.drive-sidebar-details:not([hidden]) { display: contents; }
+.arc-workspace.drive-condensed { --drive-sidebar-track: 4.375rem; }
+.drive-condensed .drive-sidebar { padding-inline: 0.55rem; gap: 1.15rem; overflow-x: hidden; }
+.drive-condensed .drive-sidebar-heading { padding-inline: 0; }
+.drive-condensed .drive-sidebar-toggle { justify-content: center; }
+.drive-condensed .drive-sidebar-toggle-icon {
+  position: absolute;
+  inset: auto 0 -0.3rem auto;
+  width: 1.15rem;
+  height: 1.15rem;
+  background: var(--drive-panel);
+  box-shadow: 0 0 0 2px var(--drive-sidebar);
+}
+.drive-condensed .drive-sidebar :is(.drive-sidebar-wordmark, .drive-sidebar-label, nav button > span) { display: none; }
+.drive-condensed .drive-sidebar nav button { justify-content: center; padding-inline: 0; }
 .drive-sidebar-foot {
   display: grid;
   justify-items: start;
@@ -450,7 +489,7 @@
 }
 
 @media (max-width: 820px) {
-  .arc-workspace { --drive-sidebar-track: clamp(160px, var(--drive-sidebar-width, 10.25rem), min(400px, 42vw)); }
+  .arc-workspace { --drive-sidebar-track: 11.25rem; }
 }
 @media (max-width: 630px) {
   .arc-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
