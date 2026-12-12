@@ -174,7 +174,7 @@ async fn protect(
                 .provider
                 .android_identity(token)
                 .await
-                .map(|_| None)
+                .map(|identity| (identity, None))
                 .map_err(Denial::from)
         } else {
             Err(Denial::Unauthenticated)
@@ -183,10 +183,15 @@ async fn protect(
         state
             .browser(headers, !request.method().is_safe())
             .await
-            .map(|(_, _, principal)| Some(principal))
+            .map(|(identity, _, principal)| (identity, Some(principal)))
     };
     let mut response = match verified {
-        Ok(principal) => {
+        Ok((identity, principal)) => {
+            request
+                .extensions_mut()
+                .insert(crate::workspaces::AccountKey(
+                    VaultPrincipal::new("oidc-account", &identity.subject).key,
+                ));
             if let Some(principal) = principal {
                 request.extensions_mut().insert(principal);
             }

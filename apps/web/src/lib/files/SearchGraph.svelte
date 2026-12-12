@@ -3,16 +3,16 @@
   import type { SearchHit, SearchLink } from '../gen/arcdos/search/v1/search_pb';
   import Icon from './Icon.svelte';
   import MobileOptions from './MobileOptions.svelte';
-  import type { ContentLoader } from './preview';
+  import type { FileClient } from './client';
   import VectorLegend from './VectorLegend.svelte';
   import VectorPlot, { type PlotStatus } from './VectorPlot.svelte';
   import { colorModes, layoutFiles, type ColorMode, type Connection } from './vector-map';
 
-  let { hits, links, activeId, loadContent, onHover, onOpen }: {
+  let { hits, links, activeId, thumbnailClient, onHover, onOpen }: {
     hits: SearchHit[];
     links: SearchLink[];
     activeId: string;
-    loadContent: ContentLoader;
+    thumbnailClient: FileClient;
     onHover: (id: string) => void;
     onOpen: (entry: Entry) => void;
   } = $props();
@@ -58,7 +58,7 @@
   </figcaption>
   <div class="plot">
     <VectorPlot bind:this={plot} bind:status={plotStatus} label="Interactive three-dimensional search result graph"
-      {points} {loadContent} {colorMode} {autoRotate} connections={showConnections ? connections : undefined} {activePoint} {activeNeighbors}
+      {points} {thumbnailClient} {colorMode} {autoRotate} connections={showConnections ? connections : undefined} {activePoint} {activeNeighbors}
       {onHover} onSelect={openPoint} />
     {#if ready}
       <VectorLegend {points} mode={colorMode} />

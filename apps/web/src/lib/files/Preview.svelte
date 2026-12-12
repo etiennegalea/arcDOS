@@ -4,6 +4,8 @@
   import { openMediaStream } from './media';
   import { loadPreview, previewMedia, type ContentLoader, type PreviewContent } from './preview';
   import Icon from './Icon.svelte';
+  import PdfPreview from './PdfPreview.svelte';
+  import { isGif, stillGif, type GifPlayback } from './thumbnail-frame';
 
   interface Props {
     entry: Entry;
@@ -13,6 +15,10 @@
     photoFullscreen?: boolean;
     extraDetails?: Snippet;
     imageOverlay?: Snippet;
+    gifPlayback?: GifPlayback;
+    previous?: () => void;
+    next?: () => void;
+    onSaveText?: (entry: Entry, text: string, signal: AbortSignal) => Promise<void>;
     onClose: () => void;
     onDownload: (entry: Entry) => void;
     onOpenFolder: (entry: Entry) => void;
@@ -20,10 +26,12 @@
 
   type PreviewState =
     | Extract<PreviewContent, { kind: 'text' | 'unavailable' }>
-    | { kind: 'image' | 'pdf' | 'audio' | 'video'; url: string }
+    | { kind: 'image' | 'audio' | 'video'; url: string }
+    | { kind: 'pdf'; blob: Blob }
     | { kind: 'loading' | 'folder' };
 
-  let { entry, load, busy = $bindable(false), modal = false, photoFullscreen = false, extraDetails, imageOverlay, onClose, onDownload, onOpenFolder }: Props = $props();
+  let { entry, load, busy = $bindable(false), modal = false, photoFullscreen = false, extraDetails, imageOverlay,
+    gifPlayback = 'hover', previous, next, onSaveText, onClose, onDownload, onOpenFolder }: Props = $props();
   let panel = $state<HTMLElement>();
   let dialog = $state<HTMLDialogElement>();
   let photoDetailsOpen = $state(false);
@@ -32,6 +40,18 @@
   let previousFocus: HTMLElement | undefined;
   let preview: PreviewState = $state({ kind: 'loading' });
   let decodeError = $state(false);
+  let stillUrl = $state<string>();
+  let gifHover = $state(false);
+  let gifOverride = $state<boolean>();
+  let editing = $state(false);
+  let draft = $state('');
+  let initialDraft = $state('');
+  let saving = $state(false);
+  let saveError = $state('');
+  let saveRequest: AbortController | undefined;
+  const gif = $derived(isGif(entry.name));
+  const animateGif = $derived(gifOverride ?? (gifPlayback === 'always' || (gifPlayback === 'hover' && gifHover)));
+  const dirty = $derived(editing && draft !== initialDraft);
   let imageWidth = $state(0);
   let imageHeight = $state(0);
   let mediaFallback: (() => void) | undefined;
@@ -58,9 +78,69 @@
       : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
   }
 
+  function canLeave() {
+    return !saving && (!dirty || window.confirm('Discard unsaved changes?'));
+  }
+
   function close() {
+    if (!canLeave()) return;
     onClose();
     if (previousFocus?.isConnected) previousFocus.focus();
+  }
+
+  function navigate(action?: () => void) {
+    if (action && canLeave()) action();
+  }
+
+  function keyboard(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.target instanceof HTMLElement && (event.target.isContentEditable
+      || event.target.closest('input, textarea, select, video, audio'))) return;
+    const action = event.key === 'ArrowLeft' ? previous : event.key === 'ArrowRight' ? next : undefined;
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    navigate(action);
+  }
+
+  function beginEdit() {
+    if (preview.kind !== 'text') return;
+    initialDraft = draft = preview.text.replaceAll(/\r\n?/g, '\n');
+    saveError = '';
+    editing = true;
+  }
+
+  async function saveText(event: SubmitEvent) {
+    event.preventDefault();
+    if (preview.kind !== 'text' || !onSaveText || !dirty || saving) return;
+    let text = draft;
+    if (preview.text.includes('\r\n') && !preview.text.replaceAll('\r\n', '').includes('\n')) {
+      text = text.replaceAll('\n', '\r\n');
+    } else if (preview.text.includes('\r') && !preview.text.includes('\n')) {
+      text = text.replaceAll('\n', '\r');
+    }
+    if (new TextEncoder().encode(text).length > 128 * 1024) {
+      saveError = 'Keep the file at or below 128 KiB to save changes.';
+      return;
+    }
+    const request = new AbortController();
+    saveRequest = request;
+    saving = true;
+    saveError = '';
+    try {
+      await onSaveText(entry, text, request.signal);
+      if (!request.signal.aborted) {
+        preview = { kind: 'text', text, truncated: false };
+        editing = false;
+      }
+    } catch (error) {
+      if (!request.signal.aborted) saveError = error instanceof Error ? error.message : 'Could not save this file.';
+    } finally {
+      if (saveRequest === request) {
+        saving = false;
+        saveRequest = undefined;
+      }
+    }
   }
 
   async function showPhotoDetails(show: boolean) {
@@ -98,6 +178,11 @@
     const controller = new AbortController();
     const stream = new AbortController();
     let objectUrl: string | undefined;
+    let posterUrl: string | undefined;
+    stillUrl = undefined;
+    gifOverride = undefined;
+    gifHover = false;
+    editing = false;
     preview = { kind: 'loading' };
     decodeError = false;
 
@@ -105,10 +190,15 @@
       try {
         const result = await loadPreview(selected, getContent, controller.signal);
         if (controller.signal.aborted) return;
-        if (result.kind === 'pdf' && navigator.pdfViewerEnabled === false) {
-          preview = { kind: 'unavailable', message: 'This browser has no built-in PDF viewer.' };
+        if (result.kind === 'pdf') {
+          preview = { kind: 'pdf', blob: result.blob };
         } else if ('blob' in result) {
           objectUrl = URL.createObjectURL(result.blob);
+          if (result.kind === 'image' && isGif(selected.name)) {
+            const poster = await stillGif(result.blob).catch(() => null);
+            if (controller.signal.aborted) return;
+            if (poster) stillUrl = posterUrl = URL.createObjectURL(poster);
+          }
           preview = { kind: result.kind, url: objectUrl };
         } else {
           preview = result;
@@ -156,7 +246,9 @@
       mediaFallback = undefined;
       controller.abort();
       stream.abort();
+      saveRequest?.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (posterUrl) URL.revokeObjectURL(posterUrl);
     };
   });
 
@@ -196,7 +288,7 @@
 {/snippet}
 
 {#snippet mediaContent()}
-  <div class="content" aria-busy={preview.kind === 'loading'}>
+  <div class="content" class:reading-text={preview.kind === 'text'} aria-busy={preview.kind === 'loading'}>
     {#if preview.kind === 'loading'}
       <p class="message" role="status">Loading preview…</p>
     {:else if preview.kind === 'folder'}
@@ -206,27 +298,53 @@
     {:else if decodeError}
       <p class="message" role="status">This browser could not render the file.</p>
     {:else if preview.kind === 'text'}
-      {#if preview.truncated}
-        <p class="notice">Showing the first 128 KiB. Download to read the full file.</p>
-      {/if}
-      <pre aria-label="File contents"><code>{preview.text || 'Empty file'}</code></pre>
-    {:else if preview.kind === 'image'}
-      {#if imageOverlay}
-        <div class="annotated-photo">
-          <img src={preview.url} alt={entry.name} bind:clientWidth={imageWidth} bind:clientHeight={imageHeight}
-            onerror={() => { decodeError = true; }} />
-          {#if imageWidth && imageHeight}
-            <div class="image-overlay" style:width={`${imageWidth}px`} style:height={`${imageHeight}px`}>
-              {@render imageOverlay()}
-            </div>
-          {/if}
-        </div>
+      {#if editing}
+        <form class="text-editor" onsubmit={saveText}>
+          <label for={`${titleId}-text`}>Edit file contents</label>
+          <textarea id={`${titleId}-text`} bind:value={draft} spellcheck="false" disabled={saving}></textarea>
+          {#if saveError}<p class="notice" role="alert">{saveError}</p>{/if}
+          <div class="text-actions">
+            <button type="button" disabled={saving} onclick={() => { if (canLeave()) editing = false; }}>Cancel</button>
+            <button type="submit" class="download" disabled={!dirty || saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+          </div>
+        </form>
       {:else}
-        <img src={preview.url} alt={entry.name} onerror={() => { decodeError = true; }} />
+        {#if preview.truncated}
+          <p class="notice">Showing the first 128 KiB. Download to read the full file.</p>
+        {:else if onSaveText}
+          <div class="text-actions"><button type="button" onclick={beginEdit}>Edit text</button></div>
+        {/if}
+        <pre aria-label="File contents"><code>{preview.text || 'Empty file'}</code></pre>
+      {/if}
+    {:else if preview.kind === 'image'}
+      {@const imageUrl = gif && !animateGif ? stillUrl : preview.url}
+      {#if imageUrl}
+        {#if imageOverlay}
+          <div class="annotated-photo">
+            <img src={imageUrl} alt={entry.name} bind:clientWidth={imageWidth} bind:clientHeight={imageHeight}
+              onpointerenter={(event) => { if (event.pointerType !== 'touch') gifHover = true; }}
+              onpointerleave={() => { gifHover = false; }}
+              onerror={() => { decodeError = true; }} />
+            {#if imageWidth && imageHeight}
+              <div class="image-overlay" style:width={`${imageWidth}px`} style:height={`${imageHeight}px`}>
+                {@render imageOverlay()}
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <img src={imageUrl} alt={entry.name}
+            onpointerenter={(event) => { if (event.pointerType !== 'touch') gifHover = true; }}
+            onpointerleave={() => { gifHover = false; }}
+            onerror={() => { decodeError = true; }} />
+        {/if}
+      {/if}
+      {#if gif}
+        <button type="button" class="gif-control" onclick={() => { gifOverride = !animateGif; }}>
+          {animateGif ? 'Pause GIF' : 'Play GIF'}
+        </button>
       {/if}
     {:else if preview.kind === 'pdf'}
-      <!-- The native viewer isolates PDF content. The URL is a validated, typed PDF Blob. -->
-      <iframe src={preview.url} title={`PDF preview of ${entry.name}`} referrerpolicy="no-referrer"></iframe>
+      <PdfPreview blob={preview.blob} name={entry.name} />
     {:else if preview.kind === 'audio'}
       <audio src={preview.url} aria-label={entry.name} controls preload="metadata" onerror={playbackError}></audio>
     {:else if preview.kind === 'video'}
@@ -246,9 +364,21 @@
   </footer>
 {/snippet}
 
+{#snippet navigationButtons()}
+  {#if entry.kind === EntryKind.FILE}
+    <nav class="preview-navigation" aria-label="Preview navigation">
+      <button type="button" aria-label="Previous file" title="Previous file" disabled={!previous || saving}
+        onclick={() => navigate(previous)}><Icon name="chevron-left" size={22} /></button>
+      <button type="button" aria-label="Next file" title="Next file" disabled={!next || saving}
+        onclick={() => navigate(next)}><Icon name="chevron-right" size={22} /></button>
+    </nav>
+  {/if}
+{/snippet}
+
 {#snippet contents()}
   {@render header()}
   {@render fileDetails()}
+  {@render navigationButtons()}
   {@render mediaContent()}
   {@render extraDetails?.()}
   {@render footer()}
@@ -257,6 +387,7 @@
 {#if isModal}
   <dialog class="preview preview-modal" class:photo-fullscreen={photoFullscreen}
     class:photo-details-open={photoDetailsOpen} bind:this={dialog} aria-labelledby={titleId}
+    onkeydown={keyboard}
     oncancel={(event) => { event.preventDefault(); close(); }}>
     {#if photoFullscreen}
       <aside class="photo-details-pane" id={detailsId} aria-label="Details">
@@ -271,12 +402,14 @@
         {@render closeButton()}
       </div>
       {@render mediaContent()}
+      {@render navigationButtons()}
     {:else}
       {@render contents()}
     {/if}
   </dialog>
 {:else}
-  <aside class="preview preview-drawer" bind:this={panel} aria-labelledby={titleId}>
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Arrow keys navigate between files in this preview.) -->
+  <aside class="preview preview-drawer" bind:this={panel} aria-labelledby={titleId} onkeydown={keyboard}>
     {@render contents()}
   </aside>
 {/if}
@@ -357,6 +490,43 @@
     background: #141719;
   }
 
+  .content { position: relative; }
+  .photo-fullscreen .reading-text {
+    justify-items: stretch;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    overflow: auto;
+    background: var(--drive-panel);
+  }
+  .photo-fullscreen .reading-text:has(.text-editor) { grid-template-rows: minmax(0, 1fr); }
+  .text-editor { display: flex; flex-direction: column; min-height: 12rem; gap: .55rem; padding: 1rem; }
+  .text-editor textarea {
+    flex: 1;
+    color: var(--drive-text);
+    background: var(--drive-surface);
+    border: 1px solid var(--drive-border);
+    border-radius: .4rem;
+    padding: .65rem;
+    font: .9rem/1.5 ui-monospace, monospace;
+  }
+  .text-actions { display: flex; justify-content: flex-end; gap: .5rem; padding: .5rem 1rem; }
+  .text-editor .text-actions { padding: 0; }
+  .preview-navigation { display: flex; justify-content: space-between; padding: .4rem 1rem; }
+  .preview-navigation button { display: grid; place-items: center; min-width: 2.75rem; min-height: 2.75rem; }
+  .photo-fullscreen .preview-navigation {
+    grid-area: 1 / 1;
+    align-self: center;
+    z-index: 1;
+    pointer-events: none;
+  }
+  .photo-fullscreen .preview-navigation button, .gif-control {
+    border-color: #ffffff59;
+    background: #141719db;
+    color: #fff;
+    pointer-events: auto;
+  }
+  .photo-fullscreen .preview-navigation button:hover, .gif-control:hover { background: #333638; }
+  .photo-fullscreen .reading-text { padding-inline: 3.2rem; }
+  .gif-control { position: absolute; inset: auto auto max(1rem, env(safe-area-inset-bottom)) 1rem; }
   .photo-fullscreen :is(img, video) { max-height: 100dvh; max-height: 100cqh; }
   .photo-fullscreen .annotated-photo { width: 100%; }
   .photo-fullscreen .message { color: #e8ebea; }
@@ -478,15 +648,6 @@
   audio {
     width: min(28rem, calc(100% - 2rem));
     margin: 1rem auto;
-  }
-
-  iframe {
-    display: block;
-    width: 100%;
-    height: 100%;
-    min-height: 18rem;
-    border: 0;
-    background: #fff;
   }
 
   .details { display: grid; flex: none; gap: 0.55rem; margin: 0; padding: 1rem; border-bottom: 1px solid var(--drive-border, #dce2db); }

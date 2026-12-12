@@ -45,3 +45,11 @@ Expiry is checked on startup and roughly once a minute while the server runs. Bl
 4. Call `CommitUpload` to verify the whole-file SHA-256 and publish the staged inode. If the parent revision changed, check the destination and retry with the current revision in `expected_parent_revision`. If a file now occupies the name or its revision changed, confirm the new revision before sending it in `replace_revision`. Retrying a successful commit returns the published entry without writing a duplicate.
 
 `CancelUpload` discards unpublished staging data. A confirmed upload replacement publishes a new entry and preserves the previous file in the rubbish bin.
+
+## Workspace previews and progress
+
+- `FileService.SaveText` replaces a live UTF-8 file of up to 128 KiB after checking its opaque ID and revision. The response carries the new entry. ArcDOS keeps the old version in the rubbish bin and preserves vault visibility on the new version.
+- `FileService.GetStorageBreakdown` returns the largest observed file extensions by logical bytes in the selected workspace. Locked callers receive only totals for visible live files.
+- `GET /api/files/v1/{entry_id}/thumbnail` serves a revision-keyed, authorized WebP thumbnail. On a miss for supported browser-rendered media, clients may cache a 384-pixel WebP frame by sending it to the same URL with `PUT`, `Content-Type: image/webp`, and the source content ETag in `If-Match`. These frames are scoped to the authenticated account.
+- `TransferService.ListActiveTransfers` returns recently active server-observed transfers for the authenticated account in the workspace. A per-tab UUID in `X-ArcDOS-Transfer-Client` excludes transfers owned by that tab. Set `X-ArcDOS-Transfer: download` on explicit full downloads to distinguish them from previews.
+- `WorkspaceService.ChangeVaultPassword` checks the current password, stores the new hash in private state, and revokes existing browser and bearer vault grants.

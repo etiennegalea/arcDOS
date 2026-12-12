@@ -151,7 +151,7 @@ internal class DriveApi(origin: String, private val token: suspend () -> String?
     }
 
     suspend fun download(entry: Entry, destination: () -> OutputStream) = withContext(Dispatchers.IO) {
-        http.newCall(contentRequest(entry).build()).execute().use { response ->
+        http.newCall(contentRequest(entry).header("X-ArcDOS-Transfer", "download").build()).execute().use { response ->
             if (response.code == 401) throw SignInRequired()
             val body = response.body
             if (response.code != 200 || response.header("ETag") != contentTag(entry) ||

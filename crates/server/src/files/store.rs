@@ -2,7 +2,7 @@ use std::{
     cell::Cell,
     collections::HashSet,
     fs::{self, DirBuilder, File},
-    io,
+    io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::Path,
     sync::Arc,
@@ -31,6 +31,7 @@ const DEFAULT_PAGE_SIZE: usize = 100;
 const MAX_PAGE_SIZE: usize = 500;
 const MAX_TOKEN_BYTES: usize = 2048;
 const MAX_REPLACEMENTS: usize = 100;
+pub(super) const TEXT_EDIT_LIMIT: u64 = 128 * 1024;
 const MAX_MERGE_DEPTH: usize = 256;
 
 pub(super) struct Store {
@@ -932,6 +933,7 @@ impl Store {
                 trashed_at: Some(super::catalog::unix_seconds()),
             }),
             upload_id: None,
+            preserve_hidden: false,
         })
     }
 
@@ -1116,6 +1118,7 @@ impl Store {
                 action,
                 origin: None,
                 upload_id: None,
+                preserve_hidden: false,
             },
             &replace_revision,
         )
@@ -1194,6 +1197,7 @@ impl Store {
                 action: Action::Removed,
                 origin: None,
                 upload_id: None,
+                preserve_hidden: false,
             };
             if !self.catalog.begin_expired_purge(&intent, now)? {
                 continue;
@@ -1309,6 +1313,7 @@ impl Store {
                 action: Action::Uploaded,
                 origin: None,
                 upload_id: Some(id.to_owned()),
+                preserve_hidden: false,
             },
             replace_revision,
         )
@@ -1323,6 +1328,81 @@ impl Store {
         let opened = Entry::from_file(&file)?;
         check_revision(&entry.revision, &revision(&entry.id, &opened))?;
         Ok((file, entry))
+    }
+
+    pub fn save_text(&self, id: &str, expected: &str, text: &str) -> Result<Resource> {
+        let (original, resource) = self.download(id)?;
+        check_revision(expected, &resource.revision)?;
+        if text.len() as u64 > TEXT_EDIT_LIMIT
+            || resource.entry.size > TEXT_EDIT_LIMIT
+            || text.contains('\0')
+        {
+            return Err(Error::Invalid(
+                "editing requires a UTF-8 text file up to 128 KiB",
+            ));
+        }
+        let mut previous = String::new();
+        original
+            .take(TEXT_EDIT_LIMIT + 1)
+            .read_to_string(&mut previous)
+            .map_err(|error| {
+                if error.kind() == io::ErrorKind::InvalidData {
+                    Error::Invalid("editing requires UTF-8 text")
+                } else {
+                    error.into()
+                }
+            })?;
+        if previous.contains('\0') || previous.len() as u64 > TEXT_EDIT_LIMIT {
+            return Err(Error::Invalid(
+                "editing requires a UTF-8 text file up to 128 KiB",
+            ));
+        }
+        self.live_entry(id, expected)?;
+        if previous == text {
+            return Ok(resource);
+        }
+        let id = new_id();
+        let mut staged = StagedCopy {
+            root: self.stage.clone(),
+            name: id.clone(),
+            cleanup: false,
+        };
+        let mut file = self.stage.create_file(&id)?;
+        staged.cleanup = true;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        self.stage.sync_dir("")?;
+        let from = Location::new(Area::Stage, &id);
+        let identity = Identity::new(&self.metadata(&from)?);
+        let current = self.live_entry(&resource.id, expected)?;
+        let preserve_hidden = self.catalog.explicitly_hidden(&current.id)?;
+        self.trash_resource(current)?;
+        let result = self.mutate(Intent {
+            id,
+            from,
+            to: resource.location,
+            identity,
+            action: Action::Modified,
+            origin: None,
+            upload_id: None,
+            preserve_hidden,
+        });
+        if result.is_err() && self.catalog.pending()?.is_some() {
+            staged.cleanup = false;
+        }
+        result
+    }
+
+    pub fn storage_file_types(&self) -> Result<Vec<(String, u64)>> {
+        self.catalog.storage_file_types(self.vault_unlocked())
+    }
+
+    pub fn thumbnail(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        self.catalog.thumbnail(key)
+    }
+
+    pub fn cache_thumbnail(&self, key: &str, bytes: &[u8]) -> Result<()> {
+        self.catalog.cache_thumbnail(key, bytes)
     }
 
     fn directory(&self, id: &str) -> Result<Resource> {
@@ -1369,6 +1449,7 @@ impl Store {
             action,
             origin: None,
             upload_id: None,
+            preserve_hidden: false,
         };
         self.publish(intent, replace_revision)
     }
@@ -1721,6 +1802,7 @@ mod tests {
             action: Action::Moved,
             origin: None,
             upload_id: None,
+            preserve_hidden: false,
         };
         store.catalog.begin(&intent).unwrap();
         store.files.rename("before", &store.files, "after").unwrap();

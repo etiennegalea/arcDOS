@@ -5,7 +5,7 @@
   import { onMount, untrack, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import ThemeControl from '../ThemeControl.svelte';
-  import { EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
+  import { EntryKind, type ActiveTransfer, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
   import { fileError, requireEntry, rpcOptions, vaultChannelName, withReplacement, type FileClient } from './client';
   import BrandMark from './BrandMark.svelte';
   import { Drive, locationFrom, viewEntries, type Section, type Sort } from './drive.svelte';
@@ -16,10 +16,12 @@
   import MobileOptions from './MobileOptions.svelte';
   import PaneResize from './PaneResize.svelte';
   import { photoDays, type PhotoEntry } from './photo-layout';
-  import PhotosGallery, { type PhotoGalleryView } from './PhotosGallery.svelte';
+  import PhotosGallery, { type PhotoGalleryView, type PhotoVisibility } from './PhotosGallery.svelte';
   import Preview from './Preview.svelte';
   import SearchDialog from './SearchDialog.svelte';
-  import { loadThumbnail } from './thumbnail-frame';
+  import { cachedThumbnail, gifPreference, type GifPlayback } from './thumbnail-frame';
+  import Settings from './Settings.svelte';
+  import StorageBreakdown from './StorageBreakdown.svelte';
   import TransferPanel from './TransferPanel.svelte';
   import VaultToggle from './VaultToggle.svelte';
   import VectorMapDialog from './VectorMapDialog.svelte';
@@ -62,6 +64,7 @@
   let semanticEnabled = $state(true);
   let sort = $state<Sort>('default');
   let photoSort = $state<Sort>('default');
+  let photoVisibility = $state<PhotoVisibility>('all');
   let selected = $state.raw<ReadonlySet<string>>(new Set());
   let selectionAnchor = '';
   let clipboard = $state.raw<Clipboard | null>(null);
@@ -82,6 +85,11 @@
   let jobs = $state.raw<readonly TransferJob[]>([]);
   let transferCounts = $state.raw<TransferCounts>({ completed: 0, total: 0 });
   let activeWorkspace = $state.raw<Workspace | undefined>();
+  let spaces = $state.raw<Workspace[]>([]);
+  let storageDisk = $state.raw<{ disk: Workspace; sharing: Workspace[] }>();
+  let settingsOpen = $state(false);
+  let gifPlayback = $state<GifPlayback>('hover');
+  let remoteTransfers = $state.raw<ActiveTransfer[]>([]);
   let vaultEnabled = $state<boolean>();
   let vaultUnlocked = $state(false);
   let vaultChannel: BroadcastChannel | undefined;
@@ -98,6 +106,8 @@
     drive.remember(entry);
     if (drive.folder?.entryId === entry.parentId || section === 'recent' || section === 'photos') void refreshView();
   });
+
+  const transferWorkspaces = $derived(spaces.filter((space) => !space.defaultWorkspace).map((space) => space.workspaceId).join(','));
 
   const section = $derived(drive.location.section);
   const photoModal = $derived(section === 'photos' && preview !== null);
@@ -144,6 +154,10 @@
   onMount(() => {
     try { sidebarCondensed = localStorage.getItem(sidebarPreference) === 'true'; }
     catch { /* Storage is optional for layout preferences. */ }
+    try {
+      const saved = localStorage.getItem(gifPreference);
+      if (saved === 'always' || saved === 'off') gifPlayback = saved;
+    } catch { /* Playback still works without browser storage. */ }
     previewWidth = readPaneWidth(previewPreference, minPreviewWidth, maxPreviewWidth);
     if (typeof BroadcastChannel === 'function') vaultChannel = new BroadcastChannel(vaultChannelName);
     drive.onVaultLocked = () => changeVaultAccess(false);
@@ -170,10 +184,42 @@
   });
 
   $effect(() => {
+    const client = drive.client;
+    const scope = transferWorkspaces;
+    remoteTransfers = [];
+    if (!client) return;
+    const clients = ['', ...scope.split(',').filter(Boolean)].map((id) => client.forWorkspace(id));
+    const request = new AbortController();
+    let pending = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      if (document.hidden || pending || request.signal.aborted) return;
+      clearTimeout(timer);
+      pending = true;
+      const results = await Promise.allSettled(clients.map(({ transfers }) =>
+        transfers.listActiveTransfers({}, { ...rpcOptions(request.signal), timeoutMs: 5000 })));
+      pending = false;
+      if (request.signal.aborted) return;
+      remoteTransfers = results.flatMap((result) => result.status === 'fulfilled' ? result.value.transfers : []);
+      timer = setTimeout(poll, 3000);
+    }
+    void poll();
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      request.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  });
+
+  $effect(() => {
     if (!drive.client) {
       untrack(() => {
         clearWorkspace();
         activeWorkspace = undefined;
+        spaces = [];
+        photoVisibility = 'all';
+        settingsOpen = false;
         vaultEnabled = undefined;
         vaultUnlocked = false;
       });
@@ -225,6 +271,7 @@
     vectorMapOpen = false;
     entryMenu = undefined;
     clipboard = null;
+    storageDisk = undefined;
     closePreview();
     photoEntries = [];
     dialog = null;
@@ -272,6 +319,27 @@
   function publishVaultChange(unlocked: boolean) {
     changeVaultAccess(unlocked);
     vaultChannel?.postMessage(null);
+  }
+
+  function setGifPlayback(value: GifPlayback) {
+    gifPlayback = value;
+    try { localStorage.setItem(gifPreference, value); }
+    catch { /* The preference remains active in this tab. */ }
+  }
+
+  function syncPreferences(event: StorageEvent) {
+    if (event.key === gifPreference) {
+      gifPlayback = event.newValue === 'always' || event.newValue === 'off' ? event.newValue : 'hover';
+    }
+    if (event.key === 'arcdos.theme') {
+      if (event.newValue === 'light' || event.newValue === 'dark') document.documentElement.dataset.theme = event.newValue;
+      else delete document.documentElement.dataset.theme;
+    }
+  }
+
+  function showStorage(disk: Workspace, sharing: Workspace[]) {
+    closeSidebar();
+    storageDisk = { disk, sharing };
   }
 
   function signOut() {
@@ -348,6 +416,54 @@
 
   function closePreview() {
     preview = null;
+  }
+
+  function previewNavigation(entry: Entry | null, opened: boolean) {
+    if (!entry || entry.kind !== EntryKind.FILE) return {};
+    const siblings = entries.filter((item) => item.kind === EntryKind.FILE);
+    const index = siblings.findIndex((item) => item.entryId === entry.entryId);
+    const canPage = section !== 'photos' && !!drive.next && !drive.loading && !drive.loadingMore && !drive.moreError;
+    return {
+      previous: index > 0 || (index < 0 && canPage) ? () => void advancePreview(entry, -1, opened) : undefined,
+      next: (index >= 0 && index < siblings.length - 1) || canPage ? () => void advancePreview(entry, 1, opened) : undefined
+    };
+  }
+
+  const drawerNavigation = $derived(previewNavigation(preview, false));
+  const fileNavigation = $derived(previewNavigation(drive.openedFile, true));
+
+  async function advancePreview(entry: Entry, offset: number, opened: boolean) {
+    const current = () => opened ? drive.openedFile?.entryId : preview?.entryId;
+    while (current() === entry.entryId) {
+      const siblings = entries.filter((item) => item.kind === EntryKind.FILE);
+      const index = siblings.findIndex((item) => item.entryId === entry.entryId);
+      const next = index >= 0 ? siblings[index + offset] : undefined;
+      if (next) {
+        if (opened) await navigate('files', next, true);
+        else inspectEntry(next);
+        return;
+      }
+      if (section === 'photos' || !drive.next || drive.loadingMore || drive.moreError || (index >= 0 && offset < 0)) return;
+      const page = drive.next;
+      await drive.loadMore();
+      if (page === drive.next) return;
+    }
+  }
+
+  async function saveText(entry: Entry, text: string, signal: AbortSignal) {
+    const client = drive.client;
+    if (!client) return;
+    try {
+      const updated = requireEntry((await client.files.saveText({
+        entryId: entry.entryId, expectedRevision: entry.revision, text
+      }, rpcOptions(signal))).entry);
+      if (signal.aborted || drive.client !== client) return;
+      if (preview?.entryId === entry.entryId) preview = updated;
+      drive.remember(updated);
+      void refreshView();
+    } catch (error) {
+      throw new Error(fileError(error), { cause: error });
+    }
   }
 
   function closeOpenedFile() {
@@ -646,12 +762,12 @@
   }
 
   const thumbnails = $derived.by(() => {
-    const content = drive.client?.content;
-    return content ? (entry: Entry, signal: AbortSignal) => loadThumbnail(entry, content, signal) : undefined;
+    const client = drive.client;
+    return client ? (entry: Entry, signal: AbortSignal) => cachedThumbnail(entry, client, signal) : undefined;
   });
 
   function shortcuts(event: KeyboardEvent) {
-    if (!drive.client || drive.openedFile || photoModal || vectorMapOpen || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
+    if (!drive.client || drive.openedFile || photoModal || vectorMapOpen || settingsOpen || storageDisk || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
     if (event.key === 'Escape' && document.querySelector(':popover-open')) return;
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key.toLowerCase() === 'k') {
@@ -698,7 +814,7 @@
   <title>Files · ArcDOS</title>
   <meta name="description" content="Browse and manage your shared ArcDOS files." />
 </svelte:head>
-<svelte:window onkeydown={shortcuts} bind:innerWidth={windowWidth} />
+<svelte:window onstorage={syncPreferences} onkeydown={shortcuts} bind:innerWidth={windowWidth} />
 
 <div class="arc-workspace" class:drive-condensed={condensed}
   style:--drive-preview-width={previewWidth === undefined ? undefined : `${previewWidth}px`}>
@@ -753,6 +869,8 @@
   {:else}
     {#snippet workspacePreferences(client: FileClient)}
       <ThemeControl />
+      <button class="drive-search-launch" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog"
+        onclick={() => { closeSidebar(); settingsOpen = true; }}><Icon name="settings" size={18} /></button>
       {#if vaultEnabled}
         <VaultToggle {client} unlocked={vaultUnlocked} onChange={publishVaultChange}
           onError={(message) => notify(message, true)} />
@@ -789,7 +907,7 @@
       </nav>
       <div id="drive-sidebar-details" class="drive-sidebar-details" hidden={condensed}>
         <WorkspaceStorage client={drive.client} selectedId={activeWorkspace?.workspaceId}
-          onSelect={chooseWorkspace} onVaultStatus={readVaultStatus} />
+          onSelect={chooseWorkspace} onVaultStatus={readVaultStatus} onSpaces={(value) => { spaces = value; }} onDisk={showStorage} />
         {#if compact}<div class="drive-sidebar-controls">{@render workspacePreferences(drive.client)}</div>{/if}
         <div class="drive-sidebar-foot">
           {#if account}
@@ -840,8 +958,8 @@
         <button class="drive-search-launch" type="button" aria-label="File map" title="File map" aria-haspopup="dialog" onclick={openVectorMap}>
           <Icon name="network" size={18} />
         </button>
-        {#if jobs.length && !(photoControls && compact)}
-          <TransferPanel {jobs} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
+        {#if (jobs.length || remoteTransfers.length) && !(photoControls && compact)}
+          <TransferPanel {jobs} {remoteTransfers} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
         {/if}
         {#if !compact}{@render workspacePreferences(client)}{/if}
       </header>
@@ -888,8 +1006,8 @@
         {#if photos && compact}
           {#if selection.length}<div class="drive-file-actions">{@render selectionControl()}</div>{/if}
           {@render creationControls()}
-          {#if jobs.length}
-            <TransferPanel {jobs} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
+          {#if jobs.length || remoteTransfers.length}
+            <TransferPanel {jobs} {remoteTransfers} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
           {/if}
         {/if}
         <MobileOptions id="drive-file-options" label="File options" showTrigger={false}>
@@ -965,7 +1083,7 @@
               onContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
               onCanvasContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
               onSelect={selectEntry} onFavorite={(entry) => drive.toggleFavorite(entry)}
-              onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} />
+              onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} loadContent={client.content} {gifPlayback} />
           {/if}
         </div>
         {/snippet}
@@ -984,8 +1102,8 @@
         <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
           onResize={(width) => { previewWidth = width; }} onCommit={(width) => savePaneWidth(previewPreference, width)} />
         <div class="drive-preview" id="drive-preview" bind:offsetWidth={previewActualWidth}>
-          <Preview entry={preview} load={client.content} bind:busy={previewBusy}
-            onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
+          <Preview entry={preview} load={client.content} bind:busy={previewBusy} {gifPlayback} previous={drawerNavigation.previous} next={drawerNavigation.next}
+            onSaveText={saveText} onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
         </div>
       {/if}
       </div>
@@ -994,7 +1112,7 @@
       {#if section === 'photos'}
         {#key drive.client}
           <PhotosGallery client={drive.client} bind:items={photoEntries} bind:this={photosGallery} bind:busy={photosBusy}
-            previewEntry={preview} onClose={closePreview} onDownload={download} onOpenFolder={openContainingFolder}>
+            previewEntry={preview} bind:visibility={photoVisibility} {vaultUnlocked} {gifPlayback} previous={drawerNavigation.previous} next={drawerNavigation.next} onClose={closePreview} onDownload={download} onOpenFolder={openContainingFolder}>
             {#snippet children(photos)}
               {@render workspaceBody(drive.client!, photos)}
             {/snippet}
@@ -1004,9 +1122,17 @@
         {@render workspaceBody(drive.client)}
       {/if}
     </main>
+    {#if settingsOpen}
+      <Settings client={drive.client} {vaultEnabled} {gifPlayback} onGifPlayback={setGifPlayback}
+        onVaultChange={() => publishVaultChange(false)} onClose={() => { settingsOpen = false; }} />
+    {/if}
+    {#if storageDisk}
+      <StorageBreakdown client={drive.client} disk={storageDisk.disk} workspaces={storageDisk.sharing}
+        onClose={() => { storageDisk = undefined; }} />
+    {/if}
     {#if drive.openedFile}
-      <Preview entry={drive.openedFile} load={drive.client.content} bind:busy={openedFileBusy} modal
-        onClose={closeOpenedFile}
+      <Preview entry={drive.openedFile} load={drive.client.content} bind:busy={openedFileBusy} photoFullscreen
+        {gifPlayback} previous={fileNavigation.previous} next={fileNavigation.next} onSaveText={saveText} onClose={closeOpenedFile}
         onDownload={download} onOpenFolder={openEntry} />
     {/if}
     {#if entryMenu}

@@ -16,8 +16,15 @@
   let trigger: HTMLButtonElement;
 
   onMount(() => {
-    const saved = document.documentElement.dataset.theme;
-    if (saved === 'light' || saved === 'dark') theme = saved;
+    const root = document.documentElement;
+    const sync = () => {
+      const saved = root.dataset.theme;
+      theme = saved === 'light' || saved === 'dark' ? saved : 'system';
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
   });
 
   function changeTheme(value: Theme) {

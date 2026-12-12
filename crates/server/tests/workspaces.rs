@@ -503,3 +503,134 @@ fn rejects_insecure_hash_permissions_and_hashes_inside_storage() {
     config.password_hash_file = Some(path);
     assert!(arcdos_server::app_without_auth_with_workspaces(&web, &public, config).is_err());
 }
+
+#[tokio::test]
+async fn vaulted_text_edits_and_password_rotation_keep_private_data_confined() {
+    let root = tempdir().unwrap();
+    let drive = root.path().join("drive");
+    fs::create_dir_all(drive.join("files")).unwrap();
+    fs::write(drive.join("files/hidden.txt"), b"old text").unwrap();
+    let hash = root.path().join("password.hash");
+    let initial = "synthetic-initial-vault-password";
+    let changed = "synthetic-rotated-vault-password";
+    fs::write(
+        &hash,
+        arcdos_server::hash_workspace_password(initial).unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(&hash, fs::Permissions::from_mode(0o600)).unwrap();
+    let open = || {
+        arcdos_server::app_without_auth_with_workspaces(
+            &root.path().join("web"),
+            &drive,
+            WorkspaceConfig {
+                password_hash_file: Some(hash.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let app = open();
+    let unlock = format!("{WORKSPACES}/UnlockWorkspace");
+    let response = rpc_request(
+        &app,
+        &unlock,
+        json!({"password":initial,"browserSession":true}),
+        None,
+    )
+    .await;
+    let cookie = response.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let credential = Some(("cookie", cookie.as_str()));
+    let get = format!("{FILES}/GetEntry");
+    let save = format!("{FILES}/SaveText");
+    let breakdown = format!("{FILES}/GetStorageBreakdown");
+    let (_, data) = request(&app, &get, json!({"path":["hidden.txt"]}), None).await;
+    let id = &data["entry"]["entryId"];
+    let revision = &data["entry"]["revision"];
+    assert_eq!(
+        rpc_request(
+            &app,
+            &format!("{FILES}/SetEntriesHidden"),
+            json!({"hidden":true,"entryIds":[id]}),
+            credential
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let (_, visible) = request(&app, &breakdown, json!({}), None).await;
+    assert!(visible.get("fileTypes").is_none());
+    let body = json!({"entryId":id,"expectedRevision":revision,"text":"new secret text"});
+    assert_eq!(
+        rpc_request(&app, &save, body.clone(), None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let response = rpc_request(&app, &save, body.clone(), credential).await;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let updated: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(updated["entry"]["hidden"], true);
+    assert_eq!(
+        fs::read_to_string(drive.join("files/hidden.txt")).unwrap(),
+        "new secret text"
+    );
+    assert_ne!(
+        rpc_request(&app, &save, body, credential).await.status(),
+        StatusCode::OK
+    );
+    let result = rpc_request(&app, &breakdown, json!({}), credential).await;
+    let totals: Value =
+        serde_json::from_slice(&to_bytes(result.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(
+        totals["fileTypes"][0],
+        json!({"extension":"txt", "sizeBytes":"15"})
+    );
+
+    let rotate = format!("{WORKSPACES}/ChangeVaultPassword");
+    let response = rpc_request(
+        &app,
+        &rotate,
+        json!({"currentPassword":initial,"newPassword":changed}),
+        credential,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    let list = format!("{WORKSPACES}/ListWorkspaces");
+    let response = rpc_request(&app, &list, json!({}), credential).await;
+    let status: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_ne!(status["vaultUnlocked"], true);
+    drop(app);
+
+    let app = open();
+    assert_eq!(
+        request(&app, &unlock, json!({"password":initial}), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(&app, &unlock, json!({"password":changed}), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+}

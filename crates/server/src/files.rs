@@ -5,6 +5,7 @@ mod extract_client;
 mod faces;
 mod http;
 mod index;
+mod live_transfers;
 mod observer;
 mod progress;
 mod rpc;
@@ -12,6 +13,7 @@ mod semantic;
 mod store;
 #[cfg(test)]
 mod tests;
+mod thumbnail;
 
 use std::{
     io,
@@ -130,6 +132,8 @@ impl From<TransferError> for Error {
 pub(super) struct FileApi {
     store: Arc<Mutex<Store>>,
     uploads: Uploads,
+    thumbnail_workers: Arc<tokio::sync::Semaphore>,
+    live_transfers: live_transfers::LiveTransfers,
     vault: Option<Arc<Gate>>,
     semantic: Option<semantic::SemanticIndex>,
     image_semantic: Option<semantic::SemanticIndex>,
@@ -299,6 +303,8 @@ fn build_workspace(
             .map(|worker| faces::FaceScanner::start(files.clone(), store.clone(), worker)),
         store,
         uploads,
+        thumbnail_workers: Arc::new(tokio::sync::Semaphore::new(2)),
+        live_transfers: Default::default(),
         vault,
         semantic: worker.clone().map(|worker| {
             semantic::SemanticIndex::start(

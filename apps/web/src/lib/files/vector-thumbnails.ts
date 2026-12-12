@@ -1,6 +1,6 @@
 import { BufferGeometry, CanvasTexture, Float32BufferAttribute, Points, PointsMaterial, Scene, SRGBColorSpace } from 'three';
-import type { ContentLoader } from './preview';
-import { loadThumbnailFrame, thumbnailMedia } from './thumbnail-frame';
+import type { FileClient } from './client';
+import { cachedThumbnailFrame, thumbnailMedia } from './thumbnail-frame';
 import { colorGroup, groupColor, type ColorMode, type Point } from './vector-map';
 
 export const thumbnailSize = 34;
@@ -23,7 +23,7 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
   const pending = new Map<string, AbortController>();
   let visible = new Map<string, Point>();
   let visibleIds = new Set<string>();
-  let load: ContentLoader | undefined;
+  let load: FileClient | undefined;
   let colorMode: ColorMode = 'extension';
   let highlightedId: string | undefined;
 
@@ -61,7 +61,7 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
       const entry = point.file.entry;
       const request = new AbortController();
       pending.set(key, request);
-      void loadThumbnailFrame(entry, load, request.signal).catch(() => null).then((frame) => {
+      void cachedThumbnailFrame(entry, load, request.signal).catch(() => null).then((frame) => {
         if (request.signal.aborted) return;
         const tile = frame && makeTile(frame.image, thumbnailMedia(entry)?.kind === 'video', geometry);
         cache.set(key, tile);
@@ -98,7 +98,7 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
     schedule();
   }
 
-  function setLoader(next: ContentLoader | undefined) {
+  function setLoader(next: FileClient | undefined) {
     if (load === next) return;
     load = next;
     for (const request of pending.values()) request.abort();

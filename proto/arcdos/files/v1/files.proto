@@ -19,6 +19,8 @@ service FileService {
   rpc ListTrash(ListTrashRequest) returns (ListTrashResponse) {}
   rpc ListChanges(ListChangesRequest) returns (ListChangesResponse) {}
   rpc SetEntriesHidden(SetEntriesHiddenRequest) returns (SetEntriesHiddenResponse) {}
+  rpc SaveText(SaveTextRequest) returns (SaveTextResponse) {}
+  rpc GetStorageBreakdown(GetStorageBreakdownRequest) returns (GetStorageBreakdownResponse) {}
 }
 
 // TransferService manages resumable uploads. File bytes use separate HTTP endpoints.
@@ -27,6 +29,7 @@ service TransferService {
   rpc GetUpload(GetUploadRequest) returns (GetUploadResponse) {}
   rpc CommitUpload(CommitUploadRequest) returns (CommitUploadResponse) {}
   rpc CancelUpload(CancelUploadRequest) returns (CancelUploadResponse) {}
+  rpc ListActiveTransfers(ListActiveTransfersRequest) returns (ListActiveTransfersResponse) {}
 }
 
 // WorkspaceService discovers configured storage and manages the vault session.
@@ -34,6 +37,7 @@ service WorkspaceService {
   rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse) {}
   rpc UnlockWorkspace(UnlockWorkspaceRequest) returns (UnlockWorkspaceResponse) {}
   rpc LockWorkspace(LockWorkspaceRequest) returns (LockWorkspaceResponse) {}
+  rpc ChangeVaultPassword(ChangeVaultPasswordRequest) returns (ChangeVaultPasswordResponse) {}
 }
 
 message Workspace {
@@ -297,4 +301,52 @@ message ReplacementRequired {
 message Replacement {
   string path = 1;
   string revision = 2;
+}
+
+message ChangeVaultPasswordRequest {
+  string current_password = 1;
+  string new_password = 2;
+}
+
+message ChangeVaultPasswordResponse {}
+
+message SaveTextRequest {
+  string entry_id = 1;
+  string expected_revision = 2;
+  string text = 3;
+}
+
+message SaveTextResponse {
+  Entry entry = 1;
+}
+
+message GetStorageBreakdownRequest {}
+
+message GetStorageBreakdownResponse {
+  repeated StorageFileType file_types = 1;
+}
+
+message StorageFileType {
+  string extension = 1;
+  uint64 size_bytes = 2;
+}
+
+message ListActiveTransfersRequest {}
+
+message ListActiveTransfersResponse {
+  repeated ActiveTransfer transfers = 1;
+}
+
+enum TransferDirection {
+  TRANSFER_DIRECTION_UNSPECIFIED = 0;
+  TRANSFER_DIRECTION_UPLOAD = 1;
+  TRANSFER_DIRECTION_DOWNLOAD = 2;
+}
+
+message ActiveTransfer {
+  string transfer_id = 1;
+  string name = 2;
+  TransferDirection direction = 3;
+  uint64 size_bytes = 4;
+  uint64 transferred_bytes = 5;
 }

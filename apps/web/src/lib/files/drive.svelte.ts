@@ -305,16 +305,22 @@ export class Drive {
   async open(location: Location, refresh = false) {
     const client = this.client;
     if (!client) return;
+    const previousPath = this.location.path;
+    const newPath = location.path;
+    const siblingPath = !refresh && this.openedFile && this.folder && previousPath && newPath
+      && previousPath.length === newPath.length
+      && previousPath.slice(0, -1).every((part, index) => part === newPath[index]);
+    const currentFolder = siblingPath ? this.folder : null;
     this.#navigation?.abort();
     const request = new AbortController();
     this.#navigation = request;
-    this.location = location;
+    this.location = currentFolder ? { ...location, folderId: this.location.folderId } : location;
     this.loading = true;
     this.loadingMore = false;
     this.error = '';
     this.moreError = '';
     this.changeNotice = 0;
-    if (!refresh) {
+    if (!refresh && !currentFolder) {
       this.entries = [];
       this.folder = null;
       this.openedFile = null;
@@ -332,6 +338,10 @@ export class Drive {
         // The authorized file can start loading while the containing folder loads.
         this.openedFile = file;
         if (file && !refresh) this.remember(file);
+        if (file && file.parentId === currentFolder?.entryId) {
+          this.entries = this.entries.map((entry) => entry.entryId === file.entryId ? file : entry);
+          return;
+        }
         const folderId = file?.parentId ?? opened?.entryId ?? location.folderId;
         const [trail, page] = await Promise.all([
           getTrail(client, folderId, request.signal),

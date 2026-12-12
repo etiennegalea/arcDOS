@@ -4,15 +4,15 @@
 
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import type { ContentLoader } from './preview';
+  import type { FileClient } from './client';
   import type { ColorMode, Connection, Point } from './vector-map';
   import type { createVectorRenderer } from './vector-renderer';
 
-  let { label, points, loadContent, colorMode = 'extension', connections, activePoint, activeNeighbors = [], autoRotate = true,
+  let { label, points, thumbnailClient, colorMode = 'extension', connections, activePoint, activeNeighbors = [], autoRotate = true,
     shown = true, showThumbnails = true, status = $bindable<PlotStatus>('loading'), onHover, onSelect }: {
     label: string;
     points: Point[];
-    loadContent: ContentLoader;
+    thumbnailClient: FileClient;
     colorMode?: ColorMode;
     connections?: Connection[];
     activePoint?: Point;
@@ -47,7 +47,7 @@
   });
 
   $effect(() => { renderer?.setPoints(points, untrack(() => colorMode)); });
-  $effect(() => { renderer?.setThumbnailLoader(shown ? loadContent : undefined); });
+  $effect(() => { renderer?.setThumbnailLoader(shown ? thumbnailClient : undefined); });
   $effect(() => { renderer?.setThumbnailsEnabled(showThumbnails); });
   $effect(() => { renderer?.setColors(colorMode); });
   $effect(() => { renderer?.setAutoRotate(autoRotate); });

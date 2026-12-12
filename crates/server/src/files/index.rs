@@ -424,7 +424,7 @@ pub(super) fn observe(
     let extension = file_extension(location.name(), entry.kind);
     let previous: Option<(String, bool)> = conn
         .query_row(
-            "SELECT revision, entry_kind IS NOT NULL AND extension=?2 FROM search_state WHERE entry_id=?1",
+            "SELECT revision, entry_kind IS NOT NULL AND extension=?2 AND size_bytes IS NOT NULL FROM search_state WHERE entry_id=?1",
             params![id, extension],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -440,17 +440,18 @@ pub(super) fn observe(
         return Ok(false);
     }
     conn.execute(
-        "INSERT INTO search_state (entry_id, revision, entry_kind, extension, modified_seconds)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO search_state (entry_id, revision, entry_kind, extension, modified_seconds, size_bytes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision,
            entry_kind=excluded.entry_kind, extension=excluded.extension,
-           modified_seconds=excluded.modified_seconds",
+           modified_seconds=excluded.modified_seconds, size_bytes=excluded.size_bytes",
         params![
             id,
             current,
             entry_kind(entry.kind),
             extension,
-            entry.mtime_sec
+            entry.mtime_sec,
+            i64::try_from(entry.size).unwrap_or(i64::MAX),
         ],
     )?;
     if same_revision {

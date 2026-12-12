@@ -309,22 +309,51 @@ test('starts Keycloak sign-in via the server login route', async ({ page }) => {
   await expect(page).toHaveTitle('Synthetic Keycloak redirect');
 });
 
-test('animates the sign-in background and honors reduced motion', async ({ page }) => {
+test('draws sign-in currents around the pointer and honors reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.route('**/auth/session', (route) => route.fulfill({ json: { mode: 'oidc' } }));
   await page.goto('/files/');
   await expect(page.getByRole('button', { name: 'Sign in with Keycloak' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Connect to your files' })).toHaveCSS('backdrop-filter', /blur/);
   const canvas = page.locator('.drive-gate-lights canvas');
+  const tile = page.locator('.brand-mark svg');
+  const runningShimmers = () => tile.evaluate((element) => element.getAnimations({ subtree: true })
+    .filter((animation) => animation.playState === 'running').length);
   await expect(canvas).toBeVisible();
+  await expect(tile).toBeVisible();
+  await expect.poll(runningShimmers).toBeGreaterThan(0);
   const readFrame = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
   const initial = await readFrame();
   await expect.poll(readFrame).not.toBe(initial);
+
+  const pointer = { x: 150, y: 145 };
+  const nearbyPixels = () => canvas.evaluate((element: HTMLCanvasElement, { x, y }) => {
+    const scale = element.width / element.clientWidth;
+    const size = Math.round(68 * scale);
+    const pixels = element.getContext('2d')!.getImageData(
+      Math.round((x - 34) * scale), Math.round((y - 34) * scale), size, size
+    ).data;
+    let visible = 0;
+    for (let index = 3; index < pixels.length; index += 4) {
+      if (pixels[index] > 45) visible += 1;
+    }
+    return visible;
+  }, pointer);
+  await expect.poll(nearbyPixels).toBeGreaterThan(8);
+  const beforePointer = await readFrame();
+  await page.mouse.move(pointer.x, pointer.y);
+  await expect.poll(readFrame).not.toBe(beforePointer);
+  await expect.poll(nearbyPixels).toBeGreaterThan(8);
+
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(page.locator('.brand-mark i').first()).toHaveCSS('animation-name', 'none');
+  await expect.poll(runningShimmers).toBe(0);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const stillFrame = await readFrame();
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
   expect(await readFrame()).toBe(stillFrame);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect.poll(readFrame).not.toBe(stillFrame);
+  await expect.poll(runningShimmers).toBeGreaterThan(0);
   expect((await page.request.get('/arcdos.svg')).ok()).toBe(true);
 });
 

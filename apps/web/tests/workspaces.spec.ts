@@ -411,3 +411,46 @@ test('resizes the preview by pointer and keyboard and remembers the width', asyn
   await expect(preview).toBeVisible();
   await expect(preview.getByLabel('File contents')).toHaveText('abc');
 });
+
+test('filters Photos by vault visibility and navigates the filtered files', async ({ page }) => {
+  await fixture(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=', 'base64');
+  const media = ['open-photo.png', 'vault-photo.png'].map((name, index) => ({
+    entry: { ...publicFile, entryId: `photo-${index}`, name, hidden: index === 1, sizeBytes: BigInt(image.length) },
+    path: name
+  }));
+  await page.context().route('**/arcdos.search.v1.SearchService/ListVectorFiles', async (route) => {
+    const headers = await route.request().allHeaders();
+    const unlocked = headers.cookie?.includes(vaultCookie);
+    await route.fulfill(wire(ListVectorFilesResponseSchema, { files: unlocked ? media : [media[0]] }));
+  });
+  await page.context().route('**/api/files/v1/photo-*/content', (route) => route.fulfill({ contentType: 'image/png', body: image }));
+  await page.goto('/files/');
+  await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Photos' }).click();
+  const visibility = page.getByRole('combobox', { name: 'Visibility', exact: true });
+  const filters = page.getByRole('button', { name: 'Photo filters', exact: true });
+  const closeFilters = page.getByRole('button', { name: 'Close photo filters', exact: true });
+  const openPhoto = page.getByRole('button', { name: 'open-photo.png', exact: true });
+  const vaultedPhoto = page.getByRole('button', { name: 'vault-photo.png', exact: true });
+  await expect(openPhoto).toBeVisible();
+  await filters.click();
+  await visibility.selectOption('vaulted');
+  await expect(page.getByText('Unlock the vault to view vaulted media.')).toBeVisible();
+  await expect(vaultedPhoto).toHaveCount(0);
+  await closeFilters.click();
+  await unlock(page);
+  await filters.click();
+  await expect(visibility).toHaveValue('vaulted');
+  await expect(vaultedPhoto).toBeVisible();
+  await expect(openPhoto).toHaveCount(0);
+  await visibility.selectOption('open');
+  await expect(openPhoto).toBeVisible();
+  await expect(vaultedPhoto).toHaveCount(0);
+  await visibility.selectOption('all');
+  await closeFilters.click();
+  await openPhoto.click();
+  const preview = page.getByRole('dialog', { name: 'open-photo.png' });
+  await preview.getByRole('button', { name: 'Next file' }).click();
+  await expect(page.getByRole('dialog', { name: 'vault-photo.png' })).toBeVisible();
+});

@@ -1254,9 +1254,9 @@ test('shows indexing phases and polls less often when idle', async ({ page, base
 
   const progress = page.getByRole('progressbar', { name: 'Indexing progress', includeHidden: true });
   const logo = page.locator('.drive-sidebar .brand-mark');
-  const animationRate = () => logo.evaluate((mark) => mark.getAnimations({ subtree: true })[0]?.playbackRate);
   await expect(page.getByText('Indexing 1 of 4 items', { exact: true })).toBeVisible();
-  await expect.poll(animationRate).toBeGreaterThan(1);
+  await expect(logo).toHaveAttribute('data-busy', 'true');
+  await expect.poll(() => logo.evaluate((mark) => mark.getAnimations({ subtree: true })[0]?.playbackRate)).toBeGreaterThan(1);
   await expect(progress).toHaveAttribute('value', '25');
   await expect(progress).toHaveAttribute('max', '100');
   await expect(page.getByText('Shared filesystem', { exact: true })).toHaveCount(0);
@@ -1290,7 +1290,7 @@ test('shows indexing phases and polls less often when idle', async ({ page, base
   await expect(page.getByText('Index up to date', { exact: true })).toBeVisible();
   await expect(progress).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expect.poll(animationRate).toBe(1);
+  await expect(logo).not.toHaveAttribute('data-busy', 'true');
 
   unavailable = true;
   const idleRequests = requests;
@@ -1592,8 +1592,14 @@ test('condenses the sidebar by click, keeps navigation, and remembers the layout
   await expect(condense).toHaveAttribute('aria-expanded', 'true');
   await expect.poll(sidebarWidth).toBe(212);
   const mark = condense.locator('.brand-mark');
-  await mark.hover();
-  await expect.poll(() => mark.evaluate((element) => element.getAnimations({ subtree: true })[0]?.playbackRate)).toBeGreaterThan(1);
+  const panes = mark.locator('[data-glass-pane]');
+  const highlights = mark.locator('[data-glass-highlight]');
+  await expect(mark.locator('svg')).toBeVisible();
+  await panes.first().hover();
+  await expect(highlights.first()).toHaveCSS('opacity', '0.84');
+  await panes.nth(1).hover();
+  await expect(highlights.first()).toHaveCSS('opacity', '0');
+  await expect(highlights.nth(1)).toHaveCSS('opacity', '0.84');
   await condense.click();
   await expect(expand).toHaveAttribute('aria-expanded', 'false');
   await expect.poll(sidebarWidth).toBe(70);

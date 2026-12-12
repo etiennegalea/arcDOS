@@ -5,9 +5,11 @@
   import type { CanvasMenuTarget, EntryMenuTarget } from './EntryMenu.svelte';
   import { searchableFileTypes } from './file-types';
   import Icon from './Icon.svelte';
+  import GifTile from './GifTile.svelte';
+  import type { ContentLoader } from './preview';
   import PhotoDateScrollbar from './PhotoDateScrollbar.svelte';
   import { formatPhotoDate, layoutPhotos, photoRowAt, type PhotoDay } from './photo-layout';
-  import { thumbnailMedia, type ThumbnailImage } from './thumbnail-frame';
+  import { isGif, thumbnailMedia, type GifPlayback, type ThumbnailImage } from './thumbnail-frame';
 
   type ThumbnailLoader = (entry: Entry, signal: AbortSignal) => Promise<ThumbnailImage | null>;
   type Props = {
@@ -35,12 +37,14 @@
     canSelectDays?: boolean;
     loadingPhotos?: boolean;
     loadThumbnail?: ThumbnailLoader;
+    loadContent?: ContentLoader;
+    gifPlayback?: GifPlayback;
   };
 
   let {
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
-    readOnly = false, autoLoad = true, loadThumbnail, onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
+    readOnly = false, autoLoad = true, loadThumbnail, loadContent, gifPlayback = 'off', onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
     listLabel = 'Files and folders', photoDays, canSelectDays = false, loadingPhotos = false
   }: Props = $props();
 
@@ -640,7 +644,9 @@
             >
               <span class="entry-icon" class:folder-icon={icon === 'folder'} class:image-icon={icon === 'image'}
                 class:vault-thumbnail={entry.hidden && !!thumbnail} class:photo-tile-placeholder={waitingForPhoto}>
-                {#if thumbnail}
+                {#if thumbnail && loadContent && gifPlayback !== 'off' && isGif(entry.name)}
+                  <GifTile {entry} still={thumbnail.url} mode={gifPlayback} load={loadContent} contain={mosaic} />
+                {:else if thumbnail}
                   <img src={thumbnail.url} alt="" draggable="false" decoding="async" />
                 {:else if !waitingForPhoto && !movie}
                   <Icon name={icon} size={view === 'grid' ? 33 : 18} />

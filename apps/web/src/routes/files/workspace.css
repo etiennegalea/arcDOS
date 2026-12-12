@@ -70,10 +70,12 @@
   box-sizing: border-box;
   width: min(100%, 27rem);
   padding: clamp(1.4rem, 5vw, 2.25rem);
-  border: 1px solid var(--drive-border);
+  border: 1px solid light-dark(#fff9, #b9d1ff38);
   border-radius: 1rem;
-  background: var(--drive-surface);
-  box-shadow: 0 12px 38px var(--drive-shadow);
+  background: linear-gradient(148deg, light-dark(#fff6, #d1e9ff17), transparent 68%),
+    light-dark(#f7fffc85, #13182380);
+  backdrop-filter: blur(3px) saturate(145%);
+  box-shadow: inset 0 1px 0 light-dark(#fff8, #e0efff16), 0 16px 48px var(--drive-shadow);
 }
 .drive-connect-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .drive-connect-title { margin-block: 1.9rem 1.35rem; }

@@ -164,7 +164,7 @@ export async function loadPreview(
   const buffer = await blob.arrayBuffer();
   let text: string;
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(buffer, { stream: truncated });
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer, { stream: truncated });
   } catch {
     return { kind: 'unavailable', message: 'Text preview requires UTF-8 content.' };
   }

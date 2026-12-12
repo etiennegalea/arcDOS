@@ -141,6 +141,8 @@ pub(super) struct Intent {
     pub action: Action,
     pub origin: Option<Origin>,
     pub upload_id: Option<String>,
+    #[serde(default)]
+    pub preserve_hidden: bool,
 }
 
 impl Intent {
@@ -204,7 +206,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 12 {
+        if version > 13 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -282,11 +284,68 @@ impl Catalog {
         if version < 12 {
             index::migrate_capture_dates(&conn)?;
         }
+        if version < 13 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE search_state ADD COLUMN size_bytes INTEGER;
+                 CREATE TABLE thumbnails (
+                     cache_key TEXT NOT NULL UNIQUE,
+                     image BLOB NOT NULL
+                 );
+                 PRAGMA user_version=13;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self(conn))
     }
 
     pub fn connection(&self) -> &Connection {
         &self.0
+    }
+
+    pub fn storage_file_types(&self, unlocked: bool) -> Result<Vec<(String, u64)>> {
+        let sql = format!(
+            "SELECT s.extension, SUM(CAST(s.size_bytes AS REAL)) AS bytes
+             FROM search_state s JOIN entries e ON s.entry_id=e.id
+             WHERE e.area=0 AND s.entry_kind=1 AND s.size_bytes>0 AND (?1 OR ({VISIBLE_ENTRY}))
+             GROUP BY s.extension ORDER BY bytes DESC, s.extension LIMIT 127"
+        );
+        let mut query = self.0.prepare_cached(&sql)?;
+        let rows = query.query_map([unlocked], |row| {
+            Ok((row.get(0)?, row.get::<_, f64>(1)? as u64))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn thumbnail(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT image FROM thumbnails WHERE cache_key=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn cache_thumbnail(&self, key: &str, image: &[u8]) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO thumbnails (cache_key, image) VALUES (?1, ?2)",
+            params![key, image],
+        )?;
+        // Limit the number of entries and the bytes per entry independently.
+        tx.execute("DELETE FROM thumbnails WHERE rowid <= (SELECT rowid FROM thumbnails ORDER BY rowid DESC LIMIT 1 OFFSET 2048)", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn explicitly_hidden(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .0
+            .query_row("SELECT hidden FROM entries WHERE id=?1", [id], |row| {
+                row.get(0)
+            })?)
     }
 
     pub fn location_hidden(&self, location: &Location) -> Result<bool> {
@@ -517,11 +576,12 @@ impl Catalog {
             ],
         )?;
         tx.execute(
-            "UPDATE entries SET hidden=hidden AND NOT ?2, trash_hidden=?3 WHERE id=?1",
+            "UPDATE entries SET hidden=(hidden AND NOT ?2) OR ?4, trash_hidden=?3 WHERE id=?1",
             params![
                 intent.id,
                 clear_hidden,
                 matches!(intent.action, Action::Trashed) && source_hidden,
+                intent.preserve_hidden,
             ],
         )?;
         index::observe(&tx, &intent.id, &intent.to, entry)?;
@@ -896,6 +956,7 @@ mod tests {
             action: Action::Removed,
             origin: None,
             upload_id: None,
+            preserve_hidden: false,
         };
         assert!(!catalog.purge_allowed(&intent, 99).unwrap());
         assert!(catalog.purge_allowed(&intent, 100).unwrap());
@@ -963,6 +1024,7 @@ mod tests {
             action: Action::Removed,
             origin: None,
             upload_id: None,
+            preserve_hidden: false,
         };
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(SCHEMA_V1).unwrap();
@@ -1075,6 +1137,7 @@ mod tests {
             action: Action::Removed,
             origin: None,
             upload_id: None,
+            preserve_hidden: false,
         };
         let catalog = Catalog::open(Path::new(":memory:")).unwrap();
         catalog
@@ -1170,7 +1233,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            12
+            13
         );
     }
 
@@ -1183,6 +1246,8 @@ mod tests {
             .connection()
             .execute_batch(
                 "ALTER TABLE search_state DROP COLUMN capture_date;
+                 ALTER TABLE search_state DROP COLUMN size_bytes;
+                 DROP TABLE thumbnails;
                  PRAGMA user_version=11;
                  INSERT INTO entries (id, area, path, identity) VALUES
                      ('existing-image', 0, 'old.jpg', '{}'),

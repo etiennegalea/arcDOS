@@ -1,6 +1,8 @@
 <script module lang="ts">
   import type { Snippet } from 'svelte';
 
+  export type PhotoVisibility = 'all' | 'open' | 'vaulted';
+
   export type PhotoGalleryView = {
     controls: Snippet;
     gallery: Snippet<[Snippet]>;
@@ -24,13 +26,19 @@
   import { photoDate, type PhotoEntry } from './photo-layout';
   import Preview from './Preview.svelte';
   import PhotoFaces from './PhotoFaces.svelte';
+  import type { GifPlayback } from './thumbnail-frame';
 
   type Photo = VectorFile & PhotoEntry;
-  let { client, items = $bindable<PhotoEntry[]>([]), busy = $bindable(false), previewEntry, onClose, onDownload, onOpenFolder, children }: {
+  let { client, items = $bindable<PhotoEntry[]>([]), busy = $bindable(false), previewEntry, vaultUnlocked, gifPlayback, visibility = $bindable<PhotoVisibility>('all'), previous, next, onClose, onDownload, onOpenFolder, children }: {
     client: FileClient;
     items?: PhotoEntry[];
     busy?: boolean;
     previewEntry: Entry | null;
+    vaultUnlocked: boolean;
+    gifPlayback: GifPlayback;
+    visibility?: PhotoVisibility;
+    previous?: () => void;
+    next?: () => void;
     onClose: () => void;
     onDownload: (entry: Entry) => void;
     onOpenFolder: () => void;
@@ -78,6 +86,8 @@
   const formats = $derived(unique(photos.map((photo) => extension(photo.entry.name))));
   const filtered = $derived.by(() => {
     return photos.filter((photo) => {
+      if (visibility === 'open' && photo.entry.hidden) return false;
+      if (visibility === 'vaulted' && (!vaultUnlocked || !photo.entry.hidden)) return false;
       if (category === 'unclassified' ? photo.imageTopic : category && category !== `topic:${fold(photo.imageTopic)}`) return false;
       const visibleFaces = photo.faces.filter((face) => !face.hidden);
       if (faceGroup === 'any' ? !visibleFaces.length : faceGroup && !visibleFaces.some((face) => face.groupId === faceGroup)) return false;
@@ -92,7 +102,7 @@
     }).map(({ entry, date }) => ({ entry, date }));
   });
   const mediaCount = $derived(filtered.some(({ entry }) => videoExtensions.includes(extension(entry.name))) ? 'media item' : 'photo');
-  const resetKey = $derived(JSON.stringify([query, category, person, faceGroup, format, mediaType, includeVisual, refreshCount]));
+  const resetKey = $derived(JSON.stringify([query, category, person, faceGroup, format, mediaType, visibility, includeVisual, refreshCount]));
 
   $effect(() => { items = filtered; });
   $effect(() => { void previewEntry?.entryId; untrack(resetPreview); });
@@ -181,10 +191,14 @@
     loadError = '';
     photos = [];
     const collected = new SvelteMap<string, Photo>();
+    let lastPaint = -Infinity;
     try {
       await readPhotoPages(source, signal, (batch) => {
         for (const photo of batch) collected.set(photo.entry.entryId, photo);
-        if (!photos.length && collected.size) photos = [...collected.values()];
+        if (collected.size && performance.now() - lastPaint >= 300) {
+          lastPaint = performance.now();
+          photos = [...collected.values()];
+        }
       });
       if (!signal.aborted) photos = [...collected.values()];
     } catch (error) {
@@ -346,6 +360,15 @@
       </select>
     </label>
     <label class="filter">
+      Visibility
+      <select bind:value={visibility}>
+        <option value="all">All</option>
+        <option value="open">Open</option>
+        <option value="vaulted">Vaulted</option>
+      </select>
+    </label>
+    {#if visibility === 'vaulted' && !vaultUnlocked}<p class="gallery-error" role="status">Unlock the vault to view vaulted media.</p>{/if}
+    <label class="filter">
       Media type
       <select bind:value={mediaType}>
         <option value="">All media</option>
@@ -378,7 +401,7 @@
 
 {#snippet mediaPreview()}
 {#if active}
-  <Preview entry={active.entry} load={client.content} bind:busy={previewBusy} photoFullscreen {onClose} {onDownload} {onOpenFolder}>
+  <Preview entry={active.entry} load={client.content} bind:busy={previewBusy} photoFullscreen {gifPlayback} {previous} {next} {onClose} {onDownload} {onOpenFolder}>
     {#snippet imageOverlay()}
       {#each active.faces as face, index (face.faceId)}
         {#if !face.hidden}

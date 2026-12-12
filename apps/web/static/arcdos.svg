@@ -1,19 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <radialGradient id="teal" cx="23%" cy="19%" r="72%">
-      <stop stop-color="#42ebbb"/><stop offset="1" stop-color="#42ebbb" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="violet" cx="84%" cy="79%" r="68%">
-      <stop stop-color="#a571fd"/><stop offset="1" stop-color="#5485f9" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="peach" cx="15%" cy="95%" r="48%">
-      <stop stop-color="#fca98b" stop-opacity=".9"/><stop offset="1" stop-color="#fca98b" stop-opacity="0"/>
-    </radialGradient>
+    <clipPath id="frame"><rect width="64" height="64" rx="18"/></clipPath>
   </defs>
-  <rect width="64" height="64" rx="17" fill="#101d2a"/>
-  <rect width="64" height="64" rx="17" fill="url(#teal)"/>
-  <rect width="64" height="64" rx="17" fill="url(#violet)"/>
-  <rect width="64" height="64" rx="17" fill="url(#peach)"/>
-  <rect x=".75" y=".75" width="62.5" height="62.5" rx="16.25" fill="none" stroke="#b1f4ec" stroke-opacity=".3" stroke-width="1.5"/>
-  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" transform="translate(9 8) scale(1.9167)" fill="none" stroke="#f5fffc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g clip-path="url(#frame)" stroke="#141a29" stroke-width="2.5" stroke-linejoin="round">
+    <path d="M0 0H27L18 16 0 22Z" fill="#69c9c0"/>
+    <path d="M27 0H53L39 19 18 16Z" fill="#89c6e4"/>
+    <path d="M53 0H64V15L39 19Z" fill="#9389d6"/>
+    <path d="M0 22L18 16 24 36 0 47Z" fill="#36a594"/>
+    <path d="M18 16L39 19 24 36Z" fill="#eabb73"/>
+    <path d="M39 19L64 15 46 35Z" fill="#678ce2"/>
+    <path d="M64 15V38L46 35Z" fill="#b28ad6"/>
+    <path d="M39 19L46 35 24 36Z" fill="#70c8c0"/>
+    <path d="M0 47L24 36 28 64H0Z" fill="#507ab7"/>
+    <path d="M24 36L46 35 43 53 28 64Z" fill="#8580d0"/>
+    <path d="M46 35L64 38V54L43 53Z" fill="#d68f87"/>
+    <path d="M28 64L43 53 55 64Z" fill="#6197d6"/>
+    <path d="M43 53L64 54V64H55Z" fill="#8c83ce"/>
+  </g>
+  <rect x="1" y="1" width="62" height="62" rx="18" fill="none" stroke="#d8eaff" stroke-opacity=".36"/>
 </svg>

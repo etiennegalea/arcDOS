@@ -185,6 +185,7 @@ fn crash_after_expired_trash_rename_recovers_before_physical_cleanup() {
         action: Action::Removed,
         origin: None,
         upload_id: None,
+        preserve_hidden: false,
     };
     assert!(
         store
@@ -299,6 +300,7 @@ fn purge_rollback_recovers_crashes_before_and_after_the_return_rename() {
             action: Action::Removed,
             origin: None,
             upload_id: None,
+            preserve_hidden: false,
         };
         assert!(
             store
@@ -368,6 +370,7 @@ async fn blocked_physical_cleanup_does_not_starve_healthy_jobs_and_persists_retr
             action: Action::Removed,
             origin: None,
             upload_id: None,
+            preserve_hidden: false,
         };
         assert!(
             store

@@ -443,7 +443,9 @@ async function abortableDelay(milliseconds: number, signal: AbortSignal) {
 
 async function downloadFile(task: DownloadTask, name: string, signal: AbortSignal, progress: Progress) {
   progress('downloading', 0);
-  const response = await task.client.content(task.entryId, { signal });
+  const response = await task.client.content(task.entryId, {
+    signal, headers: { 'X-ArcDOS-Transfer': 'download' }
+  });
   if (!response.ok || !response.body) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error(`Download failed (HTTP ${response.status}).`);

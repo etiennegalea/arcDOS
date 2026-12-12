@@ -20,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio_util::io::{ReaderStream, StreamReader};
 use uuid::Uuid;
 
-use super::{Error, FileApi};
+use super::{Error, FileApi, live_transfers::Observer};
 
 const UPLOAD_OFFSET: HeaderName = HeaderName::from_static("upload-offset");
 const READ_BUFFER_BYTES: usize = 64 * 1024;
@@ -30,6 +30,10 @@ pub(super) fn router(api: Arc<FileApi>) -> Router {
         .route(
             "/api/files/v1/{entry_id}/content",
             get(download).head(download),
+        )
+        .route(
+            "/api/files/v1/{entry_id}/thumbnail",
+            get(super::thumbnail::get).put(super::thumbnail::put),
         )
         .route("/api/files/v1/uploads/{upload_id}", patch(append_upload))
         .with_state(api)
@@ -80,6 +84,16 @@ async fn download(
             return http_error(StatusCode::INTERNAL_SERVER_ERROR, "Could not seek the file");
         }
         let hidden = resource.hidden;
+        let transfer = (status == StatusCode::OK
+            && headers
+                .get("x-arcdos-transfer")
+                .is_some_and(|value| value == "download"))
+        .then(|| Observer::from_request(&headers, &extensions))
+        .flatten()
+        .map(|owner| {
+            api.live_transfers
+                .download(owner, resource.id, resource.name.clone(), size)
+        });
         Body::from_stream(
             ReaderStream::with_capacity(file.take(length), READ_BUFFER_BYTES).and_then(
                 move |chunk| {
@@ -89,6 +103,9 @@ async fn download(
                             "vault is locked",
                         ))
                     } else {
+                        if let Some(transfer) = &transfer {
+                            transfer.advance(chunk.len());
+                        }
                         Ok(chunk)
                     };
                     std::future::ready(result)
@@ -140,16 +157,20 @@ async fn append_upload(
     if length > MAX_CHUNK_BYTES {
         return http_error(StatusCode::PAYLOAD_TOO_LARGE, "Upload chunk is too large");
     }
-    if let Err(error) = api
+    let upload = match api
         .authorized_upload(id, api.vault_access(&headers, &extensions))
         .await
     {
-        return error_response(error);
-    }
+        Ok(upload) => upload,
+        Err(error) => return error_response(error),
+    };
+    let observer = Observer::from_request(&headers, &extensions);
+    api.live_transfers.upload(&upload, observer);
 
     let reader = StreamReader::new(body.into_data_stream().map_err(io::Error::other));
     let mut response = match api.uploads.append(id, offset, length, reader).await {
         Ok(upload) => {
+            api.live_transfers.upload(&upload, observer);
             let mut response = StatusCode::NO_CONTENT.into_response();
             response
                 .headers_mut()
@@ -163,7 +184,12 @@ async fn append_upload(
                 .insert(UPLOAD_OFFSET, HeaderValue::from(expected));
             response
         }
-        Err(error) => return error_response(error.into()),
+        Err(error) => {
+            if matches!(error, TransferError::NotFound) {
+                api.live_transfers.remove(id);
+            }
+            return error_response(error.into());
+        }
     };
     response
         .headers_mut()
@@ -171,8 +197,15 @@ async fn append_upload(
     response
 }
 
-fn error_response(error: Error) -> Response {
-    http_error(error.status(), error.message())
+pub(super) fn error_response(error: Error) -> Response {
+    let mut response = http_error(error.status(), error.message());
+    if matches!(error, Error::VaultLocked) {
+        response.headers_mut().insert(
+            HeaderName::from_static("x-arcdos-vault-locked"),
+            HeaderValue::from_static("1"),
+        );
+    }
+    response
 }
 
 fn http_error(status: StatusCode, message: &'static str) -> Response {
@@ -279,7 +312,7 @@ fn range_number(value: &str) -> Option<u64> {
     })
 }
 
-fn etag(revision: &str) -> HeaderValue {
+pub(super) fn etag(revision: &str) -> HeaderValue {
     let mut value = String::with_capacity(revision.len() * 2 + 2);
     value.push('"');
     for byte in revision.bytes() {

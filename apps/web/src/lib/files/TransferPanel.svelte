@@ -1,26 +1,30 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import { TransferDirection, type ActiveTransfer } from '../gen/arcdos/files/v1/files_pb';
   import { isActiveTransfer, type TransferCounts, type TransferJob, type TransferStatus } from './transfers';
 
   interface Props {
     jobs: readonly TransferJob[];
+    remoteTransfers: readonly ActiveTransfer[];
     counts: TransferCounts;
     onCancel: (id: number) => void;
     onRetry: (id: number) => void;
     onDismiss: (id: number) => void;
   }
 
-  let { jobs, counts, onCancel, onRetry, onDismiss }: Props = $props();
+  let { jobs, remoteTransfers, counts, onCancel, onRetry, onDismiss }: Props = $props();
   let expanded = $state(false);
   let trigger = $state<HTMLButtonElement>();
   let active = $derived(jobs.filter(isActiveTransfer));
   let interrupted = $derived(jobs.filter((job) => job.status === 'failed'));
   let history = $derived(jobs.filter((job) => job.status === 'completed' || job.status === 'canceled').reverse());
   let failed = $derived(interrupted.length);
-  let summary = $derived(`${counts.completed} of ${counts.total} complete`);
-  let total = $derived(active.reduce((sum, job) => sum + job.total, 0));
+  let summary = $derived(`${counts.completed} of ${counts.total} complete${remoteTransfers.length ? `, ${remoteTransfers.length} active on other devices or tabs` : ''}`);
+  let total = $derived(active.reduce((sum, job) => sum + job.total, 0)
+    + remoteTransfers.reduce((sum, job) => sum + Number(job.sizeBytes), 0));
   let transferred = $derived(active.reduce((sum, job) =>
-    sum + (job.status === 'queued' || job.status === 'hashing' ? 0 : Math.min(job.bytes, job.total)), 0));
+    sum + (job.status === 'queued' || job.status === 'hashing' ? 0 : Math.min(job.bytes, job.total)), 0)
+    + remoteTransfers.reduce((sum, job) => sum + Number(job.transferredBytes), 0));
   let overall = $derived(total ? Math.floor(transferred / total * 100)
     : !active.length && counts.total ? Math.floor(counts.completed / counts.total * 100) : 0);
 
@@ -49,12 +53,16 @@
     return job.total ? Math.min(100, Math.floor(job.bytes / job.total * 100)) : 0;
   }
 
+  function remotePercentage(job: ActiveTransfer) {
+    return job.sizeBytes ? Math.min(100, Number(job.transferredBytes * 100n / job.sizeBytes)) : 0;
+  }
+
   function isProgress(job: TransferJob) {
     return ['hashing', 'uploading', 'committing', 'downloading'].includes(job.status);
   }
 </script>
 
-{#if jobs.length}
+{#if jobs.length || remoteTransfers.length}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape minimizes the panel from any focused transfer control.) -->
   <section class="transfers" aria-label="Transfers" onkeydown={minimize}>
     <button
@@ -72,7 +80,7 @@
         <span class="track" class:interrupted={!!failed} aria-hidden="true">
           <span style:width={`${overall}%`}></span>
         </span>
-        <span class="count">{counts.completed}/{counts.total}</span>
+        <span class="count">{counts.completed}/{counts.total + remoteTransfers.length}</span>
       </span>
       <span class:rotated={expanded}><Icon name="chevron-down" size={12} /></span>
     </button>
@@ -81,6 +89,26 @@
         <strong>Transfers</strong>
         <span>{counts.completed}/{counts.total}{failed ? ` · ${failed} interrupted` : ''}</span>
       </div>
+      {#if remoteTransfers.length}
+        <div class="panel-heading remote-heading">Other devices and tabs</div>
+        <ul aria-label="Transfers on other devices and tabs">
+          {#each remoteTransfers as job (job.transferId)}
+            {@const upload = job.direction === TransferDirection.UPLOAD}
+            {@const phase = upload ? 'Uploading' : 'Downloading'}
+            <li>
+              <div class="job-title">
+                <Icon name={upload ? 'upload' : 'download'} size={16} />
+                <strong title={job.name}>{job.name}</strong>
+                <span class="phase">{phase}</span>
+              </div>
+              <div class="job-progress">
+                <progress aria-label={`${phase} ${job.name}`} max="100" value={remotePercentage(job)}></progress>
+                <span aria-hidden="true">{remotePercentage(job)}%</span>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
       <ul>
         {#each [...active, ...interrupted, ...history] as job (job.id)}
           <li>
@@ -208,6 +236,7 @@
   }
 
   .panel-heading strong { color: var(--drive-text); }
+  .remote-heading { background: var(--drive-surface); }
   .rotated {
     transform: rotate(180deg);
   }

@@ -3,7 +3,7 @@ import {
   PerspectiveCamera, Points, PointsMaterial, Scene, ShaderMaterial, Spherical, Uint32BufferAttribute, Vector3, Vector4, WebGLRenderer
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { ContentLoader } from './preview';
+import type { FileClient } from './client';
 import { thumbnailMedia } from './thumbnail-frame';
 import { colorGroup, groupColor, type ColorMode, type Connection, type Point } from './vector-map';
 import { createVectorThumbnails, thumbnailSize, thumbnailSlots } from './vector-thumbnails';
@@ -65,7 +65,7 @@ export function createVectorRenderer(
   let points: Point[] = [];
   let mediaPoints: Point[] = [];
   let highlighted: Point | undefined;
-  let thumbnailLoader: ContentLoader | undefined;
+  let thumbnailLoader: FileClient | undefined;
   let thumbnailsEnabled = true;
   let thumbnailRefresh: number | undefined;
   let thumbnailsSampledAt = -Infinity;
@@ -392,7 +392,7 @@ export function createVectorRenderer(
       }
     },
     setColors,
-    setThumbnailLoader(load: ContentLoader | undefined) {
+    setThumbnailLoader(load: FileClient | undefined) {
       thumbnailLoader = load;
       clearTimeout(thumbnailRefresh);
       thumbnailRefresh = undefined;

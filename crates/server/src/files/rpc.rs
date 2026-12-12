@@ -21,6 +21,7 @@ use super::{
     catalog::Change,
     faces::{Correction, Face},
     index,
+    live_transfers::Observer,
     semantic::{Candidate, EmbeddingKind, SemanticIndex, image_extension, project},
     store::{Resource, SearchHit, parse_id},
 };
@@ -37,10 +38,13 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
         service::FILE_SERVICE_LIST_TRASH_SPEC.procedure,
         service::FILE_SERVICE_LIST_CHANGES_SPEC.procedure,
         service::FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC.procedure,
+        service::FILE_SERVICE_SAVE_TEXT_SPEC.procedure,
+        service::FILE_SERVICE_GET_STORAGE_BREAKDOWN_SPEC.procedure,
         service::TRANSFER_SERVICE_BEGIN_UPLOAD_SPEC.procedure,
         service::TRANSFER_SERVICE_GET_UPLOAD_SPEC.procedure,
         service::TRANSFER_SERVICE_COMMIT_UPLOAD_SPEC.procedure,
         service::TRANSFER_SERVICE_CANCEL_UPLOAD_SPEC.procedure,
+        service::TRANSFER_SERVICE_LIST_ACTIVE_TRANSFERS_SPEC.procedure,
         search_service::SEARCH_SERVICE_SEARCH_FILES_SPEC.procedure,
         search_service::SEARCH_SERVICE_GET_INDEXING_STATUS_SPEC.procedure,
         search_service::SEARCH_SERVICE_SET_TAGS_SPEC.procedure,
@@ -62,6 +66,8 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
         .fold(connect, |router, procedure| {
             let limits = if *procedure == service::FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC.procedure {
                 limits.with_max_request_body_size(32 * 1024)
+            } else if *procedure == service::FILE_SERVICE_SAVE_TEXT_SPEC.procedure {
+                limits.with_max_request_body_size(800 * 1024)
             } else {
                 limits
             };
@@ -779,6 +785,44 @@ impl service::FileService for FileApi {
         })
     }
 
+    async fn save_text(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, pb::SaveTextRequest>,
+    ) -> ServiceResult<pb::SaveTextResponse> {
+        let request = request.to_owned_message();
+        let entry = self
+            .run_visible(&ctx, move |store| {
+                store.save_text(&request.entry_id, &request.expected_revision, &request.text)
+            })
+            .await?;
+        Response::ok(pb::SaveTextResponse {
+            entry: to_entry(entry).into(),
+            ..Default::default()
+        })
+    }
+
+    async fn get_storage_breakdown(
+        &self,
+        ctx: RequestContext,
+        _request: ServiceRequest<'_, pb::GetStorageBreakdownRequest>,
+    ) -> ServiceResult<pb::GetStorageBreakdownResponse> {
+        let breakdown = self
+            .run_visible(&ctx, |store| store.storage_file_types())
+            .await?;
+        Response::ok(pb::GetStorageBreakdownResponse {
+            file_types: breakdown
+                .into_iter()
+                .map(|(extension, size_bytes)| pb::StorageFileType {
+                    extension,
+                    size_bytes,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        })
+    }
+
     async fn set_entries_hidden(
         &self,
         ctx: RequestContext,
@@ -798,6 +842,23 @@ impl service::FileService for FileApi {
 
 #[allow(refining_impl_trait)]
 impl service::TransferService for FileApi {
+    async fn list_active_transfers(
+        &self,
+        ctx: RequestContext,
+        _request: ServiceRequest<'_, pb::ListActiveTransfersRequest>,
+    ) -> ServiceResult<pb::ListActiveTransfersResponse> {
+        let observer = Observer::from_request(ctx.headers(), ctx.extensions())
+            .ok_or_else(|| ConnectError::unauthenticated("sign-in required"))?;
+        let active = self.live_transfers.clone();
+        let transfers = self
+            .run_visible(&ctx, move |store| Ok(active.list(store, observer)))
+            .await?;
+        Response::ok(pb::ListActiveTransfersResponse {
+            transfers,
+            ..Default::default()
+        })
+    }
+
     async fn begin_upload(
         &self,
         ctx: RequestContext,
@@ -828,6 +889,10 @@ impl service::TransferService for FileApi {
             })
             .await
             .map_err(Error::from)?;
+        self.live_transfers.upload(
+            &upload,
+            Observer::from_request(ctx.headers(), ctx.extensions()),
+        );
         Response::ok(pb::BeginUploadResponse {
             upload: to_upload(upload).into(),
             ..Default::default()
@@ -860,6 +925,7 @@ impl service::TransferService for FileApi {
         let entry = self
             .commit(id, expected, replacement, self.rpc_vault_access(&ctx))
             .await?;
+        self.live_transfers.remove(id);
         Response::ok(pb::CommitUploadResponse {
             entry: to_entry(entry).into(),
             ..Default::default()
@@ -875,6 +941,7 @@ impl service::TransferService for FileApi {
         self.authorized_upload(id, self.rpc_vault_access(&ctx))
             .await?;
         self.uploads.cancel(id).await.map_err(Error::from)?;
+        self.live_transfers.remove(id);
         Response::ok(pb::CancelUploadResponse::default())
     }
 }

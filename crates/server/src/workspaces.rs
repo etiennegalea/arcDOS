@@ -25,10 +25,10 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use connectrpc::{ConnectError, Limits, RequestContext, Response, ServiceRequest, ServiceResult};
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::{BoxError, auth, files};
@@ -40,7 +40,7 @@ const MAX_BROWSER_GRANTS: i64 = 16_384;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct VaultPrincipal {
-    key: [u8; 32],
+    pub(crate) key: [u8; 32],
     expires_at: Option<i64>,
 }
 
@@ -61,6 +61,9 @@ impl VaultPrincipal {
         self
     }
 }
+
+#[derive(Clone, Copy)]
+pub(super) struct AccountKey(pub(super) [u8; 32]);
 
 #[derive(Clone, Copy)]
 pub(super) struct BrowserGrant {
@@ -242,8 +245,13 @@ impl Gate {
         }
         let browser = open_browser_grants(state)?;
         browser.execute(
-            "DELETE FROM browser_grants WHERE password_hash<>?1 OR expires_at<=unixepoch()",
+            "DELETE FROM vault_password WHERE bootstrap<>?1",
             [token_key(&hash)],
+        )?;
+        let current = effective_password(&browser, &hash)?;
+        browser.execute(
+            "DELETE FROM browser_grants WHERE password_hash<>?1 OR expires_at<=unixepoch()",
+            [token_key(&current)],
         )?;
         Ok(Self {
             hash: hash.into(),
@@ -265,7 +273,10 @@ impl Gate {
         sessions.contains_key(&token_key(token))
     }
 
-    async fn verify_password(&self, password: String) -> Result<(), ConnectError> {
+    async fn verify_password(
+        &self,
+        password: String,
+    ) -> Result<OwnedSemaphorePermit, ConnectError> {
         if password.len() > 256 {
             return Err(ConnectError::invalid_argument("password is too long"));
         }
@@ -287,22 +298,59 @@ impl Gate {
         let permit = self.verification.clone().try_acquire_owned().map_err(|_| {
             ConnectError::resource_exhausted("An unlock is already in progress. Try again shortly.")
         })?;
-        let hash = self.hash.clone();
-        let verified = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            PasswordHash::new(&hash)
+        let hash = {
+            let db = self.browser.lock().map_err(|_| vault_unavailable())?;
+            effective_password(&db, &self.hash).map_err(|_| vault_unavailable())?
+        };
+        tokio::task::spawn_blocking(move || {
+            if PasswordHash::new(&hash)
                 .is_ok_and(|hash| argon().verify_password(password.as_bytes(), &hash).is_ok())
+            {
+                Ok(permit)
+            } else {
+                Err(ConnectError::permission_denied("Incorrect vault password"))
+            }
         })
         .await
-        .map_err(|_| ConnectError::internal("vault unavailable"))?;
-        if !verified {
-            return Err(ConnectError::permission_denied("Incorrect vault password"));
+        .map_err(|_| vault_unavailable())?
+    }
+
+    async fn change_password(
+        self: &Arc<Self>,
+        current: String,
+        replacement: String,
+    ) -> Result<(), ConnectError> {
+        if !(12..=256).contains(&replacement.len()) {
+            return Err(ConnectError::invalid_argument(
+                "Use a vault password between 12 and 256 UTF-8 bytes",
+            ));
         }
-        Ok(())
+        let permit = self.verify_password(current).await?;
+        let gate = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let hash = hash_password(&replacement).map_err(|_| vault_unavailable())?;
+            let mut sessions = gate.sessions.lock().map_err(|_| vault_unavailable())?;
+            let mut db = gate.browser.lock().map_err(|_| vault_unavailable())?;
+            let tx = db.transaction().map_err(|_| vault_unavailable())?;
+            tx.execute(
+                "INSERT INTO vault_password (slot, bootstrap, hash) VALUES (1, ?1, ?2)
+                 ON CONFLICT(slot) DO UPDATE SET bootstrap=excluded.bootstrap, hash=excluded.hash",
+                params![token_key(&gate.hash), hash],
+            )
+            .map_err(|_| vault_unavailable())?;
+            tx.execute("DELETE FROM browser_grants", [])
+                .map_err(|_| vault_unavailable())?;
+            tx.commit().map_err(|_| vault_unavailable())?;
+            sessions.clear();
+            Ok(())
+        })
+        .await
+        .map_err(|_| vault_unavailable())?
     }
 
     async fn unlock(&self, password: String) -> Result<String, ConnectError> {
-        self.verify_password(password).await?;
+        let _permit = self.verify_password(password).await?;
         let token = new_token();
         let mut sessions = self
             .sessions
@@ -331,14 +379,13 @@ impl Gate {
         self.browser.lock().is_ok_and(|db| {
             db.prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM browser_grants
-                 WHERE token=?1 AND principal=?2 AND password_hash=?3
+                 WHERE token=?1 AND principal=?2
                  AND (expires_at IS NULL OR expires_at>unixepoch()))",
             )
             .and_then(|mut query| {
-                query.query_row(
-                    params![grant.token, grant.principal.key, token_key(&self.hash)],
-                    |row| row.get::<_, bool>(0),
-                )
+                query.query_row(params![grant.token, grant.principal.key], |row| {
+                    row.get::<_, bool>(0)
+                })
             })
             .unwrap_or(false)
         })
@@ -352,6 +399,7 @@ impl Gate {
         let token = new_token();
         let mut db = self.browser.lock().map_err(|_| vault_unavailable())?;
         let tx = db.transaction().map_err(|_| vault_unavailable())?;
+        let hash = effective_password(&tx, &self.hash).map_err(|_| vault_unavailable())?;
         tx.execute(
             "DELETE FROM browser_grants WHERE expires_at<=unixepoch() OR (token=?1 AND principal=?2)",
             params![previous.map(|grant| grant.token), principal.key],
@@ -364,7 +412,7 @@ impl Gate {
                 params![
                     token_key(&token),
                     principal.key,
-                    token_key(&self.hash),
+                    token_key(&hash),
                     principal.expires_at,
                     MAX_BROWSER_GRANTS,
                 ],
@@ -440,9 +488,25 @@ fn open_browser_grants(state: &Path) -> Result<Connection, BoxError> {
            principal BLOB NOT NULL,
            password_hash BLOB NOT NULL,
            expires_at INTEGER
-         ) WITHOUT ROWID;",
+         ) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS vault_password (
+           slot INTEGER PRIMARY KEY CHECK (slot=1),
+           bootstrap BLOB NOT NULL,
+           hash TEXT NOT NULL
+         );",
     )?;
     Ok(db)
+}
+
+fn effective_password(db: &Connection, bootstrap: &str) -> rusqlite::Result<String> {
+    Ok(db
+        .query_row(
+            "SELECT hash FROM vault_password WHERE slot=1 AND bootstrap=?1",
+            [token_key(bootstrap)],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| bootstrap.to_owned()))
 }
 
 fn vault_unavailable() -> ConnectError {
@@ -576,6 +640,7 @@ pub(super) fn router_and_gate(
         service::WORKSPACE_SERVICE_LIST_WORKSPACES_SPEC.procedure,
         service::WORKSPACE_SERVICE_UNLOCK_WORKSPACE_SPEC.procedure,
         service::WORKSPACE_SERVICE_LOCK_WORKSPACE_SPEC.procedure,
+        service::WORKSPACE_SERVICE_CHANGE_VAULT_PASSWORD_SPEC.procedure,
     ];
     let connect = service::WorkspaceServiceExt::register(registry, connectrpc::Router::new());
     let limits = Limits::default()
@@ -627,13 +692,15 @@ impl service::WorkspaceService for Registry {
                 .get::<VaultPrincipal>()
                 .copied()
                 .ok_or_else(|| ConnectError::unauthenticated("browser sign-in required"))?;
-            gate.verify_password(request.password.to_owned()).await?;
+            let permit = gate.verify_password(request.password.to_owned()).await?;
             let gate = gate.clone();
             let previous = browser_grant(&ctx);
-            let token =
-                tokio::task::spawn_blocking(move || gate.unlock_browser(principal, previous))
-                    .await
-                    .map_err(|_| vault_unavailable())??;
+            let token = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                gate.unlock_browser(principal, previous)
+            })
+            .await
+            .map_err(|_| vault_unavailable())??;
             return Ok(Response::new(pb::UnlockWorkspaceResponse::default())
                 .with_header(SET_COOKIE, browser_vault_cookie(&token)));
         }
@@ -644,6 +711,27 @@ impl service::WorkspaceService for Registry {
             ..Default::default()
         })
     }
+    async fn change_vault_password(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, pb::ChangeVaultPasswordRequest>,
+    ) -> ServiceResult<pb::ChangeVaultPasswordResponse> {
+        if ctx.extensions().get::<VaultPrincipal>().is_none() {
+            return Err(ConnectError::permission_denied("browser sign-in required"));
+        }
+        let gate = self
+            .gate
+            .as_ref()
+            .ok_or_else(|| ConnectError::not_found("vault is not configured"))?;
+        gate.change_password(
+            request.current_password.to_owned(),
+            request.new_password.to_owned(),
+        )
+        .await?;
+        Ok(Response::new(pb::ChangeVaultPasswordResponse::default())
+            .with_header(SET_COOKIE, expire_vault_cookie()))
+    }
+
     async fn lock_workspace(
         &self,
         ctx: RequestContext,

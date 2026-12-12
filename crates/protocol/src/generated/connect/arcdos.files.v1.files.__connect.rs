@@ -78,6 +78,26 @@ pub type OwnedSetEntriesHiddenRequestView = ::buffa::view::OwnedView<
 pub type OwnedSetEntriesHiddenResponseView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenResponseView<'static>,
 >;
+///Shorthand for `OwnedView<SaveTextRequestView<'static>>`.
+pub type OwnedSaveTextRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::SaveTextRequestView<'static>,
+>;
+///Shorthand for `OwnedView<SaveTextResponseView<'static>>`.
+pub type OwnedSaveTextResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::SaveTextResponseView<'static>,
+>;
+///Shorthand for `OwnedView<GetStorageBreakdownRequestView<'static>>`.
+pub type OwnedGetStorageBreakdownRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::GetStorageBreakdownRequestView<
+        'static,
+    >,
+>;
+///Shorthand for `OwnedView<GetStorageBreakdownResponseView<'static>>`.
+pub type OwnedGetStorageBreakdownResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::GetStorageBreakdownResponseView<
+        'static,
+    >,
+>;
 ///Shorthand for `OwnedView<BeginUploadRequestView<'static>>`.
 pub type OwnedBeginUploadRequestView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::BeginUploadRequestView<'static>,
@@ -110,6 +130,18 @@ pub type OwnedCancelUploadRequestView = ::buffa::view::OwnedView<
 pub type OwnedCancelUploadResponseView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::CancelUploadResponseView<'static>,
 >;
+///Shorthand for `OwnedView<ListActiveTransfersRequestView<'static>>`.
+pub type OwnedListActiveTransfersRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::ListActiveTransfersRequestView<
+        'static,
+    >,
+>;
+///Shorthand for `OwnedView<ListActiveTransfersResponseView<'static>>`.
+pub type OwnedListActiveTransfersResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::ListActiveTransfersResponseView<
+        'static,
+    >,
+>;
 ///Shorthand for `OwnedView<ListWorkspacesRequestView<'static>>`.
 pub type OwnedListWorkspacesRequestView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::ListWorkspacesRequestView<'static>,
@@ -133,6 +165,18 @@ pub type OwnedLockWorkspaceRequestView = ::buffa::view::OwnedView<
 ///Shorthand for `OwnedView<LockWorkspaceResponseView<'static>>`.
 pub type OwnedLockWorkspaceResponseView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::LockWorkspaceResponseView<'static>,
+>;
+///Shorthand for `OwnedView<ChangeVaultPasswordRequestView<'static>>`.
+pub type OwnedChangeVaultPasswordRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::ChangeVaultPasswordRequestView<
+        'static,
+    >,
+>;
+///Shorthand for `OwnedView<ChangeVaultPasswordResponseView<'static>>`.
+pub type OwnedChangeVaultPasswordResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::ChangeVaultPasswordResponseView<
+        'static,
+    >,
 >;
 impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::GetEntryResponse>
 for crate::proto::arcdos::files::v1::__buffa::view::GetEntryResponseView<'_> {
@@ -474,6 +518,80 @@ for ::buffa::view::OwnedView<
         )
     }
 }
+impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::SaveTextResponse>
+for crate::proto::arcdos::files::v1::__buffa::view::SaveTextResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::SaveTextResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::SaveTextResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
+impl ::connectrpc::Encodable<
+    crate::proto::arcdos::files::v1::GetStorageBreakdownResponse,
+>
+for crate::proto::arcdos::files::v1::__buffa::view::GetStorageBreakdownResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<
+    crate::proto::arcdos::files::v1::GetStorageBreakdownResponse,
+>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::GetStorageBreakdownResponseView<
+        'static,
+    >,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
 impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::BeginUploadResponse>
 for crate::proto::arcdos::files::v1::__buffa::view::BeginUploadResponseView<'_> {
     fn encode(
@@ -610,6 +728,46 @@ for ::buffa::view::OwnedView<
         )
     }
 }
+impl ::connectrpc::Encodable<
+    crate::proto::arcdos::files::v1::ListActiveTransfersResponse,
+>
+for crate::proto::arcdos::files::v1::__buffa::view::ListActiveTransfersResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<
+    crate::proto::arcdos::files::v1::ListActiveTransfersResponse,
+>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::ListActiveTransfersResponseView<
+        'static,
+    >,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
 impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::ListWorkspacesResponse>
 for crate::proto::arcdos::files::v1::__buffa::view::ListWorkspacesResponseView<'_> {
     fn encode(
@@ -712,6 +870,46 @@ for ::buffa::view::OwnedView<
         )
     }
 }
+impl ::connectrpc::Encodable<
+    crate::proto::arcdos::files::v1::ChangeVaultPasswordResponse,
+>
+for crate::proto::arcdos::files::v1::__buffa::view::ChangeVaultPasswordResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<
+    crate::proto::arcdos::files::v1::ChangeVaultPasswordResponse,
+>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::ChangeVaultPasswordResponseView<
+        'static,
+    >,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
 /// Full service name for this service.
 pub const FILE_SERVICE_SERVICE_NAME: &str = "arcdos.files.v1.FileService";
 /// Static [`Spec`](::connectrpc::Spec) for the `GetEntry` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
@@ -771,6 +969,18 @@ pub const FILE_SERVICE_LIST_CHANGES_SPEC: ::connectrpc::Spec = ::connectrpc::Spe
 /// Static [`Spec`](::connectrpc::Spec) for the `SetEntriesHidden` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/arcdos.files.v1.FileService/SetEntriesHidden",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `SaveText` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const FILE_SERVICE_SAVE_TEXT_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.files.v1.FileService/SaveText",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `GetStorageBreakdown` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const FILE_SERVICE_GET_STORAGE_BREAKDOWN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.files.v1.FileService/GetStorageBreakdown",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -1052,6 +1262,52 @@ pub trait FileService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::arcdos::files::v1::SetEntriesHiddenResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the SaveText RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn save_text<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::files::v1::SaveTextRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::files::v1::SaveTextResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the GetStorageBreakdown RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn get_storage_breakdown<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::files::v1::GetStorageBreakdownRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::files::v1::GetStorageBreakdownResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -1377,6 +1633,64 @@ impl<S: FileService> FileServiceExt for S {
                 },
             )
             .with_spec(FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC)
+            .route_view(
+                FILE_SERVICE_SERVICE_NAME,
+                "SaveText",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::files::v1::__buffa::view::SaveTextRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::files::v1::SaveTextRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.save_text(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::files::v1::SaveTextResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FILE_SERVICE_SAVE_TEXT_SPEC)
+            .route_view(
+                FILE_SERVICE_SERVICE_NAME,
+                "GetStorageBreakdown",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::files::v1::__buffa::view::GetStorageBreakdownRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::files::v1::GetStorageBreakdownRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.get_storage_breakdown(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::files::v1::GetStorageBreakdownResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FILE_SERVICE_GET_STORAGE_BREAKDOWN_SPEC)
     }
 }
 /// Type-inference marker used by [`Router::add_service`](::connectrpc::Router::add_service).
@@ -1489,6 +1803,18 @@ impl<T: FileService> ::connectrpc::Dispatcher for FileServiceServer<T> {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC),
+                )
+            }
+            "SaveText" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FILE_SERVICE_SAVE_TEXT_SPEC),
+                )
+            }
+            "GetStorageBreakdown" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FILE_SERVICE_GET_STORAGE_BREAKDOWN_SPEC),
                 )
             }
             _ => None,
@@ -1723,6 +2049,50 @@ impl<T: FileService> ::connectrpc::Dispatcher for FileServiceServer<T> {
                         .await?
                         .encode::<
                             crate::proto::arcdos::files::v1::SetEntriesHiddenResponse,
+                        >(format)
+                })
+            }
+            "SaveText" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::files::v1::SaveTextRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::files::v1::__buffa::view::SaveTextRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::files::v1::SaveTextRequest,
+                    >::from_parts(&req, &body);
+                    svc.save_text(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::files::v1::SaveTextResponse,
+                        >(format)
+                })
+            }
+            "GetStorageBreakdown" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::files::v1::GetStorageBreakdownRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::files::v1::__buffa::view::GetStorageBreakdownRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::files::v1::GetStorageBreakdownRequest,
+                    >::from_parts(&req, &body);
+                    svc.get_storage_breakdown(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::files::v1::GetStorageBreakdownResponse,
                         >(format)
                 })
             }
@@ -2304,6 +2674,96 @@ where
             )
             .await
     }
+    /// Call the SaveText RPC. Sends a request to /arcdos.files.v1.FileService/SaveText.
+    pub async fn save_text(
+        &self,
+        request: crate::proto::arcdos::files::v1::SaveTextRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::SaveTextResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.save_text_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the SaveText RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn save_text_with_options(
+        &self,
+        request: crate::proto::arcdos::files::v1::SaveTextRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::SaveTextResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FILE_SERVICE_SAVE_TEXT_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the GetStorageBreakdown RPC. Sends a request to /arcdos.files.v1.FileService/GetStorageBreakdown.
+    pub async fn get_storage_breakdown(
+        &self,
+        request: crate::proto::arcdos::files::v1::GetStorageBreakdownRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::GetStorageBreakdownResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.get_storage_breakdown_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the GetStorageBreakdown RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn get_storage_breakdown_with_options(
+        &self,
+        request: crate::proto::arcdos::files::v1::GetStorageBreakdownRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::GetStorageBreakdownResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FILE_SERVICE_GET_STORAGE_BREAKDOWN_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
 }
 /// Full service name for this service.
 pub const TRANSFER_SERVICE_SERVICE_NAME: &str = "arcdos.files.v1.TransferService";
@@ -2328,6 +2788,12 @@ pub const TRANSFER_SERVICE_COMMIT_UPLOAD_SPEC: ::connectrpc::Spec = ::connectrpc
 /// Static [`Spec`](::connectrpc::Spec) for the `CancelUpload` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const TRANSFER_SERVICE_CANCEL_UPLOAD_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/arcdos.files.v1.TransferService/CancelUpload",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `ListActiveTransfers` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const TRANSFER_SERVICE_LIST_ACTIVE_TRANSFERS_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.files.v1.TransferService/ListActiveTransfers",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -2471,6 +2937,29 @@ pub trait TransferService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::arcdos::files::v1::CancelUploadResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the ListActiveTransfers RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn list_active_transfers<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::files::v1::ListActiveTransfersRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::files::v1::ListActiveTransfersResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -2622,6 +3111,35 @@ impl<S: TransferService> TransferServiceExt for S {
                 },
             )
             .with_spec(TRANSFER_SERVICE_CANCEL_UPLOAD_SPEC)
+            .route_view(
+                TRANSFER_SERVICE_SERVICE_NAME,
+                "ListActiveTransfers",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::files::v1::__buffa::view::ListActiveTransfersRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::files::v1::ListActiveTransfersRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.list_active_transfers(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::files::v1::ListActiveTransfersResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(TRANSFER_SERVICE_LIST_ACTIVE_TRANSFERS_SPEC)
     }
 }
 /// Type-inference marker used by [`Router::add_service`](::connectrpc::Router::add_service).
@@ -2698,6 +3216,12 @@ impl<T: TransferService> ::connectrpc::Dispatcher for TransferServiceServer<T> {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(TRANSFER_SERVICE_CANCEL_UPLOAD_SPEC),
+                )
+            }
+            "ListActiveTransfers" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(TRANSFER_SERVICE_LIST_ACTIVE_TRANSFERS_SPEC),
                 )
             }
             _ => None,
@@ -2800,6 +3324,28 @@ impl<T: TransferService> ::connectrpc::Dispatcher for TransferServiceServer<T> {
                         .await?
                         .encode::<
                             crate::proto::arcdos::files::v1::CancelUploadResponse,
+                        >(format)
+                })
+            }
+            "ListActiveTransfers" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::files::v1::ListActiveTransfersRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::files::v1::__buffa::view::ListActiveTransfersRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::files::v1::ListActiveTransfersRequest,
+                    >::from_parts(&req, &body);
+                    svc.list_active_transfers(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::files::v1::ListActiveTransfersResponse,
                         >(format)
                 })
             }
@@ -3111,6 +3657,51 @@ where
             )
             .await
     }
+    /// Call the ListActiveTransfers RPC. Sends a request to /arcdos.files.v1.TransferService/ListActiveTransfers.
+    pub async fn list_active_transfers(
+        &self,
+        request: crate::proto::arcdos::files::v1::ListActiveTransfersRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::ListActiveTransfersResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.list_active_transfers_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the ListActiveTransfers RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn list_active_transfers_with_options(
+        &self,
+        request: crate::proto::arcdos::files::v1::ListActiveTransfersRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::ListActiveTransfersResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                TRANSFER_SERVICE_LIST_ACTIVE_TRANSFERS_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
 }
 /// Full service name for this service.
 pub const WORKSPACE_SERVICE_SERVICE_NAME: &str = "arcdos.files.v1.WorkspaceService";
@@ -3129,6 +3720,12 @@ pub const WORKSPACE_SERVICE_UNLOCK_WORKSPACE_SPEC: ::connectrpc::Spec = ::connec
 /// Static [`Spec`](::connectrpc::Spec) for the `LockWorkspace` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const WORKSPACE_SERVICE_LOCK_WORKSPACE_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/arcdos.files.v1.WorkspaceService/LockWorkspace",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `ChangeVaultPassword` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const WORKSPACE_SERVICE_CHANGE_VAULT_PASSWORD_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.files.v1.WorkspaceService/ChangeVaultPassword",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -3252,6 +3849,29 @@ pub trait WorkspaceService: Send + Sync + 'static {
             > + Send + use<'a, Self>,
         >,
     > + Send;
+    /// Handle the ChangeVaultPassword RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn change_vault_password<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::files::v1::ChangeVaultPasswordRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::files::v1::ChangeVaultPasswordResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
 }
 /// Extension trait for registering a service implementation with a Router.
 ///
@@ -3371,6 +3991,35 @@ impl<S: WorkspaceService> WorkspaceServiceExt for S {
                 },
             )
             .with_spec(WORKSPACE_SERVICE_LOCK_WORKSPACE_SPEC)
+            .route_view(
+                WORKSPACE_SERVICE_SERVICE_NAME,
+                "ChangeVaultPassword",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::files::v1::__buffa::view::ChangeVaultPasswordRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::files::v1::ChangeVaultPasswordRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.change_vault_password(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::files::v1::ChangeVaultPasswordResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(WORKSPACE_SERVICE_CHANGE_VAULT_PASSWORD_SPEC)
     }
 }
 /// Type-inference marker used by [`Router::add_service`](::connectrpc::Router::add_service).
@@ -3441,6 +4090,12 @@ impl<T: WorkspaceService> ::connectrpc::Dispatcher for WorkspaceServiceServer<T>
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(WORKSPACE_SERVICE_LOCK_WORKSPACE_SPEC),
+                )
+            }
+            "ChangeVaultPassword" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(WORKSPACE_SERVICE_CHANGE_VAULT_PASSWORD_SPEC),
                 )
             }
             _ => None,
@@ -3521,6 +4176,28 @@ impl<T: WorkspaceService> ::connectrpc::Dispatcher for WorkspaceServiceServer<T>
                         .await?
                         .encode::<
                             crate::proto::arcdos::files::v1::LockWorkspaceResponse,
+                        >(format)
+                })
+            }
+            "ChangeVaultPassword" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::files::v1::ChangeVaultPasswordRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::files::v1::__buffa::view::ChangeVaultPasswordRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::files::v1::ChangeVaultPasswordRequest,
+                    >::from_parts(&req, &body);
+                    svc.change_vault_password(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::files::v1::ChangeVaultPasswordResponse,
                         >(format)
                 })
             }
@@ -3781,6 +4458,51 @@ where
                 &self.transport,
                 &self.config,
                 WORKSPACE_SERVICE_LOCK_WORKSPACE_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the ChangeVaultPassword RPC. Sends a request to /arcdos.files.v1.WorkspaceService/ChangeVaultPassword.
+    pub async fn change_vault_password(
+        &self,
+        request: crate::proto::arcdos::files::v1::ChangeVaultPasswordRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::ChangeVaultPasswordResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.change_vault_password_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the ChangeVaultPassword RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn change_vault_password_with_options(
+        &self,
+        request: crate::proto::arcdos::files::v1::ChangeVaultPasswordRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::ChangeVaultPasswordResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                WORKSPACE_SERVICE_CHANGE_VAULT_PASSWORD_SPEC
                     .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,

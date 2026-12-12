@@ -8,6 +8,9 @@ export interface FileClient {
   files: Client<typeof FileService>;
   transfers: Client<typeof TransferService>;
   search: Client<typeof SearchService>;
+  saveThumbnail(entry: Entry, image: Blob, signal: AbortSignal): Promise<Response>;
+  thumbnail(id: string, signal: AbortSignal): Promise<Response>;
+  forWorkspace(id: string): FileClient;
   content(id: string, options?: RequestInit): Promise<Response>;
   patch(id: string, bytes: Blob, offset: number, signal: AbortSignal): Promise<Response>;
 }
@@ -19,6 +22,10 @@ export type FileAuth =
   | { mode: 'disabled' };
 
 export interface WorkspaceScope { id?: string }
+
+// Module state identifies this tab independently of authentication and workspace.
+const transferClient = typeof window === 'undefined' ? undefined
+  : Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 export const vaultChannelName = 'arcdos-vault-session';
 
@@ -47,6 +54,7 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
     headers.delete('Authorization');
     headers.delete('X-CSRF-Token');
     headers.set('X-Requested-With', 'XMLHttpRequest');
+    if (transferClient) headers.set('X-ArcDOS-Transfer-Client', transferClient);
     if (auth.mode === 'development') headers.set('Authorization', `Bearer ${auth.token}`);
     else if (csrf && auth.mode === 'oidc') headers.set('X-CSRF-Token', auth.csrf);
     else if (csrf) headers.set('X-ArcDOS-Request', '1');
@@ -57,15 +65,24 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
     const method = init.method?.toUpperCase() ?? 'GET';
     authenticate(headers, method !== 'GET' && method !== 'HEAD');
     const response = await fetch(new URL(prefix + path, origin), { ...init, ...options, headers });
-    if (response.status === 401) onUnauthenticated();
+    if (response.status === 401) onUnauthenticated(response.headers.get('x-arcdos-vault-locked') === '1');
     return response;
   }
 
-  return {
+  const client: FileClient = {
     workspaces: createClient(WorkspaceService, management),
     files: createClient(FileService, transport),
     transfers: createClient(TransferService, transport),
     search: createClient(SearchService, transport),
+    forWorkspace: (id) => (scope?.id ?? '') === id
+      ? client : createFileClient(origin, auth, onUnauthenticated, { id }),
+    saveThumbnail: (entry, image, signal) => fetchFile(`/api/files/v1/${encodeURIComponent(entry.entryId)}/thumbnail`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/webp', 'If-Match': contentTag(entry.revision) },
+      body: image,
+      signal
+    }),
+    thumbnail: (id, signal) => fetchFile(`/api/files/v1/${encodeURIComponent(id)}/thumbnail`, { signal }),
     content: (id, options) => fetchFile(`/api/files/v1/${encodeURIComponent(id)}/content`, options),
     patch: (id, bytes, offset, signal) => fetchFile(`/api/files/v1/uploads/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -74,6 +91,11 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
       signal
     })
   };
+  return client;
+}
+
+function contentTag(revision: string) {
+  return `"${Array.from(new TextEncoder().encode(revision), (byte) => byte.toString(16).padStart(2, '0')).join('')}"`;
 }
 
 export const rpcOptions = (signal?: AbortSignal) => ({ signal, timeoutMs: 12_000 });

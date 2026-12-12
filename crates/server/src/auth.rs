@@ -90,6 +90,9 @@ async fn protect(State(access): State<Access>, mut request: Request, next: Next)
     match result {
         Ok(principal) => {
             request.extensions_mut().insert(principal);
+            request
+                .extensions_mut()
+                .insert(crate::workspaces::AccountKey(principal.key));
             next.run(request).await
         }
         Err(error) => error.response(headers),

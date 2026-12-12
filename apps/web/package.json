@@ -19,6 +19,7 @@
     "@connectrpc/connect": "2.3.0",
     "@connectrpc/connect-web": "2.3.0",
     "@noble/hashes": "2.4.0",
+    "pdfjs-dist": "6.5.438",
     "three": "0.187.0"
   },
   "devDependencies": {

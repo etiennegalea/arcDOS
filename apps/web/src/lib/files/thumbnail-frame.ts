@@ -1,15 +1,69 @@
 import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
+import type { FileClient } from './client';
 import { openMediaStream } from './media';
 import { loadPreview, previewMedia, type ContentLoader } from './preview';
 
 const videoBudget = 8 * 1024 * 1024;
 const videoRangeSize = 1024n * 1024n;
+export type GifPlayback = 'always' | 'hover' | 'off';
+export const gifPreference = 'arcdos.gif-playback';
+export const isGif = (name: string) => /\.gif$/i.test(name);
 export type ThumbnailImage = { blob: Blob; aspectRatio: number };
 
 export function thumbnailMedia(entry: Entry) {
   if (entry.kind !== EntryKind.FILE || entry.trashed) return;
   const media = previewMedia(entry.name);
-  if (media?.kind === 'video' || (media?.kind === 'image' && entry.sizeBytes <= BigInt(media.limit))) return media;
+  if (media?.kind === 'video' || media?.kind === 'image') return media;
+}
+
+export async function cachedThumbnail(entry: Entry, client: FileClient, signal: AbortSignal): Promise<ThumbnailImage | null> {
+  const media = thumbnailMedia(entry);
+  if (!media) return null;
+  const browserFrame = media.kind === 'video' || media.type === 'image/avif';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await client.thumbnail(entry.entryId, signal);
+    const type = response.headers.get('content-type');
+    if (response.ok && type === 'image/webp') {
+      const blob = await response.blob();
+      const bitmap = await createImageBitmap(blob);
+      const ratio = bitmap.width / bitmap.height;
+      bitmap.close();
+      return { blob, aspectRatio: ratio };
+    }
+    await response.body?.cancel();
+    if (response.status !== 429 || attempt > 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    signal.throwIfAborted();
+  }
+  if (media.kind === 'image' && entry.sizeBytes > BigInt(media.limit)) return null;
+  const thumbnail = await loadThumbnail(entry, client.content, signal);
+  if (browserFrame && thumbnail?.blob.type === 'image/webp') {
+    void client.saveThumbnail(entry, thumbnail.blob, signal)
+      .then((response) => response.body?.cancel()).catch(() => undefined);
+  }
+  return thumbnail;
+}
+
+export async function cachedThumbnailFrame(entry: Entry, client: FileClient, signal: AbortSignal) {
+  const thumbnail = await cachedThumbnail(entry, client, signal);
+  if (!thumbnail) return null;
+  const bitmap = await createImageBitmap(thumbnail.blob);
+  try {
+    signal.throwIfAborted();
+    return resizeFrame(bitmap, bitmap.width, bitmap.height, 192);
+  } finally {
+    bitmap.close();
+  }
+}
+
+export async function stillGif(blob: Blob): Promise<Blob | null> {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const frame = resizeFrame(bitmap, bitmap.width, bitmap.height, 1600);
+    return frame ? await new Promise((resolve) => frame.image.toBlob(resolve, 'image/webp', .9)) : null;
+  } finally {
+    bitmap.close();
+  }
 }
 
 export async function loadThumbnailFrame(entry: Entry, load: ContentLoader, requestSignal: AbortSignal, resolution = 192) {

@@ -10,7 +10,8 @@ export default defineConfig({
     proxy: {
       '^/arcdos\\.': apiOrigin,
       '/api/files/v1': apiOrigin,
-      '/auth': apiOrigin
+      '/auth': apiOrigin,
+      '/_workspaces': apiOrigin
     }
   }
 });

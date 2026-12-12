@@ -4,7 +4,7 @@ Open `/files`, the landing page. With `ARCDOS_AUTH_ENABLED=false` and a data roo
 
 ## Browse and organize
 
-The storage sidebar shows the capacity of configured drives. The lock icon at the top right controls the vault. Enter the preset password to see hidden files and folders in their usual locations. While unlocked, use **Hide** or **Unhide** in the item menu. Items inside a hidden folder inherit its visibility. Moving an item out of a hidden folder into a visible one makes it visible again. The vault stays unlocked across reloads while you are signed in. Select the open lock to lock it immediately or sign out to end the session. [Vault setup](deployment/workspaces.md)
+Select a disk in the storage sidebar to view a color-coded breakdown by file type and available space. The lock icon at the top right controls the vault. Enter the preset password to see hidden files and folders in their usual locations. While unlocked, use **Hide** or **Unhide** in the item menu. Items inside a hidden folder inherit its visibility. Moving an item out of a hidden folder into a visible one makes it visible again. The vault stays unlocked across reloads while you are signed in. Select the open lock to lock it immediately or sign out to end the session. [Vault setup](deployment/workspaces.md)
 
 - Single-click a folder to select it or a file to preview it. Double-click or press Enter to open an entry at its named URL, such as `/files/Projects/Notes.txt`. Right-click an entry or press Shift+F10 for **Preview**, **Rename**, or **Delete**. **Delete** opens the rubbish bin confirmation. Renaming or moving an item changes its URL.
 - Drag the sidebar divider left or right to resize it on desktop, or focus it and use the arrow keys. The browser remembers the width.
@@ -33,8 +33,10 @@ The **Semantic search** icon starts on. Turn it off to use only keyword matches 
 
 ## Transfer and preview
 
-Select **Upload** or drop local files onto the workspace or a folder. The transfer panel shows hashing, acknowledged upload bytes, publication, and download progress. Interrupted uploads can retry from the server's committed offset while the page is open. Large downloads stream to a file picker on supported browsers. Other browsers use a bounded 64 MiB download buffer.
+Select **Upload** or drop local files onto the workspace or a folder. The transfer panel shows hashing, acknowledged upload bytes, publication, and download progress. It also shows active uploads and downloads from your other devices and browser tabs. Interrupted uploads can retry from the server's committed offset while the page is open. Large downloads stream to a file picker on supported browsers. Other browsers use a bounded 64 MiB download buffer.
 
-Open a regular file to preview raster images, PDF, text and code, or browser-supported audio and video. Text previews show at most the first 128 KiB. Larger images and documents can be downloaded. Grid thumbnails load for visible items and are held in a bounded in-memory cache.
+Open a regular file to preview raster images, PDFs up to 24 MiB, text and code, or browser-supported audio and video in the full-screen viewer. Use the left and right buttons to move between files. **Edit text** saves UTF-8 files up to 128 KiB and keeps the previous version in the rubbish bin. Grid thumbnails load for visible items and can be reused from the server cache.
+
+Use the **All**, **Open**, and **Vaulted** visibility filter in Photos. In **Settings**, choose Light, Dark, or System appearance, set GIF playback to Always, On hover only, or Off, and change the password of an enabled vault.
 
 Audio and video stream and seek with HTTP range requests when the browser supports service workers and transferable streams. This requires HTTPS or a trusted loopback origin. The worker relays requests through the open preview and stores no credentials or file bytes. In browsers without those capabilities, the preview uses a bounded in-memory copy.

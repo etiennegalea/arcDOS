@@ -5,9 +5,11 @@
   import { fileError, rpcOptions, vaultChannelName, type FileClient } from './client';
   import Icon from './Icon.svelte';
 
-  let { client, selectedId = '', onVaultStatus, onSelect }: {
+  let { client, selectedId = '', onVaultStatus, onSpaces, onDisk, onSelect }: {
     client: FileClient;
     selectedId?: string;
+    onSpaces: (spaces: Workspace[]) => void;
+    onDisk: (disk: Workspace, sharing: Workspace[]) => void;
     onVaultStatus: (enabled: boolean, unlocked: boolean) => void;
     onSelect: (workspace: Workspace, updateUrl?: boolean) => Promise<void>;
   } = $props();
@@ -16,7 +18,9 @@
   let unavailable = $state(false);
   let navigating = $state(false);
   let error = $state('');
-  const disks = $derived([...new Map(spaces.map((space) => [space.storageId || space.workspaceId, space])).values()]);
+  const diskId = (space: Workspace) => space.storageId || space.workspaceId;
+  // Prefer the first configured workspace (My files) as the label for a shared disk.
+  const disks = $derived([...new Map([...spaces].reverse().map((space) => [diskId(space), space])).values()].reverse());
 
   $effect(() => {
     const api = client.workspaces;
@@ -31,6 +35,7 @@
         const result = await api.listWorkspaces({}, rpcOptions(controller.signal));
         if (controller.signal.aborted || request !== requestId) return;
         spaces = result.workspaces.filter((space) => !space.secure);
+        onSpaces(spaces);
         onVaultStatus(result.secureWorkspaceEnabled, result.vaultUnlocked);
         loaded = true;
         unavailable = false;
@@ -101,7 +106,8 @@
 <div class="workspace-disks" role="group" aria-label="Disk usage">
   {#if disks.length || unavailable}
     {#each disks as disk (disk.storageId || disk.workspaceId)}
-      <div class="workspace-disk">
+      <button type="button" class="workspace-disk" aria-label={`View ${disk.name} storage breakdown`} aria-haspopup="dialog"
+        onclick={() => onDisk(disk, spaces.filter((space) => diskId(space) === diskId(disk)))}>
         <Icon name="drive" size={16} />
         <div>
           <span class="workspace-disk-name">{disk.name}</span>
@@ -110,7 +116,7 @@
             <small>{bytes(disk.usedBytes)} of {bytes(disk.totalBytes)} used</small>
           {:else}<small>Capacity unavailable</small>{/if}
         </div>
-      </div>
+      </button>
     {/each}
     {#if unavailable}<small role="status">Storage usage unavailable</small>{/if}
   {/if}
@@ -121,7 +127,12 @@
   .workspace-storage nav { max-height: min(25dvh, 12rem); overflow-y: auto; }
   .workspace-disks { display: grid; gap: .85rem; margin-top: auto; color: var(--drive-muted); }
   .workspace-disks:not(:empty) { max-height: min(28dvh, 15rem); padding: .65rem .45rem 0; overflow-y: auto; }
-  .workspace-disk { display: flex; gap: .45rem; align-items: start; font-size: .8rem; }
+  .workspace-disk {
+    display: flex; gap: .45rem; align-items: start; padding: .3rem; text-align: left;
+    border: 0; border-radius: .35rem; background: transparent; color: inherit; font: inherit; font-size: .8rem; cursor: pointer;
+  }
+  .workspace-disk:hover { background: var(--drive-hover); }
+  .workspace-disk:focus-visible { outline: 2px solid var(--drive-accent); outline-offset: -2px; }
   .workspace-disk > div { flex: 1; min-width: 0; }
   .workspace-disk-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--drive-text); }
   progress { --disk-accent: var(--drive-accent); display: block; width: 100%; height: 4px; margin: .35rem 0; border: 0; border-radius: 2px; overflow: hidden; background: var(--drive-border); accent-color: var(--disk-accent); }

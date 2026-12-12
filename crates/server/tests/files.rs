@@ -613,3 +613,137 @@ async fn resumable_uploads_survive_restart_and_publish_once_with_ranges() {
         payload
     );
 }
+
+#[tokio::test]
+async fn thumbnails_persist_by_source_revision() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let path = fixture.data.join("files/wide.png");
+    image::RgbImage::from_pixel(800, 400, image::Rgb([30, 60, 90]))
+        .save(&path)
+        .unwrap();
+    let lookup = file(&app, "GetEntry", json!({"path":["wide.png"]})).await;
+    let id = lookup["entry"]["entryId"].as_str().unwrap();
+    let href = format!("/api/files/v1/{id}/thumbnail");
+    let load = |url: &str| request("GET", url).body(Body::empty()).unwrap();
+    let (status, headers, first) = send(&app, load(&href)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/webp");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let frame = image::load_from_memory(&first).unwrap();
+    assert_eq!((frame.width(), frame.height()), (384, 192));
+    let db = rusqlite::Connection::open(fixture.data.join("state/metadata.db")).unwrap();
+    let cached: Vec<u8> = db
+        .query_row("SELECT image FROM thumbnails", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(cached, first);
+    drop(db);
+    drop(app);
+    let app = fixture.app();
+    assert_eq!(send(&app, load(&href)).await.2, first);
+
+    image::RgbImage::from_pixel(400, 800, image::Rgb([0, 0, 200]))
+        .save(path)
+        .unwrap();
+    let (status, _, second) = send(&app, load(&href)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(first, second);
+
+    fs::write(
+        fixture.data.join("files/movie.mp4"),
+        b"synthetic movie placeholder",
+    )
+    .unwrap();
+    let movie = file(&app, "GetEntry", json!({"path":["movie.mp4"]})).await;
+    let movie_id = movie["entry"]["entryId"].as_str().unwrap();
+    let movie_href = format!("/api/files/v1/{movie_id}/thumbnail");
+    assert_eq!(send(&app, load(&movie_href)).await.0, StatusCode::NOT_FOUND);
+    let (_, content_headers, _) =
+        send(&app, load(&format!("/api/files/v1/{movie_id}/content"))).await;
+    let save = request("PUT", &movie_href)
+        .header(header::CONTENT_TYPE, "image/webp")
+        .header(header::IF_MATCH, &content_headers[header::ETAG])
+        .body(Body::from(first))
+        .unwrap();
+    assert_eq!(send(&app, save).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&app, load(&movie_href)).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn active_transfers_are_shared_between_clients_until_the_upload_or_stream_ends() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let root = root(&app).await;
+    let source = "0123456789abcdef0123456789abcdef";
+    let observer = "1123456789abcdef0123456789abcdef";
+    let transfer_rpc = |method: &str, client: &str, payload: Value| {
+        request(
+            "POST",
+            &format!("/arcdos.files.v1.TransferService/{method}"),
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("connect-protocol-version", "1")
+        .header("x-arcdos-transfer-client", client)
+        .body(Body::from(payload.to_string()))
+        .unwrap()
+    };
+    let list = |client: &str| transfer_rpc("ListActiveTransfers", client, json!({}));
+    let (_, _, bytes) = send(&app, transfer_rpc("BeginUpload", source, json!({
+        "parentId": root["entryId"], "expectedParentRevision": root["revision"],
+        "name":"current.txt", "sizeBytes":"3", "sha256": STANDARD.encode(Sha256::digest(b"abc"))
+    }))).await;
+    let upload: Value = serde_json::from_slice(&bytes).unwrap();
+    let id = upload["upload"]["uploadId"].as_str().unwrap();
+    let patch = request("PATCH", &format!("/api/files/v1/uploads/{id}"))
+        .header("x-arcdos-transfer-client", source)
+        .header("upload-offset", "0")
+        .header(header::CONTENT_LENGTH, "2")
+        .body(Body::from("ab"))
+        .unwrap();
+    assert_eq!(send(&app, patch).await.0, StatusCode::NO_CONTENT);
+    let local: Value = serde_json::from_slice(&send(&app, list(source)).await.2).unwrap();
+    assert!(local.get("transfers").is_none());
+    let remote: Value = serde_json::from_slice(&send(&app, list(observer)).await.2).unwrap();
+    assert_eq!(
+        remote["transfers"][0]["direction"],
+        "TRANSFER_DIRECTION_UPLOAD"
+    );
+    assert_eq!(remote["transfers"][0]["transferredBytes"], "2");
+    assert_eq!(remote["transfers"][0]["name"], "current.txt");
+    assert_eq!(
+        send(
+            &app,
+            transfer_rpc("CancelUpload", source, json!({"uploadId": id}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    fs::write(fixture.data.join("files/synthetic.txt"), "test contents").unwrap();
+    let lookup = file(&app, "GetEntry", json!({"path":["synthetic.txt"]})).await;
+    let path = format!(
+        "/api/files/v1/{}/content",
+        lookup["entry"]["entryId"].as_str().unwrap()
+    );
+    let stream = app
+        .clone()
+        .oneshot(
+            request("GET", &path)
+                .header("x-arcdos-transfer-client", source)
+                .header("x-arcdos-transfer", "download")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let remote: Value = serde_json::from_slice(&send(&app, list(observer)).await.2).unwrap();
+    assert_eq!(
+        remote["transfers"][0]["direction"],
+        "TRANSFER_DIRECTION_DOWNLOAD"
+    );
+    assert_eq!(remote["transfers"][0]["name"], "synthetic.txt");
+    drop(stream);
+    let remote: Value = serde_json::from_slice(&send(&app, list(observer)).await.2).unwrap();
+    assert!(remote.get("transfers").is_none());
+}

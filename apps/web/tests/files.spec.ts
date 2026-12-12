@@ -242,4 +242,125 @@ test.describe('file manager against synthetic storage', () => {
     await page.getByRole('button', { name: 'Refresh files' }).click({ timeout: 15_000 });
     await expect(page.getByRole('button', { name: folder, exact: true })).toBeVisible();
   });
+
+  test('uses settings and previews text and PDF files in the same fullscreen viewer', async ({ page }) => {
+    await connect(page);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await settings.getByLabel('Appearance').selectOption('dark');
+    await settings.getByLabel('GIF autoplay').selectOption('off');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await settings.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(settings.getByLabel('GIF autoplay')).toHaveValue('off');
+    await settings.getByRole('button', { name: 'Done' }).click();
+
+    const folder = newName();
+    await createFolder(page, folder);
+    await openFolder(page, folder);
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: 'a-note.txt', mimeType: 'text/plain', buffer: Buffer.from('initial contents') },
+      { name: 'b-document.pdf', mimeType: 'application/pdf', buffer: samplePdf() }
+    ]);
+    const note = page.getByRole('button', { name: 'a-note.txt', exact: true });
+    const document = page.getByRole('button', { name: 'b-document.pdf', exact: true });
+    await expect(document).toBeVisible();
+    await note.dblclick();
+    const text = page.getByRole('dialog', { name: 'a-note.txt' });
+    await expect(text.getByLabel('File contents')).toHaveText('initial contents');
+    await expect(text.getByRole('button', { name: 'Previous file' })).toBeDisabled();
+    await text.getByRole('button', { name: 'Edit text' }).click();
+    await text.getByLabel('Edit file contents').fill('saved contents');
+    await text.getByRole('button', { name: 'Save changes' }).click();
+    await expect(text.getByLabel('File contents')).toHaveText('saved contents');
+
+    await text.getByRole('button', { name: 'Next file' }).click();
+    const pdf = page.getByRole('dialog', { name: 'b-document.pdf' });
+    await expect(pdf.getByRole('img', { name: 'b-document.pdf, page 1' })).toBeVisible();
+    await pdf.getByRole('button', { name: 'Next PDF page' }).click();
+    await expect(pdf.getByRole('img', { name: 'b-document.pdf, page 2' })).toBeVisible();
+    await expect(pdf.getByRole('button', { name: 'Next file' })).toBeDisabled();
+    await pdf.getByRole('button', { name: 'Previous file' }).click();
+    await expect(text.getByLabel('File contents')).toHaveText('saved contents');
+    await text.getByRole('button', { name: 'Close preview' }).click();
+
+    await page.getByRole('button', { name: 'View My files storage breakdown' }).click();
+    const storage = page.getByRole('dialog', { name: 'My files storage' });
+    await expect(storage.getByRole('img', { name: 'Storage usage by file type' })).toBeVisible();
+    await expect(storage.getByText('Documents', { exact: true })).toBeVisible();
+    await storage.getByRole('button', { name: 'Done' }).click();
+
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'motion.gif', mimeType: 'image/gif',
+      buffer: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
+    });
+    const gif = page.getByRole('button', { name: 'motion.gif', exact: true });
+    await expect(gif).toBeVisible();
+    const cache = page.waitForResponse((response) =>
+      response.ok() && response.url().endsWith('/thumbnail') && response.headers()['content-type'] === 'image/webp');
+    await page.getByRole('button', { name: 'Grid view', exact: true }).click();
+    await cache;
+    await expect(gif.locator('img')).toBeVisible();
+    await gif.dblclick();
+    const animation = page.getByRole('dialog', { name: 'motion.gif' });
+    await expect(animation.getByRole('img', { name: 'motion.gif' })).toBeVisible();
+    await animation.getByRole('button', { name: 'Play GIF', exact: true }).click();
+    await expect(animation.getByRole('button', { name: 'Pause GIF', exact: true })).toBeVisible();
+  });
+
+  test('shows an upload in another browser tab while retaining controls in the source tab', async ({ context, page }) => {
+    await connect(page);
+    const folder = newName();
+    await createFolder(page, folder);
+    await openFolder(page, folder);
+    const pending = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const name = `${newName()}.txt`;
+    await page.route('**/api/files/v1/uploads/*', async (route) => {
+      pending.resolve();
+      await release.promise;
+      await route.continue();
+    });
+
+    try {
+      await page.locator('input[type="file"]').setInputFiles({
+        name, mimeType: 'text/plain', buffer: Buffer.from('synthetic active upload')
+      });
+      await pending.promise;
+      const observer = await context.newPage();
+      await connect(observer);
+      await observer.getByRole('button', { name: /1 active on other devices or tabs/ }).click();
+      const others = observer.getByRole('list', { name: 'Transfers on other devices and tabs' });
+      await expect(others).toContainText(name);
+      await expect(others.getByRole('progressbar', { name: `Uploading ${name}` })).toBeVisible();
+      await expect(others.getByRole('button', { name: /Cancel/ })).toHaveCount(0);
+
+      release.resolve();
+      await expect(page.getByRole('button', { name: 'Transfers, 1 of 1 complete' })).toBeVisible();
+      await expect(others).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+  });
 });
+
+
+function samplePdf() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 480] /Resources << >> >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 480] /Resources << >> >>'
+  ];
+  let source = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = source.length;
+    source += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = source.length;
+  source += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) source += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  source += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(source);
+}

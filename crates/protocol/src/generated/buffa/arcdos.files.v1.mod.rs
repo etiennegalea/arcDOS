@@ -62,6 +62,16 @@ pub mod __buffa {
         reg.register_json_any(super::__CANCEL_UPLOAD_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__REPLACEMENT_REQUIRED_JSON_ANY);
         reg.register_json_any(super::__REPLACEMENT_JSON_ANY);
+        reg.register_json_any(super::__CHANGE_VAULT_PASSWORD_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__CHANGE_VAULT_PASSWORD_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__SAVE_TEXT_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SAVE_TEXT_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__GET_STORAGE_BREAKDOWN_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_STORAGE_BREAKDOWN_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__STORAGE_FILE_TYPE_JSON_ANY);
+        reg.register_json_any(super::__LIST_ACTIVE_TRANSFERS_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__LIST_ACTIVE_TRANSFERS_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__ACTIVE_TRANSFER_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -224,5 +234,45 @@ pub use self::__buffa::view::ReplacementRequiredOwnedView;
 pub use self::__buffa::view::ReplacementView;
 #[doc(inline)]
 pub use self::__buffa::view::ReplacementOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ChangeVaultPasswordRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::ChangeVaultPasswordRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ChangeVaultPasswordResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::ChangeVaultPasswordResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SaveTextRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::SaveTextRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SaveTextResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::SaveTextResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetStorageBreakdownRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::GetStorageBreakdownRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetStorageBreakdownResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::GetStorageBreakdownResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::StorageFileTypeView;
+#[doc(inline)]
+pub use self::__buffa::view::StorageFileTypeOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ListActiveTransfersRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::ListActiveTransfersRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ListActiveTransfersResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::ListActiveTransfersResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ActiveTransferView;
+#[doc(inline)]
+pub use self::__buffa::view::ActiveTransferOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;
