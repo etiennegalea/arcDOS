@@ -376,3 +376,39 @@ test('sends CSRF headers for Keycloak uploads and sign-out', async ({ page, base
     expect(request?.headers.cookie).toContain(sessionCookie);
   }
 });
+
+test.describe('Android web app transfers', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('uploads and downloads the original bytes with a Keycloak session', async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    const { calls } = await mockSignedIn(page, baseURL, 'oidc');
+    await page.goto('/files');
+    await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
+    const chooserEvent = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Upload', exact: true }).tap();
+    const uploadRequest = page.waitForRequest(request => request.method() === 'PATCH'
+      && new URL(request.url()).pathname === '/api/files/v1/uploads/fixture-upload');
+    await (await chooserEvent).setFiles({ name: fileName, mimeType: 'text/plain', buffer: Buffer.from('abc') });
+    await expect(page.getByRole('button', { name: fileName, exact: true })).toBeVisible();
+    expect((await uploadRequest).postDataBuffer()).toEqual(Buffer.from('abc'));
+    await page.getByRole('button', { name: fileName, exact: true }).tap();
+    await expect(page.getByLabel('File contents')).toHaveText('abc');
+    await page.getByRole('button', { name: 'Show details', exact: true }).tap();
+    const downloadEvent = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download', exact: true }).tap();
+    const download = await downloadEvent;
+    expect(download.suggestedFilename()).toBe(fileName);
+    const stream = await download.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks).toString()).toBe('abc');
+    expect(await download.failure()).toBeNull();
+    for (const operation of ['POST BeginUpload', 'PATCH upload', 'POST CommitUpload']) {
+      const request = calls.find(call => call.operation === operation);
+      expect(request?.headers['x-csrf-token']).toBe('fixture-csrf');
+      expect(request?.headers.cookie).toContain(sessionCookie);
+    }
+    expect(calls.find(call => call.operation === 'GET content')?.headers.cookie).toContain(sessionCookie);
+  });
+});
