@@ -198,7 +198,7 @@ fn raster_format(name: &str) -> Option<ImageFormat> {
 fn browser_key(name: &str, revision: &str, account: Option<AccountKey>) -> Option<String> {
     if !matches!(
         extension(name).as_str(),
-        "avif" | "m4v" | "mov" | "mp4" | "ogv" | "webm"
+        "avif" | "m4v" | "mov" | "mp4" | "ogv" | "pdf" | "webm"
     ) {
         return None;
     }

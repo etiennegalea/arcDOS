@@ -299,16 +299,13 @@
     onContext({ entry, anchor, point: { x: event.clientX, y: event.clientY } });
   }
 
-  function canvasContextMenu(event: MouseEvent | KeyboardEvent) {
+  function canvasContextMenu(event: KeyboardEvent) {
     if (readOnly || !onCanvasContext || event.defaultPrevented) return;
     if (event.target instanceof Element && event.target.closest('[data-entry-index]')) return;
-    if (event instanceof KeyboardEvent && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
     event.preventDefault();
     const bounds = viewport.getBoundingClientRect();
-    const point = event instanceof MouseEvent
-      ? { x: event.clientX, y: event.clientY }
-      : { x: bounds.left + 4, y: bounds.top + 4 };
-    onCanvasContext({ anchor: viewport, point });
+    onCanvasContext({ anchor: viewport, point: { x: bounds.left + 4, y: bounds.top + 4 } });
   }
 
   async function navigateKey(index: number, entry: Entry, event: KeyboardEvent & { currentTarget: HTMLButtonElement }) {
@@ -565,7 +562,6 @@
     onpointerup={finishSelection}
     onpointercancel={stopSelection}
     onlostpointercapture={stopSelection}
-    oncontextmenu={canvasContextMenu}
     onkeydown={canvasContextMenu}
   >
     {#if mosaic && loadingPhotos && !entries.length}
@@ -643,6 +639,7 @@
               onkeydown={(event) => { void navigateKey(index, entry, event); }}
             >
               <span class="entry-icon" class:folder-icon={icon === 'folder'} class:image-icon={icon === 'image'}
+                class:pdf-thumbnail={icon === 'pdf' && !!thumbnail}
                 class:vault-thumbnail={entry.hidden && !!thumbnail} class:photo-tile-placeholder={waitingForPhoto}>
                 {#if thumbnail && loadContent && gifPlayback !== 'off' && isGif(entry.name)}
                   <GifTile {entry} still={thumbnail.url} mode={gifPlayback} load={loadContent} contain={mosaic} />
@@ -904,6 +901,7 @@
     height: 5.5rem;
     object-fit: cover;
   }
+  .grid-view .pdf-thumbnail img { object-fit: contain; }
 
   .grid-view .entry-title { padding-inline: 0.14rem; }
   .grid-view .modified, .grid-view .size { display: none; }

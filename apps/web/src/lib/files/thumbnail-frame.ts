@@ -13,13 +13,14 @@ export type ThumbnailImage = { blob: Blob; aspectRatio: number };
 export function thumbnailMedia(entry: Entry) {
   if (entry.kind !== EntryKind.FILE || entry.trashed) return;
   const media = previewMedia(entry.name);
-  if (media?.kind === 'video' || media?.kind === 'image') return media;
+  if (media?.kind === 'video' || media?.kind === 'image' ||
+      (media?.kind === 'pdf' && entry.sizeBytes <= BigInt(media.limit))) return media;
 }
 
 export async function cachedThumbnail(entry: Entry, client: FileClient, signal: AbortSignal): Promise<ThumbnailImage | null> {
   const media = thumbnailMedia(entry);
   if (!media) return null;
-  const browserFrame = media.kind === 'video' || media.type === 'image/avif';
+  const browserFrame = media.kind === 'video' || media.kind === 'pdf' || media.type === 'image/avif';
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await client.thumbnail(entry.entryId, signal);
     const type = response.headers.get('content-type');
@@ -74,6 +75,7 @@ export async function loadThumbnailFrame(entry: Entry, load: ContentLoader, requ
   if (media.kind === 'video') return videoFrame(entry, media.type, load, signal, resolution);
 
   const preview = await loadPreview(entry, load, signal);
+  if (preview.kind === 'pdf') return pdfFrame(preview.blob, signal, resolution);
   if (preview.kind !== 'image') return null;
   const bitmap = await createImageBitmap(preview.blob);
   try {
@@ -90,6 +92,28 @@ export async function loadThumbnail(entry: Entry, load: ContentLoader, signal: A
   if (!frame) return null;
   const blob = await new Promise<Blob | null>((resolve) => frame.image.toBlob(resolve, 'image/webp', 0.87));
   return blob ? { blob, aspectRatio: frame.aspectRatio } : null;
+}
+
+async function pdfFrame(blob: Blob, signal: AbortSignal, resolution: number) {
+  const { loadPdfDocument } = await import('./pdf-document');
+  const lifetime = new AbortController();
+  try {
+    const pdf = await loadPdfDocument(blob, AbortSignal.any([signal, lifetime.signal]));
+    const page = await pdf.getPage(1);
+    signal.throwIfAborted();
+    const { width, height } = page.getViewport({ scale: 1 });
+    const longestEdge = Math.max(width, height);
+    if (width <= 0 || height <= 0 || !Number.isFinite(longestEdge)) return null;
+    const viewport = page.getViewport({ scale: resolution / longestEdge });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.min(resolution, Math.ceil(viewport.width)));
+    canvas.height = Math.max(1, Math.min(resolution, Math.ceil(viewport.height)));
+    await page.render({ canvas, viewport, background: '#fff' }).promise;
+    signal.throwIfAborted();
+    return { image: canvas, aspectRatio: width / height };
+  } finally {
+    lifetime.abort();
+  }
 }
 
 async function videoFrame(entry: Entry, type: string, load: ContentLoader, signal: AbortSignal, resolution: number) {

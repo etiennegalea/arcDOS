@@ -308,6 +308,44 @@ test.describe('file manager against synthetic storage', () => {
     await expect(animation.getByRole('button', { name: 'Pause GIF', exact: true })).toBeVisible();
   });
 
+  test('shows the first PDF page as a cached grid thumbnail and keeps text files as icons', async ({ page }) => {
+    await connect(page);
+    const folder = newName();
+    await createFolder(page, folder);
+    await openFolder(page, folder);
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic note') },
+      { name: 'document.pdf', mimeType: 'application/pdf', buffer: samplePdf() }
+    ]);
+    const pdf = page.getByRole('button', { name: 'document.pdf', exact: true });
+    const note = page.getByRole('button', { name: 'note.txt', exact: true });
+    await expect(pdf).toBeVisible();
+    await expect(note).toBeVisible();
+
+    const saved = page.waitForResponse((response) =>
+      response.request().method() === 'PUT' && response.url().endsWith('/thumbnail') && response.ok());
+    await page.getByRole('button', { name: 'Grid view', exact: true }).click();
+    const cover = pdf.locator('img');
+    await expect(cover).toBeVisible();
+    await expect.poll(() => cover.evaluate((image: HTMLImageElement) => {
+      if (!image.complete || !image.naturalWidth) return false;
+      const sample = window.document.createElement('canvas');
+      sample.width = sample.height = 1;
+      const context = sample.getContext('2d')!;
+      context.drawImage(image, Math.floor(image.naturalWidth / 2), Math.floor(image.naturalHeight / 2), 1, 1, 0, 0, 1, 1);
+      const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+      return red > 220 && green < 30 && blue < 30;
+    })).toBe(true);
+    await expect(note.locator('.entry-icon svg')).toBeVisible();
+    await expect(note.locator('img')).toHaveCount(0);
+
+    const response = await page.request.get((await saved).url(), {
+      headers: withoutAuth ? undefined : { Authorization: `Bearer ${token}` }
+    });
+    expect(response.ok()).toBe(true);
+    expect(response.headers()['content-type']).toBe('image/webp');
+  });
+
   test('shows an upload in another browser tab while retaining controls in the source tab', async ({ context, page }) => {
     await connect(page);
     const folder = newName();
@@ -346,11 +384,13 @@ test.describe('file manager against synthetic storage', () => {
 
 
 function samplePdf() {
+  const firstPageContent = '1 0 0 rg\n90 120 180 240 re\nf\n';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 480] /Resources << >> >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 480] /Resources << >> >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 480] /Resources << >> /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 360] /Resources << >> >>',
+    `<< /Length ${firstPageContent.length} >>\nstream\n${firstPageContent}endstream`
   ];
   let source = '%PDF-1.4\n';
   const offsets = objects.map((object, index) => {

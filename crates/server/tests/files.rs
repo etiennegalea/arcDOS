@@ -649,24 +649,30 @@ async fn thumbnails_persist_by_source_revision() {
     assert_eq!(status, StatusCode::OK);
     assert_ne!(first, second);
 
-    fs::write(
-        fixture.data.join("files/movie.mp4"),
-        b"synthetic movie placeholder",
-    )
-    .unwrap();
-    let movie = file(&app, "GetEntry", json!({"path":["movie.mp4"]})).await;
-    let movie_id = movie["entry"]["entryId"].as_str().unwrap();
-    let movie_href = format!("/api/files/v1/{movie_id}/thumbnail");
-    assert_eq!(send(&app, load(&movie_href)).await.0, StatusCode::NOT_FOUND);
-    let (_, content_headers, _) =
-        send(&app, load(&format!("/api/files/v1/{movie_id}/content"))).await;
-    let save = request("PUT", &movie_href)
-        .header(header::CONTENT_TYPE, "image/webp")
-        .header(header::IF_MATCH, &content_headers[header::ETAG])
-        .body(Body::from(first))
+    for (name, saved, loaded) in [
+        ("movie.mp4", StatusCode::NO_CONTENT, StatusCode::OK),
+        ("report.PDF", StatusCode::NO_CONTENT, StatusCode::OK),
+        ("notes.txt", StatusCode::NOT_FOUND, StatusCode::NOT_FOUND),
+    ] {
+        fs::write(
+            fixture.data.join("files").join(name),
+            b"synthetic thumbnail source",
+        )
         .unwrap();
-    assert_eq!(send(&app, save).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(send(&app, load(&movie_href)).await.0, StatusCode::OK);
+        let source = file(&app, "GetEntry", json!({"path":[name]})).await;
+        let id = source["entry"]["entryId"].as_str().unwrap();
+        let href = format!("/api/files/v1/{id}/thumbnail");
+        assert_eq!(send(&app, load(&href)).await.0, StatusCode::NOT_FOUND);
+        let (_, content_headers, _) =
+            send(&app, load(&format!("/api/files/v1/{id}/content"))).await;
+        let save = request("PUT", &href)
+            .header(header::CONTENT_TYPE, "image/webp")
+            .header(header::IF_MATCH, &content_headers[header::ETAG])
+            .body(Body::from(first.clone()))
+            .unwrap();
+        assert_eq!(send(&app, save).await.0, saved, "{name}");
+        assert_eq!(send(&app, load(&href)).await.0, loaded, "{name}");
+    }
 }
 
 #[tokio::test]

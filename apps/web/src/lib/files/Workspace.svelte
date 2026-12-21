@@ -140,6 +140,7 @@
   const galleryDays = $derived(section === 'photos' ? photoDays(entries, photoDates) : undefined);
   const selection = $derived([...selected].map((id) => lookup.get(id)).filter((entry): entry is Entry => Boolean(entry)));
   const canSetHidden = $derived(vaultUnlocked && !operationBusy && !drive.folder?.hidden);
+  const canHideCurrentDirectory = $derived(canSetHidden && section === 'files' && drive.location.folderId !== '');
   const canHideSelection = $derived(canSetHidden && selection.some((entry) => !entry.hidden));
   const canUnhideSelection = $derived(canSetHidden && selection.some((entry) => entry.hidden));
   const allowsDestination = $derived(section === 'files' || section === 'photos');
@@ -513,6 +514,17 @@
     }
     // Let a double-click open the file before a new drawer resizes the entry list.
     inspectTimer = setTimeout(() => inspectEntry(entry), 250);
+  }
+
+  function openCanvasMenu(target: CanvasMenuTarget) {
+    clearTimeout(inspectTimer);
+    entryMenu = target;
+  }
+
+  function bodyContextMenu(event: MouseEvent & { currentTarget: HTMLDivElement }) {
+    if (!writable || event.defaultPrevented) return;
+    event.preventDefault();
+    openCanvasMenu({ anchor: event.currentTarget, point: { x: event.clientX, y: event.clientY } });
   }
 
   function runEntryAction(action: EntryAction, entry: Entry) {
@@ -967,7 +979,8 @@
 
       {#snippet workspaceBody(client: FileClient, photos?: PhotoGalleryView)}
       {@render workspaceHeader(client, photos?.controls)}
-      <div class="drive-body" style:--drive-preview-limit={`${previewMaximum}px`}>
+      <div class="drive-body" role="group" aria-label="Drive contents" tabindex="-1" oncontextmenu={bodyContextMenu}
+        style:--drive-preview-limit={`${previewMaximum}px`}>
       <div class="drive-content">
         {#if drive.authError}<p class="drive-gate-error" role="alert">{drive.authError}</p>{/if}
         {#if allowsDestination}
@@ -1081,7 +1094,7 @@
               onOpen={openCanvasEntry} onInspect={scheduleInspection}
               onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}
               onContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
-              onCanvasContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
+              onCanvasContext={openCanvasMenu}
               onSelect={selectEntry} onFavorite={(entry) => drive.toggleFavorite(entry)}
               onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} loadContent={client.content} {gifPlayback} />
           {/if}
@@ -1139,6 +1152,7 @@
       {#key entryMenu}
         <EntryMenu target={entryMenu} allowChanges={entryMenu.entry ? !operationBusy : writable}
           favorite={entryMenu.entry && favorites.has(entryMenu.entry.entryId)}
+          directoryToHide={canHideCurrentDirectory ? drive.folder ?? undefined : undefined}
           allowVisibilityChanges={canSetHidden} onAction={runEntryAction}
           onCreate={(kind) => { if (writable) pickDialog({ kind }); }}
           onDismiss={() => { entryMenu = undefined; }} />

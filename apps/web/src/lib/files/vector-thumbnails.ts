@@ -1,4 +1,5 @@
 import { BufferGeometry, CanvasTexture, Float32BufferAttribute, Points, PointsMaterial, Scene, SRGBColorSpace } from 'three';
+import type { Entry } from '../gen/arcdos/files/v1/files_pb';
 import type { FileClient } from './client';
 import { cachedThumbnailFrame, thumbnailMedia } from './thumbnail-frame';
 import { colorGroup, groupColor, type ColorMode, type Point } from './vector-map';
@@ -11,6 +12,7 @@ const requestLimit = 3;
 type Tile = {
   frame: HTMLCanvasElement;
   movie: boolean;
+  pdf: boolean;
   texture: CanvasTexture<HTMLCanvasElement>;
   object: Points<BufferGeometry, PointsMaterial>;
   color?: string;
@@ -63,7 +65,7 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
       pending.set(key, request);
       void cachedThumbnailFrame(entry, load, request.signal).catch(() => null).then((frame) => {
         if (request.signal.aborted) return;
-        const tile = frame && makeTile(frame.image, thumbnailMedia(entry)?.kind === 'video', geometry);
+        const tile = frame && makeTile(frame.image, entry, geometry);
         cache.set(key, tile);
         const current = visible.get(key);
         if (tile && current) {
@@ -127,7 +129,7 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
   };
 }
 
-function makeTile(frame: HTMLCanvasElement, movie: boolean, geometry: BufferGeometry): Tile {
+function makeTile(frame: HTMLCanvasElement, entry: Entry, geometry: BufferGeometry): Tile {
   const image = document.createElement('canvas');
   image.width = image.height = 96;
   const texture = new CanvasTexture(image);
@@ -135,7 +137,8 @@ function makeTile(frame: HTMLCanvasElement, movie: boolean, geometry: BufferGeom
   const object = new Points(geometry, new PointsMaterial({
     map: texture, size: thumbnailSize, sizeAttenuation: false, transparent: true, alphaTest: 0.25
   }));
-  return { frame, movie, texture, object };
+  const kind = thumbnailMedia(entry)?.kind;
+  return { frame, movie: kind === 'video', pdf: kind === 'pdf', texture, object };
 }
 
 function paintTile(tile: Tile, color: string, vaulted: boolean) {
@@ -167,8 +170,15 @@ function paintTile(tile: Tile, color: string, vaulted: boolean) {
   context.fillStyle = '#111b2c';
   context.fillRect(inset, inset, width, width);
   const { width: frameWidth, height: frameHeight } = tile.frame;
-  const side = Math.min(frameWidth, frameHeight);
-  context.drawImage(tile.frame, (frameWidth - side) / 2, (frameHeight - side) / 2, side, side, inset, inset, width, width);
+  if (tile.pdf) {
+    const scale = width / Math.max(frameWidth, frameHeight);
+    const pageWidth = frameWidth * scale;
+    const pageHeight = frameHeight * scale;
+    context.drawImage(tile.frame, (size - pageWidth) / 2, (size - pageHeight) / 2, pageWidth, pageHeight);
+  } else {
+    const side = Math.min(frameWidth, frameHeight);
+    context.drawImage(tile.frame, (frameWidth - side) / 2, (frameHeight - side) / 2, side, side, inset, inset, width, width);
+  }
   if (tile.movie) {
     context.fillStyle = '#101827d9';
     context.fillRect(61, 58, 31, 34);

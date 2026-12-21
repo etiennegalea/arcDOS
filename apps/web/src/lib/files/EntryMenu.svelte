@@ -14,10 +14,11 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
 
-  let { target, allowChanges, allowVisibilityChanges = false, favorite, onAction, onCreate, onDismiss }: {
+  let { target, allowChanges, allowVisibilityChanges = false, directoryToHide, favorite, onAction, onCreate, onDismiss }: {
     target: EntryMenuTarget | CanvasMenuTarget;
     allowChanges: boolean;
     allowVisibilityChanges?: boolean;
+    directoryToHide?: Entry;
     favorite?: boolean;
     onAction: (action: EntryAction, entry: Entry) => void;
     onCreate?: (kind: 'create-folder' | 'create-file') => void;
@@ -36,9 +37,9 @@
     menu.querySelector('button')?.focus({ preventScroll: true });
   });
 
-  function choose(action: EntryAction) {
+  function choose(action: EntryAction, entry = target.entry) {
     menu.hidePopover();
-    if (target.entry) onAction(action, target.entry);
+    if (entry) onAction(action, entry);
   }
 
   function create(kind: 'create-folder' | 'create-file') {
@@ -94,6 +95,10 @@
       onclick={() => create('create-folder')}><Icon name="folder-plus" size={16} /> New folder</button>
     <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
       onclick={() => create('create-file')}><Icon name="file" size={16} /> Create file</button>
+    {#if directoryToHide}
+      <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
+        onclick={() => choose('hide', directoryToHide)}><Icon name="lock" size={16} /> Make hidden</button>
+    {/if}
   {/if}
 </div>
 

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
-  import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+  import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
   import Icon from './Icon.svelte';
+  import { loadPdfDocument } from './pdf-document';
 
   let { blob, name }: { blob: Blob; name: string } = $props();
 
@@ -13,37 +13,16 @@
   let error = $state('');
 
   $effect(() => {
-    const source = blob;
-    let closed = false;
-    let task: PDFDocumentLoadingTask | undefined;
+    const request = new AbortController();
     pdf = undefined;
     error = '';
     pageNumber = 1;
-
-    async function open() {
-      try {
-        const [library, data] = await Promise.all([import('pdfjs-dist'), source.arrayBuffer()]);
-        if (closed) return;
-        library.GlobalWorkerOptions.workerSrc = workerUrl;
-        task = library.getDocument({
-          data,
-          enableXfa: false,
-          maxImageSize: 24_000_000,
-          canvasMaxAreaInBytes: 96_000_000,
-          useWasm: false
-        });
-        const document = await task.promise;
-        if (!closed) pdf = document;
-      } catch {
-        if (!closed) error = 'Could not open this PDF. It may be damaged or password-protected.';
-      }
-    }
-
-    void open();
-    return () => {
-      closed = true;
-      void task?.destroy().catch(() => undefined);
-    };
+    void loadPdfDocument(blob, request.signal).then((document) => {
+      if (!request.signal.aborted) pdf = document;
+    }).catch(() => {
+      if (!request.signal.aborted) error = 'Could not open this PDF. It may be damaged or password-protected.';
+    });
+    return () => request.abort();
   });
 
   $effect(() => {

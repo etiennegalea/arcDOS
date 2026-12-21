@@ -253,7 +253,7 @@ Read capture metadata through the confined filesystem in the native background i
 
 **Status** Accepted.
 
-Serve bounded WebP thumbnails through the authorized file HTTP routes. Generate still frames for supported raster images on the server. Re-encode browser-rendered video and AVIF frames before caching them under the authenticated account and source revision. Keep a bounded, disposable cache in the private workspace catalog. Verify that callers can access the current source, including on cache hits, and use the original file revision to invalidate prior frames.
+Serve bounded WebP thumbnails through the authorized file HTTP routes. Generate still frames for supported raster images on the server. Re-encode browser-rendered video and AVIF frames and PDF first pages before caching them under the authenticated account and source revision. Keep a bounded, disposable cache in the private workspace catalog. Verify that callers can access the current source, including on cache hits, and use the original file revision to invalidate prior frames.
 
 Expose a read-only Connect list of current transfers through each workspace. The server owns the observed upload offsets and streamed download byte counts. Match the authenticated account across Keycloak browser sessions and Android, and omit entries inaccessible to the caller's vault session. A tab ID suppresses duplicate rows for the browser that owns the local queue. Retain active progress in memory and leave resumable upload state in its existing durable store.
 

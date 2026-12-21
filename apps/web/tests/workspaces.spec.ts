@@ -255,6 +255,53 @@ test('hides and unhides both files and folders from drive actions', async ({ pag
   await expect(publicNote).toBeVisible();
 });
 
+test('opens the current directory menu from the drive footer and hides the directory', async ({ page }) => {
+  await fixture(page);
+  await page.goto('/files/');
+  const reportFolder = page.getByRole('button', { name: folder.name, exact: true });
+  const report = page.getByRole('button', { name: child.name, exact: true });
+  const footer = page.locator('.drive-body .drive-footer');
+  const folderActions = page.getByRole('menu', { name: 'Folder actions', exact: true });
+  const makeHidden = folderActions.getByRole('menuitem', { name: 'Make hidden', exact: true });
+
+  await reportFolder.dblclick();
+  await expect(report).toBeVisible();
+  await footer.click({ button: 'right' });
+  await expect(folderActions.getByRole('menuitem', { name: 'New folder', exact: true })).toBeVisible();
+  await expect(makeHidden).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  const nav = page.getByRole('navigation', { name: 'Workspace', exact: true });
+  await nav.getByRole('button', { name: 'My files', exact: true }).click();
+  await expect(reportFolder).toBeVisible();
+  await unlock(page);
+  await footer.click({ button: 'right' });
+  await expect(folderActions.getByRole('menuitem', { name: 'Create file', exact: true })).toBeVisible();
+  await expect(makeHidden).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await reportFolder.dblclick();
+  await expect(report).toBeVisible();
+  await report.click({ button: 'right' });
+  const reportActions = page.getByRole('menu', { name: `Actions for ${child.name}`, exact: true });
+  await expect(reportActions.getByRole('menuitem', { name: 'Hide', exact: true })).toBeVisible();
+  await expect(folderActions).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await footer.click({ button: 'right' });
+  const hiddenRequest = page.waitForRequest(/\/arcdos\.files\.v1\.FileService\/SetEntriesHidden$/);
+  await makeHidden.click();
+  const request = fromBinary(SetEntriesHiddenRequestSchema, (await hiddenRequest).postDataBuffer() ?? Buffer.alloc(0));
+  expect(request.entryIds).toEqual([folder.entryId]);
+  expect(request.hidden).toBe(true);
+  await expect(report).toHaveAccessibleDescription('Hidden');
+
+  await vaultButton(page).click();
+  await expect(page).toHaveURL(/\/files\/$/);
+  await expect(reportFolder).toHaveCount(0);
+  await expect(page.getByRole('button', { name: publicFile.name, exact: true })).toBeVisible();
+});
+
 test('keeps the vault and file map unlocked until manually locked', async ({ page }) => {
   await page.clock.install();
   const state = await fixture(page);
