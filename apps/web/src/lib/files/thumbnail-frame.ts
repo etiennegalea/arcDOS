@@ -1,7 +1,8 @@
 import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
-import type { FileClient } from './client';
+import { contentTag, rpcOptions, type FileClient } from './client';
 import { openMediaStream } from './media';
 import { loadPreview, previewMedia, type ContentLoader } from './preview';
+import { readThumbnail, thumbnailCacheGeneration, writeThumbnail } from './thumbnail-cache';
 
 const videoBudget = 8 * 1024 * 1024;
 const videoRangeSize = 1024n * 1024n;
@@ -20,28 +21,70 @@ export function thumbnailMedia(entry: Entry) {
 export async function cachedThumbnail(entry: Entry, client: FileClient, signal: AbortSignal): Promise<ThumbnailImage | null> {
   const media = thumbnailMedia(entry);
   if (!media) return null;
-  const browserFrame = media.kind === 'video' || media.kind === 'pdf' || media.type === 'image/avif';
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await client.thumbnail(entry.entryId, signal);
-    const type = response.headers.get('content-type');
-    if (response.ok && type === 'image/webp') {
-      const blob = await response.blob();
-      const bitmap = await createImageBitmap(blob);
-      const ratio = bitmap.width / bitmap.height;
-      bitmap.close();
-      return { blob, aspectRatio: ratio };
-    }
-    await response.body?.cancel();
-    if (response.status !== 429 || attempt > 0) break;
-    await new Promise((resolve) => setTimeout(resolve, 200));
+  const generation = thumbnailCacheGeneration;
+  const key: [string, string] = [client.workspaceId, entry.entryId];
+
+  async function stillVisible() {
+    const { entry: current } = await client.files.getEntry({ entryId: entry.entryId }, rpcOptions(signal));
     signal.throwIfAborted();
+    return current?.revision === entry.revision && !current.hidden && !current.trashed;
   }
-  if (media.kind === 'image' && entry.sizeBytes > BigInt(media.limit)) return null;
-  const thumbnail = await loadThumbnail(entry, client.content, signal);
-  if (browserFrame && thumbnail?.blob.type === 'image/webp') {
-    void client.saveThumbnail(entry, thumbnail.blob, signal)
-      .then((response) => response.body?.cancel()).catch(() => undefined);
+
+  if (!entry.hidden && entry.revision) {
+    const cached = await readThumbnail(key, entry.revision);
+    signal.throwIfAborted();
+    if (cached) return await stillVisible() ? cached : null;
   }
+
+  let verified = false;
+  let thumbnail: ThumbnailImage | null = null;
+  if (media.kind === 'image' && media.type !== 'image/avif') {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await client.thumbnail(entry.entryId, signal);
+      if (response.ok && response.headers.get('content-type') === 'image/webp') {
+        const revision = response.headers.get('x-arcdos-source-revision');
+        if (revision !== null && revision !== entry.revision) {
+          await response.body?.cancel();
+          return null;
+        }
+        const blob = await response.blob();
+        const bitmap = await createImageBitmap(blob);
+        thumbnail = { blob, aspectRatio: bitmap.width / bitmap.height };
+        bitmap.close();
+        verified = revision === entry.revision;
+        break;
+      }
+      await response.body?.cancel();
+      if (response.status !== 429 || attempt > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      signal.throwIfAborted();
+    }
+  }
+
+  if (!thumbnail) {
+    if (media.kind === 'image' && entry.sizeBytes > BigInt(media.limit)) return null;
+    const expected = contentTag(entry.revision);
+    verified = true;
+    thumbnail = await loadThumbnail(entry, async (id, options) => {
+      const response = await client.content(id, options);
+      if (response.ok) {
+        const tag = response.headers.get('etag');
+        if (tag !== null && tag !== expected) {
+          await response.body?.cancel();
+          throw new Error('The file changed while loading its thumbnail.');
+        }
+        verified &&= tag === expected;
+      }
+      return response;
+    }, signal);
+  }
+
+  signal.throwIfAborted();
+  if (thumbnail && verified && !entry.hidden && entry.revision) {
+    if (!await stillVisible()) return null;
+    await writeThumbnail(key, entry.revision, thumbnail, generation, signal);
+  }
+  signal.throwIfAborted();
   return thumbnail;
 }
 

@@ -20,6 +20,7 @@
   import Preview from './Preview.svelte';
   import SearchDialog from './SearchDialog.svelte';
   import { cachedThumbnail, gifPreference, type GifPlayback } from './thumbnail-frame';
+  import { clearThumbnailCache } from './thumbnail-cache';
   import Settings from './Settings.svelte';
   import StorageBreakdown from './StorageBreakdown.svelte';
   import TransferPanel from './TransferPanel.svelte';
@@ -33,6 +34,8 @@
   const drive = new Drive();
   const sidebarPreference = 'arcdos.sidebar-condensed';
   const previewPreference = 'arcdos.preview-width';
+  const openingPreference = 'arcdos.open-with-one-click';
+  const orderedThumbnailPreference = 'arcdos.ordered-thumbnails';
   const minPreviewWidth = 224;
   const maxPreviewWidth = 640;
   const minFileListWidth = 240;
@@ -88,7 +91,9 @@
   let spaces = $state.raw<Workspace[]>([]);
   let storageDisk = $state.raw<{ disk: Workspace; sharing: Workspace[] }>();
   let settingsOpen = $state(false);
+  let openWithOneClick = $state<boolean>();
   let gifPlayback = $state<GifPlayback>('hover');
+  let orderedThumbnails = $state(true);
   let remoteTransfers = $state.raw<ActiveTransfer[]>([]);
   let vaultEnabled = $state<boolean>();
   let vaultUnlocked = $state(false);
@@ -159,10 +164,15 @@
       const saved = localStorage.getItem(gifPreference);
       if (saved === 'always' || saved === 'off') gifPlayback = saved;
     } catch { /* Playback still works without browser storage. */ }
+    try { orderedThumbnails = localStorage.getItem(orderedThumbnailPreference) !== 'false'; }
+    catch { /* Ordered thumbnails still work without browser storage. */ }
+    try { openWithOneClick = readOpeningPreference(localStorage.getItem(openingPreference)); }
+    catch { /* Opening preferences are optional. */ }
     previewWidth = readPaneWidth(previewPreference, minPreviewWidth, maxPreviewWidth);
     if (typeof BroadcastChannel === 'function') vaultChannel = new BroadcastChannel(vaultChannelName);
     drive.onVaultLocked = () => changeVaultAccess(false);
     drive.onVisibilityChange = () => {
+      void clearThumbnailCache();
       if (vaultUnlocked) {
         void drive.refresh();
         photosGallery?.refresh();
@@ -328,7 +338,25 @@
     catch { /* The preference remains active in this tab. */ }
   }
 
+  function setOrderedThumbnails(value: boolean) {
+    orderedThumbnails = value;
+    try { localStorage.setItem(orderedThumbnailPreference, String(value)); }
+    catch { /* The preference remains active in this tab. */ }
+  }
+
+  function readOpeningPreference(value: string | null) {
+    return value === 'true' ? true : value === 'false' ? false : undefined;
+  }
+
+  function setOpenWithOneClick(value: boolean) {
+    openWithOneClick = value;
+    try { localStorage.setItem(openingPreference, String(value)); }
+    catch { /* The preference remains active in this tab. */ }
+  }
+
   function syncPreferences(event: StorageEvent) {
+    if (event.key === orderedThumbnailPreference) orderedThumbnails = event.newValue !== 'false';
+    if (event.key === openingPreference) openWithOneClick = readOpeningPreference(event.newValue);
     if (event.key === gifPreference) {
       gifPlayback = event.newValue === 'always' || event.newValue === 'off' ? event.newValue : 'hover';
     }
@@ -504,11 +532,7 @@
 
   function scheduleInspection(entry: Entry) {
     clearTimeout(inspectTimer);
-    if (section === 'photos') {
-      openCanvasEntry(entry);
-      return;
-    }
-    if (preview && !photoModal) {
+    if (compact || (preview && !photoModal)) {
       inspectEntry(entry);
       return;
     }
@@ -619,6 +643,7 @@
         try {
           await client.files.setEntriesHidden({ entryIds: batch.map((entry) => entry.entryId), hidden }, rpcOptions(signal));
           signal.throwIfAborted();
+          if (hidden) await clearThumbnailCache();
           drive.updatePreferenceVisibility(batch, hidden);
         } catch (error) {
           if (offset) throw new Error(`Visibility changed for ${offset} of ${items.length} items. ${fileError(error)}`, { cause: error });
@@ -1087,16 +1112,16 @@
             <div class="drive-placeholder" role="status">Loading files…</div>
           {:else}
             <Entries {entries} view={layout} {selected} {favorites} photoDays={photos ? galleryDays : undefined}
-              canSelectDays={photos?.canSelectDays} loadingPhotos={photos?.pending} listLabel={photos ? 'Photos' : undefined}
+              canSelectDays={photos?.canSelectDays} listLabel={photos ? 'Photos' : undefined}
               resetKey={`${section}/${drive.location.folderId}/${viewSort}/${filter}/${photos?.key ?? ''}`}
               readOnly={!writable} hasMore={!photos && !!drive.next && !drive.moreError} loadingMore={!photos && drive.loadingMore}
               autoLoad={!filter.trim()} onLoadMore={() => drive.loadMore()}
-              onOpen={openCanvasEntry} onInspect={scheduleInspection}
+              onOpen={openCanvasEntry} onInspect={scheduleInspection} openWithOneClick={openWithOneClick ?? Boolean(photos)}
               onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}
               onContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
               onCanvasContext={openCanvasMenu}
               onSelect={selectEntry} onFavorite={(entry) => drive.toggleFavorite(entry)}
-              onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} loadContent={client.content} {gifPlayback} />
+              onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} loadContent={client.content} {gifPlayback} {orderedThumbnails} />
           {/if}
         </div>
         {/snippet}
@@ -1115,7 +1140,7 @@
         <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
           onResize={(width) => { previewWidth = width; }} onCommit={(width) => savePaneWidth(previewPreference, width)} />
         <div class="drive-preview" id="drive-preview" bind:offsetWidth={previewActualWidth}>
-          <Preview entry={preview} load={client.content} bind:busy={previewBusy} {gifPlayback} previous={drawerNavigation.previous} next={drawerNavigation.next}
+          <Preview entry={preview} load={client.content} bind:busy={previewBusy} photoFullscreen={compact} {gifPlayback} previous={drawerNavigation.previous} next={drawerNavigation.next}
             onSaveText={saveText} onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
         </div>
       {/if}
@@ -1137,6 +1162,8 @@
     </main>
     {#if settingsOpen}
       <Settings client={drive.client} {vaultEnabled} {gifPlayback} onGifPlayback={setGifPlayback}
+        {orderedThumbnails} onOrderedThumbnails={setOrderedThumbnails}
+        openWithOneClick={openWithOneClick ?? false} onOpenWithOneClick={setOpenWithOneClick}
         onVaultChange={() => publishVaultChange(false)} onClose={() => { settingsOpen = false; }} />
     {/if}
     {#if storageDisk}
@@ -1159,7 +1186,7 @@
       {/key}
     {/if}
     {#if searchOpen}
-      <SearchDialog client={drive.client} folderId={section === 'files' ? drive.location.folderId : ''}
+      <SearchDialog client={drive.client} folderId={section === 'files' ? drive.location.folderId : ''} {openWithOneClick}
         bind:semanticEnabled bind:busy={searchBusy} allowChanges={!operationBusy} allowVisibilityChanges={vaultUnlocked} onAction={runEntryAction}
         onClose={() => { searchOpen = false; }} onOpen={openEntry} onOpenMap={openVectorMap} />
     {/if}

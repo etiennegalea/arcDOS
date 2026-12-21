@@ -165,45 +165,101 @@ test('browses photos across folders, combines filters, and corrects people label
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
-test('reserves photo tiles during loading and outlines an unlocked vault thumbnail', async ({ page, baseURL }) => {
+test('loads photos in order with blank space during loading and preserves the vault badge', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   const png = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
-  const shared = { ...file, entryId: 'placeholder-shared', name: 'shared.png', sizeBytes: BigInt(png.length) };
-  const vaulted = { ...shared, entryId: 'placeholder-vaulted', name: 'vaulted.png', hidden: true };
+  const shared = { ...file, entryId: 'ordered-first', name: '01-shared.png', sizeBytes: BigInt(png.length) };
+  const vaulted = { ...shared, entryId: 'ordered-second', name: '02-vaulted.png', hidden: true };
   const listing = Promise.withResolvers<void>();
-  const images = Promise.withResolvers<void>();
+  const firstStarted = Promise.withResolvers<void>();
+  const firstImage = Promise.withResolvers<void>();
+  let firstReleased = false;
+  let secondStartedAfterRelease = false;
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', async (route) => {
     await listing.promise;
     await route.fulfill(wire(ListVectorFilesResponseSchema, {
       files: [shared, vaulted].map((entry) => ({ entry, path: entry.name }))
     }));
   });
-  await page.route('**/api/files/v1/placeholder-*/content', async (route) => {
-    await images.promise;
+  await page.route('**/api/files/v1/ordered-*/content', async (route) => {
+    if (route.request().url().endsWith('/ordered-first/content')) {
+      firstStarted.resolve();
+      await firstImage.promise;
+    } else {
+      secondStartedAfterRelease = firstReleased;
+    }
     await route.fulfill({ contentType: 'image/png', body: png });
   });
 
   try {
     await page.goto('/files/?view=photos');
     const gallery = page.getByRole('region', { name: 'Photo gallery' });
-    await expect(gallery.locator('.photo-loading-grid span').first()).toBeVisible();
-    listing.resolve();
-    const vaultedTile = gallery.getByRole('button', { name: vaulted.name, exact: true });
-    const sharedTile = gallery.getByRole('button', { name: shared.name, exact: true });
-    await expect(vaultedTile.locator('.photo-tile-placeholder')).toBeVisible();
-    await expect(sharedTile.locator('.photo-tile-placeholder')).toBeVisible();
+    await expect(gallery).toHaveAttribute('aria-busy', 'true');
     await expect(gallery.locator('.photo-loading-grid')).toHaveCount(0);
-    images.resolve();
-    await expect(vaultedTile.locator('.vault-thumbnail img')).toHaveJSProperty('naturalWidth', 32);
+    listing.resolve();
+    await firstStarted.promise;
+    const sharedTile = gallery.getByRole('button', { name: shared.name, exact: true });
+    const vaultedTile = gallery.getByRole('button', { name: vaulted.name, exact: true });
+    for (const tile of [sharedTile, vaultedTile]) {
+      await expect(tile.locator('img')).toHaveCount(0);
+      await expect(tile.locator('.entry-icon')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
+    firstReleased = true;
+    firstImage.resolve();
     await expect(sharedTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
-    await expect(sharedTile.locator('.vault-thumbnail')).toHaveCount(0);
-    const gradient = await vaultedTile.locator('.vault-thumbnail')
+    await expect(vaultedTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+    expect(secondStartedAfterRelease).toBe(true);
+    await expect(vaultedTile).toHaveAccessibleDescription('Hidden');
+    await expect(sharedTile).not.toHaveAccessibleDescription('Hidden');
+    const borderImage = await vaultedTile.locator('.entry-icon')
       .evaluate((thumbnail) => getComputedStyle(thumbnail, '::after').borderImageSource);
-    expect(gradient).toContain('linear-gradient');
+    expect(borderImage).toBe('none');
   } finally {
     listing.resolve();
-    images.resolve();
+    firstImage.resolve();
+  }
+});
+
+test('remembers parallel thumbnail loading and shows later photos while an earlier one loads', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const png = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
+  const first = { ...file, entryId: 'parallel-first', name: '01-slow.png', sizeBytes: BigInt(png.length) };
+  const later = { ...first, entryId: 'parallel-later', name: '02-ready.png' };
+  const firstImage = Promise.withResolvers<void>();
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, {
+      files: [first, later].map((entry) => ({ entry, path: entry.name }))
+    })));
+  await page.route('**/api/files/v1/parallel-*/content', async (route) => {
+    if (route.request().url().endsWith('/parallel-first/content')) await firstImage.promise;
+    await route.fulfill({ contentType: 'image/png', body: png });
+  });
+
+  try {
+    await page.goto('/files/');
+    const settings = page.getByRole('button', { name: 'Settings', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    const loading = dialog.getByLabel('Thumbnail loading');
+    await settings.click();
+    await expect(loading).toHaveValue('ordered');
+    await loading.selectOption('parallel');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await page.reload();
+    await settings.click();
+    await expect(loading).toHaveValue('parallel');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Photos' }).click();
+    const gallery = page.getByRole('region', { name: 'Photo gallery' });
+    const firstTile = gallery.getByRole('button', { name: first.name, exact: true });
+    const laterTile = gallery.getByRole('button', { name: later.name, exact: true });
+    await expect(laterTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+    await expect(firstTile.locator('img')).toHaveCount(0);
+    firstImage.resolve();
+    await expect(firstTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+  } finally {
+    firstImage.resolve();
   }
 });
 
@@ -1082,6 +1138,80 @@ test('shows an interactive 3D search graph and syncs it with scrollable results'
   await expect(page.getByRole('dialog', { name: file.name })).toBeVisible();
 });
 
+test.describe('mobile file preview', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('shows content on tap, toggles details, and swipes between files while arrows are hidden', async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await mockWorkspace(page, baseURL);
+    const photo = { ...file, entryId: 'swipe-photo', name: 'still.png' };
+    const image = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
+    await page.route('**/api/files/v1/swipe-photo/content', (route) =>
+      route.fulfill({ contentType: 'image/png', body: image }));
+    await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
+      route.fulfill(wire(ListEntriesResponseSchema, { entries: [file, photo] })));
+
+    await page.goto(folderUrl);
+    await page.getByRole('button', { name: file.name, exact: true }).tap();
+    const text = page.getByRole('dialog', { name: file.name, exact: true });
+    await expect(text.getByLabel('File contents')).toBeInViewport();
+    await expect(text.getByText('Modified', { exact: true })).toBeHidden();
+    await text.getByRole('button', { name: 'Show details' }).tap();
+    await expect(text.getByText('Modified', { exact: true })).toBeVisible();
+    await text.getByRole('button', { name: 'Hide details' }).tap();
+    const next = text.getByRole('button', { name: 'Next file' });
+    await expect(next).toBeVisible();
+    await expect(next).toBeHidden({ timeout: 1_500 });
+    await page.touchscreen.tap(195, 420);
+    await expect(next).toBeVisible();
+    await expect(next).toBeHidden({ timeout: 1_500 });
+
+    const session = await page.context().newCDPSession(page);
+    async function swipe(from: number, to: number) {
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from, y: 420 }] });
+      await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: to, y: 420 }] });
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+
+    await swipe(290, 100);
+    const picture = page.getByRole('dialog', { name: photo.name, exact: true });
+    await expect(picture.getByRole('img', { name: photo.name })).toBeInViewport();
+    await swipe(195, 295);
+    await expect(text.getByLabel('File contents')).toHaveText('synthetic');
+  });
+});
+
+test('applies the saved double-click preference to Photos and search results', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const photo = { ...file, entryId: 'opening-preference-photo', name: 'still.png' };
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files: [{ entry: photo, path: photo.name }] })));
+  await page.route(searchRpc, (route) =>
+    route.fulfill(wire(SearchFilesResponseSchema, { hits: [{ entry: file, path: `${folder.name}/${file.name}` }] })));
+  await page.addInitScript(() => localStorage.setItem('arcdos.open-with-one-click', 'false'));
+
+  await page.goto('/files/?view=photos');
+  const tile = page.getByRole('region', { name: 'Photo gallery' }).getByRole('button', { name: photo.name, exact: true });
+  const photoViewer = page.getByRole('dialog', { name: photo.name, exact: true });
+  await tile.click();
+  await expect(tile).toHaveAttribute('aria-pressed', 'true');
+  await expect(photoViewer).toHaveCount(0);
+  await tile.dblclick();
+  await expect(photoViewer).toBeVisible();
+  await photoViewer.getByRole('button', { name: 'Close preview', exact: true }).click();
+
+  await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'My files', exact: true }).click();
+  const search = await openSearch(page);
+  await search.getByRole('searchbox', { name: 'Search files', exact: true }).fill('report');
+  const hit = search.getByRole('button', { name: file.name, exact: true });
+  await hit.click();
+  await expect(search).toBeVisible();
+  await hit.dblclick();
+  await expect(page).toHaveURL(fileUrl);
+  await expect(page.getByRole('dialog', { name: file.name, exact: true })).toBeVisible();
+});
+
 test('switches an open drawer to another file without waiting for the double-click timer', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
@@ -1195,13 +1325,14 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
     return route.abort();
   });
   const folderResult = page.getByRole('button', { name: 'Field notes', exact: true });
-  const folderDetails = page.getByRole('complementary', { name: 'Field notes', exact: true });
+  const folderDetails = page.getByRole('dialog', { name: 'Field notes', exact: true });
   await folderResult.click();
   await expect(search).toBeVisible();
   await expect(folderDetails).toHaveCount(0);
   await folderResult.click({ button: 'right' });
   await page.getByRole('menu', { name: 'Actions for Field notes' }).getByRole('menuitem', { name: 'Preview' }).click();
   await expect(folderDetails).toBeVisible();
+  await folderDetails.getByRole('button', { name: 'Show details' }).click();
   await expect(folderDetails.getByText('Folder', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/files\/$/);
   expect(folderContentRequests).toBe(0);

@@ -224,6 +224,61 @@ test.describe('file manager against synthetic storage', () => {
     await expect(renamed).toHaveCount(0);
   });
 
+  test('remembers whether one click or a double click opens folders and files', async ({ page }) => {
+    await connect(page);
+    const name = newName();
+    const path = `/files/${name}`;
+    const folder = page.getByRole('button', { name, exact: true });
+    const note = page.getByRole('button', { name: 'note.txt', exact: true });
+    const viewer = page.getByRole('dialog', { name: 'note.txt', exact: true });
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    const setting = settings.getByRole('button', { name: 'Open with one click', exact: true });
+    const showSettings = () => page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const closeSettings = () => settings.getByRole('button', { name: 'Done', exact: true }).click();
+
+    await createFolder(page, name);
+    await folder.click();
+    await expect(folder).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(/\/files\/$/);
+    await openFolder(page, name);
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('Click preference test')
+    });
+    await expect(note).toBeVisible();
+    await showSettings();
+    await expect(setting).toHaveAttribute('aria-pressed', 'false');
+    await setting.click();
+    await expect(setting).toHaveAttribute('aria-pressed', 'true');
+    await closeSettings();
+
+    await connect(page);
+    await showSettings();
+    await expect(setting).toHaveAttribute('aria-pressed', 'true');
+    await closeSettings();
+    await folder.click({ modifiers: ['Shift'] });
+    await expect(folder).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(/\/files\/$/);
+    await folder.click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await note.click();
+    await expect(page).toHaveURL(new RegExp(`${path}/note\\.txt$`));
+    await expect(viewer.getByLabel('File contents')).toHaveText('Click preference test');
+    await viewer.getByRole('button', { name: 'Close preview', exact: true }).click();
+    await expect(viewer).toBeHidden();
+
+    await showSettings();
+    await setting.click();
+    await expect(setting).toHaveAttribute('aria-pressed', 'false');
+    await closeSettings();
+    await note.click();
+    const preview = page.getByRole('complementary', { name: 'note.txt', exact: true });
+    await expect(preview.getByLabel('File contents')).toHaveText('Click preference test');
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await preview.getByRole('button', { name: 'Close preview', exact: true }).click();
+    await note.dblclick();
+    await expect(viewer.getByLabel('File contents')).toHaveText('Click preference test');
+  });
+
   test('notifies when a second client changes the folder', async ({ page, request }) => {
     const watched = page.waitForResponse('**/arcdos.files.v1.FileService/ListChanges');
     await connect(page);
@@ -308,7 +363,7 @@ test.describe('file manager against synthetic storage', () => {
     await expect(animation.getByRole('button', { name: 'Pause GIF', exact: true })).toBeVisible();
   });
 
-  test('shows the first PDF page as a cached grid thumbnail and keeps text files as icons', async ({ page }) => {
+  test('keeps PDF thumbnails in this browser across reloads and renders text file icons', async ({ page }) => {
     await connect(page);
     const folder = newName();
     await createFolder(page, folder);
@@ -322,8 +377,6 @@ test.describe('file manager against synthetic storage', () => {
     await expect(pdf).toBeVisible();
     await expect(note).toBeVisible();
 
-    const saved = page.waitForResponse((response) =>
-      response.request().method() === 'PUT' && response.url().endsWith('/thumbnail') && response.ok());
     await page.getByRole('button', { name: 'Grid view', exact: true }).click();
     const cover = pdf.locator('img');
     await expect(cover).toBeVisible();
@@ -339,11 +392,19 @@ test.describe('file manager against synthetic storage', () => {
     await expect(note.locator('.entry-icon svg')).toBeVisible();
     await expect(note.locator('img')).toHaveCount(0);
 
-    const response = await page.request.get((await saved).url(), {
-      headers: withoutAuth ? undefined : { Authorization: `Bearer ${token}` }
+    const requests: string[] = [];
+    await page.route(/\/api\/files\/v1\/[^/]+\/(?:content|thumbnail)$/, (route) => {
+      requests.push(route.request().method());
+      return route.abort();
     });
-    expect(response.ok()).toBe(true);
-    expect(response.headers()['content-type']).toBe('image/webp');
+    await page.reload();
+    if (!withoutAuth) {
+      await page.getByLabel('Development token').fill(token);
+      await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    }
+    await expect(cover).toBeVisible();
+    await expect(note.locator('img')).toHaveCount(0);
+    expect(requests).toEqual([]);
   });
 
   test('shows an upload in another browser tab while retaining controls in the source tab', async ({ context, page }) => {

@@ -9,7 +9,6 @@
     preview: Snippet;
     footer: Snippet<[number]>;
     key: string;
-    pending: boolean;
     canSelectDays: boolean;
   };
 </script>
@@ -449,7 +448,7 @@
 {/if}
 {/snippet}
 
-{@render children({ controls, gallery, preview: mediaPreview, footer, key: resetKey, pending, canSelectDays: !pending && !loadError })}
+{@render children({ controls, gallery, preview: mediaPreview, footer, key: resetKey, canSelectDays: !pending && !loadError })}
 
 <style>
   .gallery { display: flex; flex: 1; min-height: 0; flex-direction: column; }

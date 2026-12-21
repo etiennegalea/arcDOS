@@ -18,6 +18,7 @@
     selected: ReadonlySet<string>;
     favorites: ReadonlySet<string>;
     onOpen: (entry: Entry) => void;
+    openWithOneClick?: boolean;
     onInspect?: (entry: Entry) => void;
     onSelectionChange?: (ids: ReadonlySet<string>, anchor?: string) => void;
     onContext?: (target: EntryMenuTarget) => void;
@@ -35,7 +36,7 @@
     autoLoad?: boolean;
     photoDays?: readonly PhotoDay[];
     canSelectDays?: boolean;
-    loadingPhotos?: boolean;
+    orderedThumbnails?: boolean;
     loadThumbnail?: ThumbnailLoader;
     loadContent?: ContentLoader;
     gifPlayback?: GifPlayback;
@@ -44,8 +45,9 @@
   let {
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
-    readOnly = false, autoLoad = true, loadThumbnail, loadContent, gifPlayback = 'off', onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
-    listLabel = 'Files and folders', photoDays, canSelectDays = false, loadingPhotos = false
+    readOnly = false, autoLoad = true, loadThumbnail, loadContent, gifPlayback = 'off', openWithOneClick = false,
+    onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
+    listLabel = 'Files and folders', photoDays, canSelectDays = false, orderedThumbnails = true
   }: Props = $props();
 
   const OVERSCAN = 4;
@@ -56,7 +58,7 @@
   const MAX_THUMBNAILS = 24;
   const MAX_PHOTO_THUMBNAILS = 48;
   const MAX_THUMBNAIL_BYTES = 24 * 1024 * 1024;
-  const initialPhotoPlaceholders = [0, 1, 2, 3, 4, 5, 6, 7];
+  const THUMBNAIL_TIMEOUT_MS = 15_000;
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
   const sizes = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
   const rasterImage = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico)$/i;
@@ -189,9 +191,10 @@
   function openOrSelect(entry: Entry, event: MouseEvent) {
     if (event.ctrlKey || event.metaKey || event.shiftKey) onSelect(entry, event);
     else {
+      if (openWithOneClick && event.detail > 1) return;
       onSelectionChange?.(new Set([entry.entryId]), entry.entryId);
-      if (grouped) onOpen(entry);
-      else if (entry.kind !== EntryKind.DIRECTORY) onInspect(entry);
+      if (openWithOneClick) onOpen(entry);
+      else if (!grouped && entry.kind !== EntryKind.DIRECTORY) onInspect(entry);
     }
   }
 
@@ -429,6 +432,7 @@
   let thumbnailBytes = 0;
   let desiredThumbnails = new SvelteMap<string, Entry>();
   let activeLoader: ThumbnailLoader | undefined;
+  let thumbnailConcurrency = 1;
 
   function thumbnailKey(entry: Entry) {
     return `${entry.entryId}:${entry.revision}`;
@@ -458,42 +462,62 @@
     scrollTop = viewport.scrollTop;
   }
 
-  function rememberThumbnail(key: string, entry: Entry, image: ThumbnailImage | null) {
-    const blob = image?.blob;
-    if (mosaic && image && photoAspects.get(entry.entryId)?.revision !== entry.revision) {
+  async function rememberThumbnail(key: string, entry: Entry, image: ThumbnailImage | null,
+    signal: AbortSignal, decodeFirst: boolean) {
+    if (signal.aborted) return;
+    let thumbnail: Thumbnail | null = image && {
+      url: URL.createObjectURL(image.blob), bytes: image.blob.size
+    };
+    if (thumbnail && decodeFirst) {
+      // Only publish the thumbnail once the browser can paint it.
+      const frame = new Image();
+      frame.src = thumbnail.url;
+      try {
+        await frame.decode();
+      } catch {
+        URL.revokeObjectURL(thumbnail.url);
+        thumbnail = null;
+      }
+    }
+    if (signal.aborted) {
+      if (thumbnail) URL.revokeObjectURL(thumbnail.url);
+      return;
+    }
+    if (mosaic && image && thumbnail && photoAspects.get(entry.entryId)?.revision !== entry.revision) {
       photoAspects.set(entry.entryId, { revision: entry.revision, ratio: image.aspectRatio });
       photoAspectTimer ??= setTimeout(() => { void applyPhotoAspects(); }, 120);
     }
-    const bytes = blob?.size ?? 0;
+    const bytes = thumbnail?.bytes ?? 0;
     const limit = mosaic ? MAX_PHOTO_THUMBNAILS : MAX_THUMBNAILS;
     for (const cached of thumbnails.keys()) {
       if (thumbnails.size < limit && thumbnailBytes + bytes <= MAX_THUMBNAIL_BYTES) break;
       if (!desiredThumbnails.has(cached)) forgetThumbnail(cached);
     }
-    if (thumbnails.size >= limit) return;
-    if (blob && thumbnailBytes + bytes <= MAX_THUMBNAIL_BYTES) {
-      thumbnails.set(key, { url: URL.createObjectURL(blob), bytes });
+    if (thumbnails.size < limit && thumbnail && thumbnailBytes + bytes <= MAX_THUMBNAIL_BYTES) {
+      thumbnails.set(key, thumbnail);
       thumbnailBytes += bytes;
     } else {
-      thumbnails.set(key, null);
+      if (thumbnail) URL.revokeObjectURL(thumbnail.url);
+      if (thumbnails.size < limit) thumbnails.set(key, null);
     }
   }
 
   function scheduleThumbnails() {
     const loader = activeLoader;
     if (!loader) return;
+    const decodeFirst = thumbnailConcurrency === 1;
     for (const [key, entry] of desiredThumbnails) {
-      if (thumbnailRequests.size >= 3) break;
+      if (thumbnailRequests.size >= thumbnailConcurrency) break;
       if (thumbnails.has(key) || thumbnailRequests.has(key)) continue;
       const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(THUMBNAIL_TIMEOUT_MS)]);
       thumbnailRequests.set(key, controller);
-      void loader(entry, controller.signal).then(
-        (image) => { if (!controller.signal.aborted) rememberThumbnail(key, entry, image); },
-        () => { if (!controller.signal.aborted) rememberThumbnail(key, entry, null); }
-      ).finally(() => {
-        thumbnailRequests.delete(key);
-        scheduleThumbnails();
-      });
+      void loader(entry, signal).catch(() => null)
+        .then((image) => rememberThumbnail(key, entry, image, controller.signal, decodeFirst))
+        .finally(() => {
+          thumbnailRequests.delete(key);
+          scheduleThumbnails();
+        });
     }
   }
 
@@ -505,18 +529,21 @@
 
   $effect(() => {
     const loader = loadThumbnail;
+    const inOrder = orderedThumbnails;
     const visible = view === 'grid' && viewportHeight > 0
       ? entries.slice(indexAtRow(firstVisibleRow), indexAtRow(afterVisibleRow))
       : [];
     untrack(() => {
       if (activeLoader !== loader) clearThumbnails();
       activeLoader = loader;
-      desiredThumbnails = new SvelteMap(visible
-        .filter(thumbnailMedia)
+      thumbnailConcurrency = inOrder ? 1 : 3;
+      const desired = visible.filter(thumbnailMedia)
         .slice(0, mosaic ? MAX_PHOTO_THUMBNAILS : MAX_THUMBNAILS)
-        .map((entry) => [thumbnailKey(entry), entry]));
+        .map((entry) => [thumbnailKey(entry), entry] as const);
+      desiredThumbnails = new SvelteMap(desired);
+      const next = inOrder ? desired.find(([key]) => !thumbnails.has(key))?.[0] : undefined;
       for (const [key, controller] of thumbnailRequests) {
-        if (!desiredThumbnails.has(key)) controller.abort();
+        if (!desiredThumbnails.has(key) || (inOrder && key !== next)) controller.abort();
       }
       scheduleThumbnails();
     });
@@ -564,11 +591,6 @@
     onlostpointercapture={stopSelection}
     onkeydown={canvasContextMenu}
   >
-    {#if mosaic && loadingPhotos && !entries.length}
-      <div class="photo-loading-grid" aria-hidden="true">
-        {#each initialPhotoPlaceholders as index (index)}<span></span>{/each}
-      </div>
-    {/if}
     <div class="entry-space" style:height={`${totalHeight}px`}>
       {#if marquee}
         <div class="selection-rectangle" aria-hidden="true" style:left={`${marquee.left}px`}
@@ -592,7 +614,7 @@
           {@const icon = entryIcon(entry)}
           {@const thumbnailKeyForEntry = thumbnailKey(entry)}
           {@const thumbnail = view === 'grid' ? thumbnails.get(thumbnailKeyForEntry) : null}
-          {@const waitingForPhoto = mosaic && thumbnail === undefined && Boolean(thumbnailMedia(entry))}
+          {@const waitingForThumbnail = thumbnail === undefined && Boolean(loadThumbnail && thumbnailMedia(entry))}
           {@const tile = grouped ? photoLayout.tiles[index] : undefined}
           {@const photoRow = tile ? photoLayout.rows[tile.row] : undefined}
           {@const movie = mosaic && isMovie(entry)}
@@ -635,21 +657,23 @@
               ondragstart={(event) => beginDrag(entry, event)}
               ondragend={endDrag}
               onclick={(event) => openOrSelect(entry, event)}
-              ondblclick={grouped ? undefined : () => onOpen(entry)}
+              ondblclick={openWithOneClick ? undefined : (event) => {
+                if (!event.ctrlKey && !event.metaKey && !event.shiftKey) onOpen(entry);
+              }}
               onkeydown={(event) => { void navigateKey(index, entry, event); }}
             >
               <span class="entry-icon" class:folder-icon={icon === 'folder'} class:image-icon={icon === 'image'}
                 class:pdf-thumbnail={icon === 'pdf' && !!thumbnail}
-                class:vault-thumbnail={entry.hidden && !!thumbnail} class:photo-tile-placeholder={waitingForPhoto}>
+                class:waiting-for-thumbnail={waitingForThumbnail}>
                 {#if thumbnail && loadContent && gifPlayback !== 'off' && isGif(entry.name)}
                   <GifTile {entry} still={thumbnail.url} mode={gifPlayback} load={loadContent} contain={mosaic} />
                 {:else if thumbnail}
                   <img src={thumbnail.url} alt="" draggable="false" decoding="async" />
-                {:else if !waitingForPhoto && !movie}
+                {:else if !waitingForThumbnail && !movie}
                   <Icon name={icon} size={view === 'grid' ? 33 : 18} />
                 {/if}
               </span>
-              {#if movie && !waitingForPhoto}<span class="entry-play" aria-hidden="true"></span>{/if}
+              {#if movie && !waitingForThumbnail}<span class="entry-play" aria-hidden="true"></span>{/if}
               {#if !mosaic || entry.hidden}
                 <span class="entry-title-line" class:photo-hidden={mosaic}>
                   {#if !mosaic}<span class="entry-title">{entry.name}</span>{/if}
@@ -829,17 +853,6 @@
   .entry-icon.folder-icon { color: var(--drive-accent, #3b6e52); }
   .entry-icon.image-icon { color: var(--drive-image, #4e678a); }
 
-  .vault-thumbnail { position: relative; }
-  .vault-thumbnail::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border: 2px solid transparent;
-    border-image: linear-gradient(135deg, #ffc4ea, #bba2ff) 1;
-    pointer-events: none;
-  }
-  .photo-view .entry-item.marked .entry-name:has(.vault-thumbnail)::after { inset: 2px; }
-
   .entry-title-line { display: flex; align-items: center; gap: 0.3rem; min-width: 0; }
   .entry-hidden { display: inline-flex; flex: none; color: var(--drive-vault-accent); }
 
@@ -908,15 +921,6 @@
   .grouped-view { bottom: 0; overflow: clip; }
   .grouped-view .entry-item { position: absolute; }
   .with-photo-scrollbar .entry-viewport { overflow-anchor: none; }
-  .photo-loading-grid {
-    position: absolute;
-    inset: 0 0 auto;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(9rem, 42%), 1fr));
-    gap: 4px;
-    pointer-events: none;
-  }
-  .photo-loading-grid span { block-size: clamp(7rem, 20vw, 11rem); background: var(--drive-tile); }
   .photo-day {
     position: absolute;
     inset-inline: 0;
@@ -957,8 +961,8 @@
     pointer-events: none;
   }
   .photo-view .entry-name:focus-visible { z-index: 1; outline-offset: -3px; }
-  .photo-view .entry-icon { background: var(--drive-tile); }
-  .photo-view .photo-tile-placeholder { background: color-mix(in srgb, var(--drive-tile) 75%, var(--drive-border)); }
+  .photo-view .entry-item:hover:not(.marked):has(.waiting-for-thumbnail) { background: transparent; }
+  .entry-window .entry-icon.waiting-for-thumbnail { background: transparent; }
   .photo-view img { object-fit: contain; }
   .photo-view .modified, .photo-view .size { display: none; }
   .photo-hidden { position: absolute; top: 0.3rem; left: 0.3rem; background: var(--drive-surface); padding: 0.15rem; }

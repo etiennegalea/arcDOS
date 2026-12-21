@@ -35,6 +35,9 @@
   let panel = $state<HTMLElement>();
   let dialog = $state<HTMLDialogElement>();
   let photoDetailsOpen = $state(false);
+  let navigationVisible = $state(true);
+  let navigationTimer: ReturnType<typeof setTimeout>;
+  let swipeStart: { id: number; x: number; y: number } | undefined;
   let showDetailsButton = $state<HTMLButtonElement>();
   let hideDetailsButton = $state<HTMLButtonElement>();
   let previousFocus: HTMLElement | undefined;
@@ -62,6 +65,46 @@
     : entry.name.includes('.') ? `${entry.name.split('.').at(-1)?.toUpperCase()} file` : 'File');
 
   $effect(() => { busy = preview.kind === 'loading'; });
+
+  $effect(() => {
+    const activeDialog = dialog;
+    if (!activeDialog) return;
+    activeDialog.showModal();
+    return () => activeDialog.close();
+  });
+
+  $effect(() => {
+    if (entry.kind === EntryKind.FILE && entry.entryId) revealNavigation();
+    return () => {
+      clearTimeout(navigationTimer);
+      swipeStart = undefined;
+    };
+  });
+
+  function revealNavigation() {
+    navigationVisible = true;
+    clearTimeout(navigationTimer);
+    navigationTimer = setTimeout(() => { navigationVisible = false; }, 1_000);
+  }
+
+  function startSwipe(event: PointerEvent) {
+    if (event.pointerType !== 'touch' || !event.isPrimary || editing || saving) return;
+    if (!matchMedia('(max-width: 630px)').matches || !(event.target instanceof Element)) return;
+    if (!event.target.closest('.content') || event.target.closest('button, input, textarea, select, a, audio')) return;
+    const video = event.target.closest('video');
+    // Leave room for native playback controls and the scrubber.
+    if (video?.controls && event.clientY >= video.getBoundingClientRect().bottom - 56) return;
+    swipeStart = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+
+  function finishSwipe(event: PointerEvent) {
+    const start = swipeStart;
+    if (start?.id !== event.pointerId) return;
+    swipeStart = undefined;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.5) navigate(dx < 0 ? next : previous);
+  }
 
   function sizeLabel() {
     if (entry.kind === EntryKind.DIRECTORY) return 'Not calculated';
@@ -150,11 +193,6 @@
   }
 
   onMount(() => {
-    const activeDialog = dialog;
-    if (activeDialog) {
-      activeDialog.showModal();
-      return () => activeDialog.close();
-    }
     function escape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
       event.preventDefault();
@@ -366,7 +404,7 @@
 
 {#snippet navigationButtons()}
   {#if entry.kind === EntryKind.FILE}
-    <nav class="preview-navigation" aria-label="Preview navigation">
+    <nav class="preview-navigation" class:navigation-hidden={!navigationVisible} aria-label="Preview navigation">
       <button type="button" aria-label="Previous file" title="Previous file" disabled={!previous || saving}
         onclick={() => navigate(previous)}><Icon name="chevron-left" size={22} /></button>
       <button type="button" aria-label="Next file" title="Next file" disabled={!next || saving}
@@ -388,6 +426,8 @@
   <dialog class="preview preview-modal" class:photo-fullscreen={photoFullscreen}
     class:photo-details-open={photoDetailsOpen} bind:this={dialog} aria-labelledby={titleId}
     onkeydown={keyboard}
+    onclick={revealNavigation} onpointerdown={startSwipe} onpointerup={finishSwipe}
+    onpointercancel={() => { swipeStart = undefined; }}
     oncancel={(event) => { event.preventDefault(); close(); }}>
     {#if photoFullscreen}
       <aside class="photo-details-pane" id={detailsId} aria-label="Details">
@@ -659,6 +699,9 @@
   @media (max-width: 630px) {
     .preview-drawer { position: fixed; inset: 3rem 0 0 auto; z-index: 25; width: min(25rem, calc(100vw - 1rem)); min-width: 0; max-height: none; box-shadow: -12px 0 36px var(--drive-shadow, #182a2029); }
     .photo-fullscreen[open] { grid-template-columns: minmax(0, 1fr); }
+    .photo-fullscreen .content { touch-action: pan-y pinch-zoom; }
+    .preview-navigation.navigation-hidden { visibility: hidden; }
+    .photo-fullscreen .reading-text { padding-inline: 0; }
     .photo-details-pane {
       display: none;
       position: absolute;

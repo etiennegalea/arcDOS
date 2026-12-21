@@ -33,7 +33,7 @@ pub(super) fn router(api: Arc<FileApi>) -> Router {
         )
         .route(
             "/api/files/v1/{entry_id}/thumbnail",
-            get(super::thumbnail::get).put(super::thumbnail::put),
+            get(super::thumbnail::get),
         )
         .route("/api/files/v1/uploads/{upload_id}", patch(append_upload))
         .with_state(api)
@@ -312,7 +312,7 @@ fn range_number(value: &str) -> Option<u64> {
     })
 }
 
-pub(super) fn etag(revision: &str) -> HeaderValue {
+fn etag(revision: &str) -> HeaderValue {
     let mut value = String::with_capacity(revision.len() * 2 + 2);
     value.push('"');
     for byte in revision.bytes() {

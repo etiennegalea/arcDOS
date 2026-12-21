@@ -11,11 +11,13 @@
   import SearchGraph from './SearchGraph.svelte';
   import { searchableFileTypes } from './file-types';
 
-  let { client, folderId, semanticEnabled = $bindable(true), busy = $bindable(false), allowChanges, allowVisibilityChanges, onAction, onOpen, onClose, onOpenMap }: {
+  let { client, folderId, semanticEnabled = $bindable(true), busy = $bindable(false), openWithOneClick,
+    allowChanges, allowVisibilityChanges, onAction, onOpen, onClose, onOpenMap }: {
     client: FileClient;
     folderId: string;
     semanticEnabled?: boolean;
     busy?: boolean;
+    openWithOneClick?: boolean;
     allowChanges: boolean;
     allowVisibilityChanges: boolean;
     onAction: (action: EntryAction, entry: Entry) => void;
@@ -355,14 +357,15 @@
             {#each hits as hit (hit.entry?.entryId)}
               {#if hit.entry}
                 {@const entry = hit.entry}
+                {@const singleClick = openWithOneClick ?? (entry.kind !== EntryKind.DIRECTORY)}
                 <li data-entry-id={entry.entryId} class:highlighted={activeId === entry.entryId}
                   onpointerenter={() => { hoveredId = entry.entryId; }} onpointerleave={() => { hoveredId = ''; }}
                   onfocusin={() => { focusedId = entry.entryId; }} onfocusout={() => { focusedId = ''; }}
                   oncontextmenu={(event) => contextMenu(entry, event)}>
                   <div class="hit">
                     <button class="hit-open" type="button" aria-haspopup="menu"
-                      onclick={(event) => { if (entry.kind !== EntryKind.DIRECTORY || event.detail === 0) openHit(entry); }}
-                      ondblclick={() => { if (entry.kind === EntryKind.DIRECTORY) openHit(entry); }}
+                      onclick={(event) => { if (event.detail === 0 || (singleClick && event.detail === 1)) openHit(entry); }}
+                      ondblclick={singleClick ? undefined : () => openHit(entry)}
                       onkeydown={(event) => contextMenuKey(entry, event)}>
                       <Icon name={entry.kind === EntryKind.DIRECTORY ? 'folder' : 'file'} size={18} />
                       <strong>{entry.name}</strong>

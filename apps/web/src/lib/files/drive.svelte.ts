@@ -3,6 +3,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { ChangeKind, EntryKind, type Entry, type Workspace } from '../gen/arcdos/files/v1/files_pb';
 import { createFileClient, fileError, requireEntry, rpcOptions, type FileAuth, type FileClient, type WorkspaceScope } from './client';
 import { endSession, getSession, type Session } from './session';
+import { clearThumbnailCache } from './thumbnail-cache';
 
 export type Section = 'files' | 'photos' | 'recent' | 'favorites' | 'trash';
 export type Layout = 'list' | 'grid';
@@ -246,6 +247,7 @@ export class Drive {
         }
       }
       this.disconnect();
+      await clearThumbnailCache();
       onSignedOut();
       if (session?.mode === 'cloudflare') window.location.assign('/cdn-cgi/access/logout');
     } catch (error) {
@@ -266,6 +268,7 @@ export class Drive {
       if (this.client !== client) return;
       if (vaultLocked) { this.onVaultLocked?.(); return; }
       this.disconnect();
+      void clearThumbnailCache();
       if (auth.mode === 'cloudflare' || auth.mode === 'oidc') {
         this.session = auth.mode === 'oidc' ? { mode: 'oidc' } : { mode: 'cloudflare' };
         this.authError = 'Your session ended. Sign in to continue.';

@@ -8,7 +8,7 @@ export interface FileClient {
   files: Client<typeof FileService>;
   transfers: Client<typeof TransferService>;
   search: Client<typeof SearchService>;
-  saveThumbnail(entry: Entry, image: Blob, signal: AbortSignal): Promise<Response>;
+  workspaceId: string;
   thumbnail(id: string, signal: AbortSignal): Promise<Response>;
   forWorkspace(id: string): FileClient;
   content(id: string, options?: RequestInit): Promise<Response>;
@@ -76,12 +76,7 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
     search: createClient(SearchService, transport),
     forWorkspace: (id) => (scope?.id ?? '') === id
       ? client : createFileClient(origin, auth, onUnauthenticated, { id }),
-    saveThumbnail: (entry, image, signal) => fetchFile(`/api/files/v1/${encodeURIComponent(entry.entryId)}/thumbnail`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'image/webp', 'If-Match': contentTag(entry.revision) },
-      body: image,
-      signal
-    }),
+    workspaceId: scope?.id ?? '',
     thumbnail: (id, signal) => fetchFile(`/api/files/v1/${encodeURIComponent(id)}/thumbnail`, { signal }),
     content: (id, options) => fetchFile(`/api/files/v1/${encodeURIComponent(id)}/content`, options),
     patch: (id, bytes, offset, signal) => fetchFile(`/api/files/v1/uploads/${encodeURIComponent(id)}`, {
@@ -94,7 +89,7 @@ export function createFileClient(origin: string, auth: FileAuth, onUnauthenticat
   return client;
 }
 
-function contentTag(revision: string) {
+export function contentTag(revision: string) {
   return `"${Array.from(new TextEncoder().encode(revision), (byte) => byte.toString(16).padStart(2, '0')).join('')}"`;
 }
 

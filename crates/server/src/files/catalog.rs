@@ -206,7 +206,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 13 {
+        if version > 14 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -288,13 +288,23 @@ impl Catalog {
             conn.execute_batch(
                 "BEGIN IMMEDIATE;
                  ALTER TABLE search_state ADD COLUMN size_bytes INTEGER;
-                 CREATE TABLE thumbnails (
-                     cache_key TEXT NOT NULL UNIQUE,
-                     image BLOB NOT NULL
-                 );
                  PRAGMA user_version=13;
                  COMMIT;",
             )?;
+        }
+        if version < 14 {
+            if version == 13 {
+                conn.execute_batch("PRAGMA secure_delete=ON;")?;
+            }
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 DROP TABLE IF EXISTS thumbnails;
+                 PRAGMA user_version=14;
+                 COMMIT;",
+            )?;
+            if version == 13 {
+                conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+            }
         }
         Ok(Self(conn))
     }
@@ -315,29 +325,6 @@ impl Catalog {
             Ok((row.get(0)?, row.get::<_, f64>(1)? as u64))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub fn thumbnail(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        Ok(self
-            .0
-            .query_row(
-                "SELECT image FROM thumbnails WHERE cache_key=?1",
-                [key],
-                |row| row.get(0),
-            )
-            .optional()?)
-    }
-
-    pub fn cache_thumbnail(&self, key: &str, image: &[u8]) -> Result<()> {
-        let tx = self.0.unchecked_transaction()?;
-        tx.execute(
-            "INSERT OR IGNORE INTO thumbnails (cache_key, image) VALUES (?1, ?2)",
-            params![key, image],
-        )?;
-        // Limit the number of entries and the bytes per entry independently.
-        tx.execute("DELETE FROM thumbnails WHERE rowid <= (SELECT rowid FROM thumbnails ORDER BY rowid DESC LIMIT 1 OFFSET 2048)", [])?;
-        tx.commit()?;
-        Ok(())
     }
 
     pub fn explicitly_hidden(&self, id: &str) -> Result<bool> {
@@ -1233,7 +1220,41 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            13
+            14
+        );
+    }
+
+    #[test]
+    fn client_thumbnail_migration_removes_server_frames_and_preserves_storage_totals() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = directory.path().join("metadata.db");
+        let catalog = Catalog::open(&db).unwrap();
+        catalog
+            .connection()
+            .execute_batch(
+                "CREATE TABLE thumbnails (cache_key TEXT NOT NULL UNIQUE, image BLOB NOT NULL);
+             INSERT INTO thumbnails VALUES ('synthetic-frame', X'010203');
+             INSERT INTO entries (id, area, path, identity) VALUES ('fixture', 0, 'old.jpg', '{}');
+             INSERT INTO search_state (entry_id, revision, entry_kind, extension, size_bytes)
+                VALUES ('fixture', 'rev', 1, 'jpg', 256);
+             PRAGMA user_version=13;",
+            )
+            .unwrap();
+        drop(catalog);
+
+        let catalog = Catalog::open(&db).unwrap();
+        let table_exists: bool = catalog
+            .connection()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='thumbnails')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!table_exists);
+        assert_eq!(
+            catalog.storage_file_types(false).unwrap(),
+            [("jpg".into(), 256)]
         );
     }
 
@@ -1247,7 +1268,6 @@ mod tests {
             .execute_batch(
                 "ALTER TABLE search_state DROP COLUMN capture_date;
                  ALTER TABLE search_state DROP COLUMN size_bytes;
-                 DROP TABLE thumbnails;
                  PRAGMA user_version=11;
                  INSERT INTO entries (id, area, path, identity) VALUES
                      ('existing-image', 0, 'old.jpg', '{}'),

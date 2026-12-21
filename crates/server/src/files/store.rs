@@ -1397,14 +1397,6 @@ impl Store {
         self.catalog.storage_file_types(self.vault_unlocked())
     }
 
-    pub fn thumbnail(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        self.catalog.thumbnail(key)
-    }
-
-    pub fn cache_thumbnail(&self, key: &str, bytes: &[u8]) -> Result<()> {
-        self.catalog.cache_thumbnail(key, bytes)
-    }
-
     fn directory(&self, id: &str) -> Result<Resource> {
         let entry = self.get(id)?;
         if entry.entry.kind != Kind::Directory {

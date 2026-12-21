@@ -251,10 +251,19 @@ Read capture metadata through the confined filesystem in the native background i
 
 ## ADR 033 · Persist authorized thumbnails and share active transfer progress
 
-**Status** Accepted.
+**Status** Accepted. ADR 034 updates thumbnail storage.
 
 Serve bounded WebP thumbnails through the authorized file HTTP routes. Generate still frames for supported raster images on the server. Re-encode browser-rendered video and AVIF frames and PDF first pages before caching them under the authenticated account and source revision. Keep a bounded, disposable cache in the private workspace catalog. Verify that callers can access the current source, including on cache hits, and use the original file revision to invalidate prior frames.
 
 Expose a read-only Connect list of current transfers through each workspace. The server owns the observed upload offsets and streamed download byte counts. Match the authenticated account across Keycloak browser sessions and Android, and omit entries inaccessible to the caller's vault session. A tab ID suppresses duplicate rows for the browser that owns the local queue. Retain active progress in memory and leave resumable upload state in its existing durable store.
 
 Use the existing staged publication and rubbish-bin recovery flow for revision-checked UTF-8 edits. Retain vault visibility on the replacement. Derive file-type totals from observed live files authorized to the caller. Store browser-initiated password changes as Argon2id hashes within private vault state, tied to the operator's bootstrap hash, and revoke prior grants on rotation.
+
+
+## ADR 034 · Cache thumbnails in the browser
+
+**Status** Accepted.
+
+Use a bounded IndexedDB cache for visible files and key each record by workspace, opaque file ID, and revision. Recheck access and revision before reusing a stored thumbnail. Cache vaulted thumbnails in memory, and clear the browser cache on sign-out and known vault visibility changes.
+
+Generate raster previews on demand from the authorized source. Browser decoders generate video and AVIF frames and PDF first pages. Remove the thumbnail upload route and drop the previous cache table during the catalog migration.

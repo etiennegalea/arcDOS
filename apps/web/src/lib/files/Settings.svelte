@@ -3,11 +3,15 @@
   import { fileError, rpcOptions, type FileClient } from './client';
   import type { GifPlayback } from './thumbnail-frame';
 
-  let { client, vaultEnabled, gifPlayback, onGifPlayback, onVaultChange, onClose }: {
+  let { client, vaultEnabled, gifPlayback, onGifPlayback, orderedThumbnails, onOrderedThumbnails, openWithOneClick, onOpenWithOneClick, onVaultChange, onClose }: {
     client: FileClient;
     vaultEnabled?: boolean;
     gifPlayback: GifPlayback;
     onGifPlayback: (value: GifPlayback) => void;
+    orderedThumbnails: boolean;
+    onOrderedThumbnails: (value: boolean) => void;
+    openWithOneClick: boolean;
+    onOpenWithOneClick: (value: boolean) => void;
     onVaultChange: () => void;
     onClose: () => void;
   } = $props();
@@ -81,6 +85,18 @@
         <option value="off">Off</option>
       </select>
     </label>
+    <label>Thumbnail loading
+      <select value={orderedThumbnails ? 'ordered' : 'parallel'}
+        onchange={(event) => onOrderedThumbnails(event.currentTarget.value === 'ordered')}>
+        <option value="ordered">In order</option>
+        <option value="parallel">As ready (faster)</option>
+      </select>
+    </label>
+    <button class="open-click" type="button" aria-label="Open with one click" aria-pressed={openWithOneClick}
+      onclick={() => onOpenWithOneClick(!openWithOneClick)}>
+      <span>Open files and folders</span>
+      <span class="click-mode">{openWithOneClick ? 'One click' : 'Double-click'}</span>
+    </button>
   </div>
   {#if vaultEnabled}
     <form onsubmit={savePassword}>
@@ -118,6 +134,23 @@
     background: var(--drive-surface);
     font: inherit;
   }
+  .open-click {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .6rem;
+    min-height: 2.4rem;
+    padding: .35rem .55rem;
+    border: 1px solid var(--drive-border);
+    border-radius: .45rem;
+    color: var(--drive-text);
+    background: var(--drive-surface);
+    font: inherit;
+    text-align: start;
+  }
+  .open-click:hover { background: var(--drive-hover); }
+  .click-mode { flex: none; font-size: .82rem; color: var(--drive-muted); }
+  .open-click[aria-pressed='true'] { border-color: var(--drive-accent); background: var(--drive-selected); }
   .settings form { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--drive-border); }
   h3 { margin: 0; font-size: 1rem; }
 </style>

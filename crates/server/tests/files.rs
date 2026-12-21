@@ -615,7 +615,7 @@ async fn resumable_uploads_survive_restart_and_publish_once_with_ranges() {
 }
 
 #[tokio::test]
-async fn thumbnails_persist_by_source_revision() {
+async fn raster_thumbnails_follow_the_source_revision_and_reject_uploads() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let path = fixture.data.join("files/wide.png");
@@ -632,47 +632,26 @@ async fn thumbnails_persist_by_source_revision() {
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     let frame = image::load_from_memory(&first).unwrap();
     assert_eq!((frame.width(), frame.height()), (384, 192));
-    let db = rusqlite::Connection::open(fixture.data.join("state/metadata.db")).unwrap();
-    let cached: Vec<u8> = db
-        .query_row("SELECT image FROM thumbnails", [], |row| row.get(0))
+    assert_eq!(
+        headers["x-arcdos-source-revision"],
+        lookup["entry"]["revision"].as_str().unwrap()
+    );
+    let upload = request("PUT", &href)
+        .header(header::CONTENT_TYPE, "image/webp")
+        .body(Body::from(first.clone()))
         .unwrap();
-    assert_eq!(cached, first);
-    drop(db);
-    drop(app);
-    let app = fixture.app();
-    assert_eq!(send(&app, load(&href)).await.2, first);
+    assert_eq!(send(&app, upload).await.0, StatusCode::METHOD_NOT_ALLOWED);
 
     image::RgbImage::from_pixel(400, 800, image::Rgb([0, 0, 200]))
         .save(path)
         .unwrap();
-    let (status, _, second) = send(&app, load(&href)).await;
+    let (status, updated, second) = send(&app, load(&href)).await;
     assert_eq!(status, StatusCode::OK);
+    assert_ne!(
+        headers["x-arcdos-source-revision"],
+        updated["x-arcdos-source-revision"]
+    );
     assert_ne!(first, second);
-
-    for (name, saved, loaded) in [
-        ("movie.mp4", StatusCode::NO_CONTENT, StatusCode::OK),
-        ("report.PDF", StatusCode::NO_CONTENT, StatusCode::OK),
-        ("notes.txt", StatusCode::NOT_FOUND, StatusCode::NOT_FOUND),
-    ] {
-        fs::write(
-            fixture.data.join("files").join(name),
-            b"synthetic thumbnail source",
-        )
-        .unwrap();
-        let source = file(&app, "GetEntry", json!({"path":[name]})).await;
-        let id = source["entry"]["entryId"].as_str().unwrap();
-        let href = format!("/api/files/v1/{id}/thumbnail");
-        assert_eq!(send(&app, load(&href)).await.0, StatusCode::NOT_FOUND);
-        let (_, content_headers, _) =
-            send(&app, load(&format!("/api/files/v1/{id}/content"))).await;
-        let save = request("PUT", &href)
-            .header(header::CONTENT_TYPE, "image/webp")
-            .header(header::IF_MATCH, &content_headers[header::ETAG])
-            .body(Body::from(first.clone()))
-            .unwrap();
-        assert_eq!(send(&app, save).await.0, saved, "{name}");
-        assert_eq!(send(&app, load(&href)).await.0, loaded, "{name}");
-    }
 }
 
 #[tokio::test]
