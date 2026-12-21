@@ -147,6 +147,7 @@ jobs:
           chmod 0444 "$RUNNER_TEMP/arcdos-token"
           docker run --detach --name arcdos-ci --read-only --cap-drop=ALL \
             --security-opt=no-new-privileges --publish 127.0.0.1:8080:8080 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10001,gid=10001 \
             --mount "type=bind,source=$RUNNER_TEMP/arcdos-data,target=/data" \
             --mount "type=bind,source=$RUNNER_TEMP/arcdos-token,target=/run/arcdos-token,readonly" \
             -e ARCDOS_DATA_DIR=/data -e ARCDOS_DEV_TOKEN_FILE=/run/arcdos-token arcdos:ci

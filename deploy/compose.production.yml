@@ -19,6 +19,8 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.server
     user: "10001:10001"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10001,gid=10001
     environment:
       ARCDOS_DATA_DIR: /data
       ARCDOS_PUBLIC_ORIGIN: "https://${ARCDOS_HOSTNAME:?set ARCDOS_HOSTNAME}"

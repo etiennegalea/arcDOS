@@ -272,6 +272,11 @@ class ReleaseBundleTests(unittest.TestCase):
                     mounts = {mount["target"]: mount for mount in service.get("volumes", [])}
                     if name == "server":
                         self.assertEqual(mounts["/data"]["source"], "/srv/synthetic/custom-data")
+                        self.assertTrue(service["read_only"])
+                        self.assertIn(
+                            "/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=10001,gid=10001",
+                            service["tmpfs"],
+                        )
                         self.assertEqual(service["environment"]["ARCDOS_AUTH_ENABLED"], "true")
                         self.assertEqual(service["ports"][0]["host_ip"], "127.0.0.1")
                         self.assertEqual(str(service["ports"][0]["published"]), "18081")
