@@ -24,7 +24,6 @@
   import MobileOptions from './MobileOptions.svelte';
   import { photoDate, type PhotoEntry } from './photo-layout';
   import Preview from './Preview.svelte';
-  import PhotoFaces from './PhotoFaces.svelte';
   import type { GifPlayback } from './thumbnail-frame';
 
   type Photo = VectorFile & PhotoEntry;
@@ -66,7 +65,6 @@
   let searching = $state(false);
   let previewBusy = $state(false);
   let visualIds = $state.raw<ReadonlySet<string>>(noSelection);
-  let activeFaceId = $state('');
   let editingPeople = $state(false);
   let peopleValue = $state('');
   let peopleError = $state('');
@@ -190,14 +188,9 @@
     loadError = '';
     photos = [];
     const collected = new SvelteMap<string, Photo>();
-    let lastPaint = -Infinity;
     try {
       await readPhotoPages(source, signal, (batch) => {
         for (const photo of batch) collected.set(photo.entry.entryId, photo);
-        if (collected.size && performance.now() - lastPaint >= 300) {
-          lastPaint = performance.now();
-          photos = [...collected.values()];
-        }
       });
       if (!signal.aborted) photos = [...collected.values()];
     } catch (error) {
@@ -266,7 +259,6 @@
   function resetPreview() {
     peopleRequest?.abort();
     peopleRequest = undefined;
-    activeFaceId = '';
     editingPeople = false;
     peopleError = '';
   }
@@ -400,20 +392,7 @@
 
 {#snippet mediaPreview()}
 {#if active}
-  <Preview entry={active.entry} load={client.content} bind:busy={previewBusy} photoFullscreen {gifPlayback} {previous} {next} {onClose} {onDownload} {onOpenFolder}>
-    {#snippet imageOverlay()}
-      {#each active.faces as face, index (face.faceId)}
-        {#if !face.hidden}
-          <button type="button" class="face-box" class:current={activeFaceId ? activeFaceId === face.faceId : index === 0}
-            style:left={`${face.left * 100}%`} style:top={`${face.top * 100}%`}
-            style:width={`${(face.right - face.left) * 100}%`}
-            style:height={`${(face.bottom - face.top) * 100}%`}
-            aria-label={`Select face ${index + 1}`} onclick={() => { activeFaceId = face.faceId; }}>
-            <span>{index + 1}</span>
-          </button>
-        {/if}
-      {/each}
-    {/snippet}
+  <Preview {client} onFaceChange={updateFace} entry={active.entry} load={client.content} bind:busy={previewBusy} photoFullscreen {gifPlayback} {previous} {next} {onClose} {onDownload} {onOpenFolder}>
     {#snippet extraDetails()}
       <section class="photo-details" aria-label="Photo classification">
         <p title={active.path}>{active.path}</p>
@@ -437,10 +416,6 @@
             {#if active.photoPeople.length}<p>{active.photoPeople.join(', ')}</p>{/if}
             <button type="button" onclick={() => editPeople(active!)}>Edit people and pets</button>
           </div>
-        {/if}
-        {#if active.faces.length}
-          <PhotoFaces {client} entry={active.entry} faces={active.faces} groups={faceGroups}
-            bind:activeId={activeFaceId} onChange={updateFace} />
         {/if}
       </section>
     {/snippet}
@@ -483,10 +458,6 @@
   .photo-details label { display: grid; gap: .25rem; }
   .photo-details textarea { width: 100%; box-sizing: border-box; resize: vertical; }
   .photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .3rem; }
-  .face-box { position: absolute; min-height: 0; padding: 0; border: 2px solid #fff; outline: 1px solid #16262e;
-    background: transparent; color: #fff; pointer-events: auto; cursor: pointer; }
-  .face-box.current, .face-box:focus-visible { border-color: #f5cd69; }
-  .face-box span { position: absolute; top: 0; left: 0; background: #16262e; padding: .08rem .3rem; font-size: .75rem; }
   @media (max-width: 360px) {
     .photo-search :global(svg) { display: none; }
   }

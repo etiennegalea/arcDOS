@@ -4,11 +4,14 @@
   import type { PhotoFace, UpdatePhotoFaceRequest } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
 
-  let { client, entry, faces, groups, activeId = $bindable(''), onChange }: {
+  let { client, entry, faces, groups, imageUrl, imageWidth, imageHeight, activeId = $bindable(''), onChange }: {
     client: FileClient;
     entry: Entry;
     faces: PhotoFace[];
     groups: { id: string; label: string }[];
+    imageUrl?: string;
+    imageWidth: number;
+    imageHeight: number;
     activeId?: string;
     onChange: (face: PhotoFace, renamed: boolean) => void;
   } = $props();
@@ -19,8 +22,7 @@
   let form = $state<HTMLFormElement>();
   let error = $state('');
   let request = $state.raw<AbortController>();
-  const active = $derived(faces.find((face) => face.faceId === activeId) ?? faces[0]);
-  const names = $derived(new Map(groups.map((group) => [group.id, group.label])));
+  const active = $derived(faces.find((face) => face.faceId === activeId));
 
   $effect(() => {
     const current = active;
@@ -73,24 +75,34 @@
   }
 </script>
 
+<div class="face-grid" aria-label="Detected faces">
+  {#each faces as face, index (face.faceId)}
+    <button type="button" class="face-tile" class:current={face.faceId === activeId} class:hidden-face={face.hidden}
+      aria-label={`Face ${index + 1}${face.groupName ? `, ${face.groupName}` : ', ungrouped'}${face.hidden ? ', hidden' : ''}`}
+      aria-pressed={face.faceId === activeId} disabled={!!request} onclick={() => { activeId = face.faceId; }}>
+      {#if imageUrl && imageWidth && imageHeight}
+        <svg viewBox={`${face.left * imageWidth} ${face.top * imageHeight} ${(face.right - face.left) * imageWidth} ${(face.bottom - face.top) * imageHeight}`}
+          preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <image href={imageUrl} width={imageWidth} height={imageHeight} />
+        </svg>
+      {:else}
+        <span class="placeholder" aria-hidden="true">{index + 1}</span>
+      {/if}
+      {#if face.groupName}<span class="face-name">{face.groupName}</span>{/if}
+    </button>
+  {/each}
+</div>
+
 {#if active}
   <form bind:this={form} onsubmit={save} aria-label="Face corrections">
-    <label>
-      Detected face
-      <select value={active.faceId} disabled={!!request} onchange={(event) => { activeId = event.currentTarget.value; }}>
-        {#each faces as face, index (face.faceId)}
-          <option value={face.faceId}>
-            {index + 1} · {face.hidden ? 'Hidden' : names.get(face.groupId) ?? 'Unassigned'}
-          </option>
-        {/each}
-      </select>
-    </label>
+    <h3>Face details</h3>
+    {#if active.groupName}<p>{active.groupName}</p>{/if}
     <label>
       Correction
       <select bind:value={action} disabled={!!request}>
-        <option value="name">Name this group</option>
+        <option value="name">{active.groupName ? 'Rename group' : 'Name this group'}</option>
         <option value="move">Move to another group</option>
-        <option value="separate">Start a separate group</option>
+        <option value="separate">Start a new group</option>
         <option value="visibility">{active.hidden ? 'Restore this face' : 'Hide this face'}</option>
       </select>
     </label>
@@ -113,9 +125,18 @@
 {/if}
 
 <style>
-  form { display: flex; flex-wrap: wrap; align-items: end; gap: .35rem .5rem; }
+  .face-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: .6rem; }
+  .face-tile { position: relative; display: grid; padding: 0; overflow: hidden; aspect-ratio: 1; }
+  .face-tile svg, .placeholder { display: block; width: 100%; height: 100%; }
+  .placeholder { display: grid; place-items: center; background: var(--drive-bg); }
+  .face-tile.current { outline: 2px solid var(--drive-accent); outline-offset: 2px; }
+  .hidden-face { opacity: .55; }
+  .face-name { position: absolute; inset: auto 0 0; padding: .2rem; background: #141719cc; color: #fff; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  form { display: grid; gap: .6rem; margin-top: 1rem; }
+  h3 { margin: 0; font-size: .95rem; }
   label { display: grid; min-width: 0; gap: .25rem; }
   input, select, button { max-width: 100%; padding: .38rem .5rem; color: var(--drive-text); background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; font: inherit; }
   button { cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--drive-accent); outline-offset: 2px; }
   p { flex: 1 0 100%; margin: 0; color: var(--drive-text); }
 </style>

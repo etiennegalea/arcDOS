@@ -153,14 +153,14 @@ test.describe('file manager against synthetic storage', () => {
     await item.dblclick();
     await expect.poll(() => new URL(page.url()).pathname).toBe(path);
     const openedFile = page.getByRole('dialog', { name });
-    await expect(openedFile.getByLabel('File contents')).toHaveText('original fixture');
+    await expect(openedFile.getByLabel('Edit file contents')).toHaveValue('original fixture');
     await page.reload();
     if (!withoutAuth) {
       await page.getByLabel('Development token').fill(token);
       await page.getByRole('button', { name: 'Connect', exact: true }).click();
     }
     const preview = page.getByRole('complementary', { name });
-    await expect(openedFile.getByLabel('File contents')).toHaveText('original fixture');
+    await expect(openedFile.getByLabel('Edit file contents')).toHaveValue('original fixture');
     await openedFile.getByRole('button', { name: 'Close preview' }).click();
     await expect(openedFile).toBeHidden();
     await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
@@ -181,7 +181,7 @@ test.describe('file manager against synthetic storage', () => {
     await confirm;
     await expect(page.getByRole('button', { name: 'Transfers, 1 of 1 complete' })).toHaveText('1/1');
     await item.dblclick();
-    await expect(openedFile.getByLabel('File contents')).toHaveText('replacement fixture');
+    await expect(openedFile.getByLabel('Edit file contents')).toHaveValue('replacement fixture');
     await openedFile.getByRole('button', { name: 'Close preview' }).click();
     await expect(item).toBeVisible();
   });
@@ -262,7 +262,7 @@ test.describe('file manager against synthetic storage', () => {
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await note.click();
     await expect(page).toHaveURL(new RegExp(`${path}/note\\.txt$`));
-    await expect(viewer.getByLabel('File contents')).toHaveText('Click preference test');
+    await expect(viewer.getByLabel('Edit file contents')).toHaveValue('Click preference test');
     await viewer.getByRole('button', { name: 'Close preview', exact: true }).click();
     await expect(viewer).toBeHidden();
 
@@ -276,7 +276,7 @@ test.describe('file manager against synthetic storage', () => {
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await preview.getByRole('button', { name: 'Close preview', exact: true }).click();
     await note.dblclick();
-    await expect(viewer.getByLabel('File contents')).toHaveText('Click preference test');
+    await expect(viewer.getByLabel('Edit file contents')).toHaveValue('Click preference test');
   });
 
   test('notifies when a second client changes the folder', async ({ page, request }) => {
@@ -298,7 +298,7 @@ test.describe('file manager against synthetic storage', () => {
     await expect(page.getByRole('button', { name: folder, exact: true })).toBeVisible();
   });
 
-  test('uses settings and previews text and PDF files in the same fullscreen viewer', async ({ page }) => {
+  test('opens text files in the editor and previews PDFs in the same fullscreen viewer', async ({ page }) => {
     await connect(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const settings = page.getByRole('dialog', { name: 'Settings' });
@@ -320,14 +320,22 @@ test.describe('file manager against synthetic storage', () => {
     const note = page.getByRole('button', { name: 'a-note.txt', exact: true });
     const document = page.getByRole('button', { name: 'b-document.pdf', exact: true });
     await expect(document).toBeVisible();
+    await note.click();
+    const readOnly = page.getByRole('complementary', { name: 'a-note.txt' });
+    await expect(readOnly.getByLabel('File contents')).toHaveText('initial contents');
+    await expect(readOnly.getByRole('textbox')).toHaveCount(0);
+    await expect(readOnly.getByRole('button', { name: 'Edit text' })).toHaveCount(0);
+    await readOnly.getByRole('button', { name: 'Close preview' }).click();
+
     await note.dblclick();
     const text = page.getByRole('dialog', { name: 'a-note.txt' });
-    await expect(text.getByLabel('File contents')).toHaveText('initial contents');
+    const editor = text.getByLabel('Edit file contents');
+    await expect(editor).toHaveValue('initial contents');
     await expect(text.getByRole('button', { name: 'Previous file' })).toBeDisabled();
-    await text.getByRole('button', { name: 'Edit text' }).click();
-    await text.getByLabel('Edit file contents').fill('saved contents');
+    await expect(text.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    await editor.fill('saved contents');
     await text.getByRole('button', { name: 'Save changes' }).click();
-    await expect(text.getByLabel('File contents')).toHaveText('saved contents');
+    await expect(editor).toHaveValue('saved contents');
 
     await text.getByRole('button', { name: 'Next file' }).click();
     const pdf = page.getByRole('dialog', { name: 'b-document.pdf' });
@@ -336,7 +344,7 @@ test.describe('file manager against synthetic storage', () => {
     await expect(pdf.getByRole('img', { name: 'b-document.pdf, page 2' })).toBeVisible();
     await expect(pdf.getByRole('button', { name: 'Next file' })).toBeDisabled();
     await pdf.getByRole('button', { name: 'Previous file' }).click();
-    await expect(text.getByLabel('File contents')).toHaveText('saved contents');
+    await expect(editor).toHaveValue('saved contents');
     await text.getByRole('button', { name: 'Close preview' }).click();
 
     await page.getByRole('button', { name: 'View My files storage breakdown' }).click();

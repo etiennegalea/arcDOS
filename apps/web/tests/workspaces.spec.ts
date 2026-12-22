@@ -233,10 +233,10 @@ test('resumes an open hidden file after reload without another password', async 
   await unlock(page);
   await page.getByRole('button', { name: 'vault-note.txt', exact: true }).dblclick();
   await expect(page).toHaveURL(/\/files\/vault-note\.txt$/);
-  await expect(page.getByText(privateText, { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Edit file contents')).toHaveValue(privateText);
   await page.reload();
   await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText(privateText, { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Edit file contents')).toHaveValue(privateText);
   expect(state.unlockRequests()).toBe(1);
   expect(state.lockRequests()).toBe(0);
 });
@@ -476,8 +476,9 @@ test('resizes the preview by pointer and keyboard and remembers the width', asyn
   await expect(handle).toHaveAttribute('aria-valuenow', '468');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(handle).toBeHidden();
-  await expect(preview).toBeVisible();
-  await expect(preview.getByLabel('File contents')).toHaveText('abc');
+  const mobilePreview = page.getByRole('dialog', { name: 'public-note.txt' });
+  await expect(mobilePreview).toBeVisible();
+  await expect(mobilePreview.getByLabel('File contents')).toHaveText('abc');
 });
 
 test('filters Photos by vault visibility and navigates the filtered files', async ({ page }) => {

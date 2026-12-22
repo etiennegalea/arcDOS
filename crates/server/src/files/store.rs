@@ -681,6 +681,55 @@ impl Store {
         Ok(())
     }
 
+    pub fn photo_faces(&self, id: &str, revision: &str) -> Result<faces::PhotoFaces> {
+        let entry = self.live_entry(id, revision)?;
+        if !image_extension(&index::file_extension(&entry.name, entry.entry.kind)) {
+            return Err(Error::Invalid("face detection requires a photo"));
+        }
+        let conn = self.catalog.connection();
+        let faces = faces::list(conn, &entry.id, &entry.revision)?;
+        let scanned = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM face_scans WHERE entry_id=?1 AND revision=?2)",
+            rusqlite::params![entry.id, entry.revision],
+            |row| row.get(0),
+        )?;
+        let sql = format!(
+            "SELECT g.id, g.name, f.entry_id, f.revision FROM face_groups g
+             JOIN photo_faces f ON f.group_id=g.id
+             JOIN entries e ON e.id=f.entry_id JOIN search_state s ON s.entry_id=e.id
+             WHERE e.area=0 AND f.revision=s.revision AND f.hidden=0
+               AND (?1 OR {VISIBLE_ENTRY})
+             ORDER BY (g.name<>'') DESC, g.id, f.ordinal LIMIT 16384"
+        );
+        let mut query = conn.prepare(&sql)?;
+        let candidates = query.query_map([self.vault_unlocked()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut groups = Vec::new();
+        let mut seen = HashSet::new();
+        for candidate in candidates {
+            let (id, name, entry_id, revision) = candidate?;
+            if seen.contains(&id)
+                || self
+                    .current_search_entry(&entry_id, Some(&revision))?
+                    .is_none()
+            {
+                continue;
+            }
+            seen.insert(id.clone());
+            groups.push((id, name));
+            if groups.len() == 4096 {
+                break;
+            }
+        }
+        Ok((faces, groups, scanned))
+    }
+
     pub fn correct_photo_face(
         &self,
         id: &str,

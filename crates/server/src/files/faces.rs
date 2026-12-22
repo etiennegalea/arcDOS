@@ -186,6 +186,8 @@ pub(super) struct Face {
     pub manual: bool,
 }
 
+pub(super) type PhotoFaces = (Vec<Face>, Vec<(String, String)>, bool);
+
 pub(super) enum Correction {
     Name(String),
     Move(String),

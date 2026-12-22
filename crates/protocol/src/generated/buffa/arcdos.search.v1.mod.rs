@@ -54,6 +54,9 @@ pub mod __buffa {
         reg.register_json_any(super::__SET_PHOTO_PEOPLE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SET_PHOTO_PEOPLE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__PHOTO_FACE_JSON_ANY);
+        reg.register_json_any(super::__GET_PHOTO_FACES_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__PHOTO_FACE_GROUP_JSON_ANY);
+        reg.register_json_any(super::__GET_PHOTO_FACES_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__UPDATE_PHOTO_FACE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__UPDATE_PHOTO_FACE_RESPONSE_JSON_ANY);
     }
@@ -146,6 +149,18 @@ pub use self::__buffa::view::SetPhotoPeopleResponseOwnedView;
 pub use self::__buffa::view::PhotoFaceView;
 #[doc(inline)]
 pub use self::__buffa::view::PhotoFaceOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetPhotoFacesRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::GetPhotoFacesRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::PhotoFaceGroupView;
+#[doc(inline)]
+pub use self::__buffa::view::PhotoFaceGroupOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetPhotoFacesResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::GetPhotoFacesResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::UpdatePhotoFaceRequestView;
 #[doc(inline)]

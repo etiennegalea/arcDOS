@@ -16,6 +16,7 @@ service SearchService {
   rpc GetImageNeighbors(GetImageNeighborsRequest) returns (GetImageNeighborsResponse) {}
   rpc SetImageTopics(SetImageTopicsRequest) returns (SetImageTopicsResponse) {}
   rpc SetPhotoPeople(SetPhotoPeopleRequest) returns (SetPhotoPeopleResponse) {}
+  rpc GetPhotoFaces(GetPhotoFacesRequest) returns (GetPhotoFacesResponse) {}
   rpc UpdatePhotoFace(UpdatePhotoFaceRequest) returns (UpdatePhotoFaceResponse) {}
 }
 
@@ -216,6 +217,25 @@ message PhotoFace {
   float bottom = 7;
   bool hidden = 8;
   bool manual = 9;
+}
+
+message GetPhotoFacesRequest {
+  string entry_id = 1;
+  string expected_revision = 2;
+}
+
+message PhotoFaceGroup {
+  string group_id = 1;
+  // Empty for an unnamed group.
+  string name = 2;
+}
+
+message GetPhotoFacesResponse {
+  repeated PhotoFace faces = 1;
+  // Up to 4,096 current, visible groups in this workspace, named groups first.
+  repeated PhotoFaceGroup groups = 2;
+  // A background scan has finished for this file revision, even if no faces were found.
+  bool scan_complete = 3;
 }
 
 message UpdatePhotoFaceRequest {

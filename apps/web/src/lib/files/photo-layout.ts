@@ -37,22 +37,25 @@ export function photoDays(entries: readonly Entry[], dates: ReadonlyMap<string, 
   return days;
 }
 
-export function layoutPhotos(days: readonly PhotoDay[], width: number, aspectAt: (index: number) => number, listRowHeight?: number) {
+export function layoutPhotos(days: readonly PhotoDay[], width: number, aspectAt: (index: number) => number | undefined, listRowHeight?: number) {
   const rows: PhotoRow[] = [];
   const tiles: PhotoTile[] = [];
   const markers: { date: Date | null; offset: number }[] = [];
-  if (width <= 0) return { rows, tiles, markers, height: 0 };
+  function finish(nextIndex: number) {
+    const last = rows.at(-1);
+    return { rows, tiles, markers, nextIndex, height: last ? last.top + last.height : 0 };
+  }
+  if (width <= 0) return finish(0);
 
-  const gap = 4;
   const dayGap = 11;
   const goal = Math.min(196, Math.max(108, width * 0.3));
   let top = 0;
 
   for (const day of days) {
     const header = { ...day, top };
-    markers.push({ date: day.date, offset: top });
     top += dayHeaderHeight;
     if (listRowHeight !== undefined) {
+      markers.push({ date: day.date, offset: header.top });
       for (let index = day.start; index < day.end; index++) {
         tiles.push({ row: rows.length, left: 0, width });
         rows.push({ top, height: listRowHeight, start: index, end: index + 1, day: index === day.start ? header : undefined });
@@ -67,37 +70,39 @@ export function layoutPhotos(days: readonly PhotoDay[], width: number, aspectAt:
     let sum = 0;
 
     function appendRow(justify: boolean) {
-      const fitted = (width - (aspects.length - 1) * gap) / sum;
+      const fitted = width / sum;
       const height = justify ? fitted : Math.min(fitted, goal);
       let left = 0;
       for (const aspect of aspects) {
         const tileWidth = height * aspect;
         tiles.push({ row: rows.length, left, width: tileWidth });
-        left += tileWidth + gap;
+        left += tileWidth;
       }
+      if (start === day.start) markers.push({ date: day.date, offset: header.top });
       rows.push({ top, height, start, end: start + aspects.length, day: start === day.start ? header : undefined });
       start += aspects.length;
-      top += height + gap;
+      top += height;
       aspects = [];
       sum = 0;
     }
 
     for (let index = start; index < day.end; index++) {
       const aspect = aspectAt(index);
-      const fitted = (width - aspects.length * gap) / (sum + aspect);
+      // The next ratio can change the row break. Keep the unfinished row off the canvas.
+      if (aspect === undefined) return finish(index);
+      const fitted = width / (sum + aspect);
       if (aspects.length && fitted < goal) {
-        const without = (width - (aspects.length - 1) * gap) / sum;
-        if (fitted <= 0) appendRow(false);
-        else if (without - goal < goal - fitted) appendRow(true);
+        const without = width / sum;
+        if (without - goal < goal - fitted) appendRow(true);
       }
       aspects.push(aspect);
       sum += aspect;
-      if (sum * goal + (aspects.length - 1) * gap >= width) appendRow(true);
+      if (sum * goal >= width) appendRow(true);
     }
     if (aspects.length) appendRow(false);
-    top += dayGap - gap;
+    top += dayGap;
   }
-  return { rows, tiles, markers, height: Math.max(0, top - dayGap) };
+  return finish(tiles.length);
 }
 
 export function photoRowAt(rows: readonly PhotoRow[], offset: number) {

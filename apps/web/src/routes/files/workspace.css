@@ -522,6 +522,8 @@
   .drive-heading .drive-eyebrow { display: none; }
   .drive-heading h1 { font-size: 1.45rem; }
   .drive-create button { width: 2.5rem; height: 2.5rem; padding: 0; }
+  .drive-create .drive-select-mode { width: auto; padding-inline: 0.6rem; }
+  .drive-select-mode[aria-pressed='true'] { border-color: var(--drive-accent); background: var(--drive-selected); }
   .drive-create button > span { display: none; }
   .drive-toolbar { display: grid; border: 0; padding: 0; }
   .drive-photo-subheader {

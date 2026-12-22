@@ -52,6 +52,10 @@ function extension(name: string): string {
   return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
 }
 
+export function isTxtFile(name: string): boolean {
+  return extension(name) === 'txt';
+}
+
 function lookup(types: Record<string, string>, name: string): string | undefined {
   return Object.hasOwn(types, name) ? types[name] : undefined;
 }

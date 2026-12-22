@@ -392,6 +392,14 @@ export function createVectorRenderer(
       }
     },
     setColors,
+    setLightCanvas(light: boolean) {
+      marker.material.color.set(light ? '#263c5c' : '#ffffff');
+      for (const { material } of [connections, links]) {
+        material.uniforms.ink.value.set(light ? '#425c80' : '#b5cfff');
+        material.uniforms.shine.value.set(light ? '#164d9f' : '#ffffff');
+      }
+      requestRender();
+    },
     setThumbnailLoader(load: FileClient | undefined) {
       thumbnailLoader = load;
       clearTimeout(thumbnailRefresh);
@@ -500,7 +508,9 @@ function strandMaterial(opacity: number, glint: { value: number }) {
   return new ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { glint, ink: { value: new Color('#b5cfff') }, opacity: { value: opacity } },
+    uniforms: {
+      glint, ink: { value: new Color('#b5cfff') }, shine: { value: new Color('#ffffff') }, opacity: { value: opacity }
+    },
     vertexShader: /* glsl */`
       uniform float glint;
       attribute vec4 strandEnd;
@@ -533,6 +543,7 @@ function strandMaterial(opacity: number, glint: { value: number }) {
     `,
     fragmentShader: /* glsl */`
       uniform vec3 ink;
+      uniform vec3 shine;
       uniform float opacity;
       varying vec2 keyReflection;
       varying vec2 fillReflection;
@@ -543,7 +554,7 @@ function strandMaterial(opacity: number, glint: { value: number }) {
 
       void main() {
         float reflection = max(silkHighlight(keyReflection), silkHighlight(fillReflection));
-        gl_FragColor = vec4(mix(ink, vec3(1.0), reflection), mix(opacity, 0.97, reflection));
+        gl_FragColor = vec4(mix(ink, shine, reflection), mix(opacity, 0.97, reflection));
         #include <colorspace_fragment>
       }
     `

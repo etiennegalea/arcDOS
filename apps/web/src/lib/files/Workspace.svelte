@@ -18,6 +18,7 @@
   import { photoDays, type PhotoEntry } from './photo-layout';
   import PhotosGallery, { type PhotoGalleryView, type PhotoVisibility } from './PhotosGallery.svelte';
   import Preview from './Preview.svelte';
+  import { isTxtFile } from './preview';
   import SearchDialog from './SearchDialog.svelte';
   import { cachedThumbnail, gifPreference, type GifPlayback } from './thumbnail-frame';
   import { clearThumbnailCache } from './thumbnail-cache';
@@ -94,6 +95,7 @@
   let openWithOneClick = $state<boolean>();
   let gifPlayback = $state<GifPlayback>('hover');
   let orderedThumbnails = $state(true);
+  let mobileSelecting = $state(false);
   let remoteTransfers = $state.raw<ActiveTransfer[]>([]);
   let vaultEnabled = $state<boolean>();
   let vaultUnlocked = $state(false);
@@ -248,6 +250,7 @@
     }
     untrack(() => {
       clearSelection();
+      mobileSelecting = false;
       filter = '';
       searchOpen = false;
       vectorMapOpen = false;
@@ -276,6 +279,7 @@
     activeOperation = undefined;
     queue.dispose();
     clearSelection();
+    mobileSelecting = false;
     token = '';
     filter = '';
     searchOpen = false;
@@ -489,7 +493,7 @@
       if (signal.aborted || drive.client !== client) return;
       if (preview?.entryId === entry.entryId) preview = updated;
       drive.remember(updated);
-      void refreshView();
+      await refreshView();
     } catch (error) {
       throw new Error(fileError(error), { cause: error });
     }
@@ -839,7 +843,7 @@
     } else if (key === 'delete' && first && !first.trashed) {
       event.preventDefault();
       pickDialog({ kind: 'trash', entries: selection });
-    } else if (key === ' ' && first?.kind === EntryKind.FILE && selection.length === 1
+    } else if (key === ' ' && !(compact && mobileSelecting) && first?.kind === EntryKind.FILE && selection.length === 1
       && !dayToggle && !(target instanceof HTMLButtonElement)) {
       event.preventDefault();
       openCanvasEntry(first);
@@ -1013,6 +1017,10 @@
         {/if}
         {#snippet creationControls()}
           <div class="drive-create">
+            {#if compact}
+              <button class="drive-select-mode" type="button" aria-pressed={mobileSelecting}
+                onclick={() => { clearTimeout(inspectTimer); mobileSelecting = !mobileSelecting; }}>Select</button>
+            {/if}
             {#if allowsDestination}
               <button class="drive-primary" type="button" disabled={!writable}
                 aria-label="Upload" title={photos ? 'Upload to the workspace root' : 'Upload'} onclick={() => fileInput?.click()}>
@@ -1117,6 +1125,7 @@
               readOnly={!writable} hasMore={!photos && !!drive.next && !drive.moreError} loadingMore={!photos && drive.loadingMore}
               autoLoad={!filter.trim()} onLoadMore={() => drive.loadMore()}
               onOpen={openCanvasEntry} onInspect={scheduleInspection} openWithOneClick={openWithOneClick ?? Boolean(photos)}
+              selectionMode={compact && mobileSelecting}
               onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}
               onContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
               onCanvasContext={openCanvasMenu}
@@ -1140,8 +1149,9 @@
         <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
           onResize={(width) => { previewWidth = width; }} onCommit={(width) => savePaneWidth(previewPreference, width)} />
         <div class="drive-preview" id="drive-preview" bind:offsetWidth={previewActualWidth}>
-          <Preview entry={preview} load={client.content} bind:busy={previewBusy} photoFullscreen={compact} {gifPlayback} previous={drawerNavigation.previous} next={drawerNavigation.next}
-            onSaveText={saveText} onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
+          <Preview {client} entry={preview} load={client.content} bind:busy={previewBusy} photoFullscreen={compact} {gifPlayback} previous={drawerNavigation.previous} next={drawerNavigation.next}
+            onSaveText={isTxtFile(preview.name) ? undefined : saveText}
+            onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
         </div>
       {/if}
       </div>
@@ -1171,8 +1181,8 @@
         onClose={() => { storageDisk = undefined; }} />
     {/if}
     {#if drive.openedFile}
-      <Preview entry={drive.openedFile} load={drive.client.content} bind:busy={openedFileBusy} photoFullscreen
-        {gifPlayback} previous={fileNavigation.previous} next={fileNavigation.next} onSaveText={saveText} onClose={closeOpenedFile}
+      <Preview client={drive.client} entry={drive.openedFile} load={drive.client.content} bind:busy={openedFileBusy} photoFullscreen
+        {gifPlayback} previous={fileNavigation.previous} next={fileNavigation.next} editOnOpen={isTxtFile(drive.openedFile.name)} onSaveText={saveText} onClose={closeOpenedFile}
         onDownload={download} onOpenFolder={openEntry} />
     {/if}
     {#if entryMenu}

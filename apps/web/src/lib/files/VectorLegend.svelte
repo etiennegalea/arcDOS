@@ -63,7 +63,7 @@
     gap: 0.25rem;
     max-width: min(14rem, calc(100% - 1.5rem));
     max-height: min(14rem, 45%);
-    color: #d3dded;
+    color: var(--plot-text, #d3dded);
     font-size: 0.75rem;
     pointer-events: none;
   }
@@ -71,17 +71,17 @@
     box-sizing: border-box;
     max-width: 100%;
     margin: 0;
-    border: 1px solid #53617b77;
+    border: 1px solid var(--plot-border, #53617b77);
     border-radius: 0.35rem;
-    background: #101a2cf5;
+    background: var(--plot-overlay, #101a2cf5);
     pointer-events: auto;
   }
   button { flex: none; min-height: 1.75rem; padding: 0.15rem 0.5rem; color: inherit; font: inherit; cursor: pointer; }
-  button:hover { background: #263650; }
-  button:focus-visible { outline: 2px solid #b5cfff; outline-offset: 1px; }
+  button:hover { background: var(--plot-hover, #263650); }
+  button:focus-visible { outline: 2px solid var(--plot-focus, #b5cfff); outline-offset: 1px; }
   ul { min-width: min(8rem, 100%); min-height: 0; padding: 0.25rem 0.45rem; overflow: auto; overscroll-behavior: contain; list-style: none; }
   li { display: flex; box-sizing: border-box; height: var(--legend-row-height); min-width: 0; align-items: center; gap: 0.4rem; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  small { margin-inline-start: auto; color: #b6c4d9; font-variant-numeric: tabular-nums; }
+  small { margin-inline-start: auto; color: var(--plot-muted, #b6c4d9); font-variant-numeric: tabular-nums; }
   .swatch { flex: none; width: 0.66rem; height: 0.66rem; border: 1px solid #53617b77; border-radius: 50%; background: var(--swatch); }
 </style>

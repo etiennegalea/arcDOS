@@ -1,0 +1,165 @@
+import { readFile } from 'node:fs/promises';
+import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  EntryKind, GetEntryRequestSchema, GetEntryResponseSchema, ListEntriesResponseSchema,
+  ListChangesResponseSchema, ListWorkspacesResponseSchema
+} from '../src/lib/gen/arcdos/files/v1/files_pb';
+import {
+  GetIndexingStatusResponseSchema, GetPhotoFacesRequestSchema, GetPhotoFacesResponseSchema,
+  ListVectorFilesResponseSchema, UpdatePhotoFaceRequestSchema, UpdatePhotoFaceResponseSchema,
+  PhotoFaceSchema
+} from '../src/lib/gen/arcdos/search/v1/search_pb';
+
+const wire = <D extends DescMessage>(schema: D, data?: MessageInitShape<D>) => ({
+  contentType: 'application/proto', body: Buffer.from(toBinary(schema, create(schema, data)))
+});
+const root = { entryId: 'root', revision: 'r1', kind: EntryKind.DIRECTORY };
+const photo = { entryId: 'photo', parentId: 'root', revision: 'r1', name: 'group-photo.png', kind: EntryKind.FILE, sizeBytes: 100n };
+const other = { ...photo, entryId: 'other', name: 'no-faces.png' };
+
+async function fixture(page: Page, pending = false) {
+  const image = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
+  let faces = [
+    create(PhotoFaceSchema, { faceId: 'named', groupId: 'maya', groupName: 'Maya', left: .05, top: .1, right: .45, bottom: .7 }),
+    create(PhotoFaceSchema, { faceId: 'new', groupId: 'unassigned', left: .55, top: .15, right: .95, bottom: .75 })
+  ];
+  const corrections: ReturnType<typeof fromBinary<typeof UpdatePhotoFaceRequestSchema>>[] = [];
+  let reads = 0;
+  let scanComplete = !pending;
+  let reject = false;
+  await page.route('**/auth/session', route => route.fulfill({ json: { mode: 'disabled', files_enabled: true } }));
+  await page.route('**/arcdos.files.v1.WorkspaceService/ListWorkspaces', route => route.fulfill(wire(ListWorkspacesResponseSchema, {
+    workspaces: [{ workspaceId: 'primary', name: 'My files', defaultWorkspace: true }]
+  })));
+  await page.route(/\/arcdos\.(files|search)\.v1\.(FileService|SearchService)\/[A-Za-z]+$/, async route => {
+    const body = route.request().postDataBuffer() ?? Buffer.alloc(0);
+    switch (new URL(route.request().url()).pathname.split('/').at(-1)) {
+      case 'GetEntry': {
+        const request = fromBinary(GetEntryRequestSchema, body);
+        const found = [photo, other].find(entry => entry.entryId === request.entryId || entry.name === request.path.at(-1));
+        return route.fulfill(wire(GetEntryResponseSchema, { entry: found ?? root }));
+      }
+      case 'ListEntries': return route.fulfill(wire(ListEntriesResponseSchema, { entries: [photo, other], totalEntries: 2n }));
+      case 'ListChanges': return route.fulfill(wire(ListChangesResponseSchema));
+      case 'GetIndexingStatus': return route.fulfill(wire(GetIndexingStatusResponseSchema));
+      case 'ListVectorFiles': return route.fulfill(wire(ListVectorFilesResponseSchema, {
+        files: [photo, other].map(entry => ({ entry, path: entry.name, faces: entry === photo ? faces : [] }))
+      }));
+      case 'GetPhotoFaces': {
+        const request = fromBinary(GetPhotoFacesRequestSchema, body);
+        expect(request.expectedRevision).toBe('r1');
+        reads += 1;
+        return route.fulfill(wire(GetPhotoFacesResponseSchema, {
+          faces: request.entryId === photo.entryId && scanComplete ? faces : [], scanComplete,
+          groups: [{ groupId: 'maya', name: 'Maya' }, { groupId: 'unassigned' }, { groupId: 'noah', name: 'Noah' }]
+        }));
+      }
+      case 'UpdatePhotoFace': {
+        const request = fromBinary(UpdatePhotoFaceRequestSchema, body);
+        expect(request.entryId).toBe(photo.entryId);
+        expect(request.expectedRevision).toBe(photo.revision);
+        corrections.push(request);
+        if (reject) return route.fulfill({ status: 409, json: { code: 'aborted', message: 'The picture changed. Reopen it before saving.' } });
+        faces = faces.map(face => {
+          if (face.faceId !== request.faceId) return face;
+          switch (request.change.case) {
+            case 'groupName': return { ...face, groupName: request.change.value, manual: true };
+            case 'moveToGroup': return { ...face, groupId: request.change.value, groupName: 'Noah', manual: true };
+            case 'separate': return { ...face, groupId: 'fresh-group', groupName: '', manual: true };
+            case 'hidden': return { ...face, hidden: request.change.value, manual: true };
+          }
+          return face;
+        });
+        return route.fulfill(wire(UpdatePhotoFaceResponseSchema, { face: faces.find(face => face.faceId === request.faceId) }));
+      }
+      default: return route.fulfill({ status: 501, json: { code: 'unimplemented' } });
+    }
+  });
+  await page.route('**/api/files/v1/*/content', route => route.fulfill({ contentType: 'image/png', body: image }));
+  return { reads: () => reads, corrections, complete: () => { scanComplete = true; }, reject: () => { reject = true; } };
+}
+
+for (const source of ['files', 'photos', 'fullscreen'] as const) {
+  test(`shows face borders only in Faces and opens selected face details from ${source}`, async ({ page }, testInfo) => {
+    const state = await fixture(page);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(source === 'fullscreen' ? '/files/group-photo.png' : '/files/');
+    if (source === 'photos') await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Photos', exact: true }).click();
+    if (source !== 'fullscreen') await page.getByRole('button', { name: photo.name, exact: true }).click();
+    const preview = source === 'files' ? page.getByRole('complementary', { name: photo.name }) : page.getByRole('dialog', { name: photo.name });
+    await expect(preview).toBeVisible();
+    await expect(preview.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(preview.locator('.face-box')).toHaveCount(0);
+    expect(state.reads()).toBe(0);
+    await preview.getByRole('tab', { name: 'Faces', exact: true }).click();
+    await expect(preview.locator('.face-box')).toHaveCount(2);
+    const grid = preview.getByLabel('Detected faces', { exact: true });
+    await expect(grid.getByRole('button')).toHaveCount(2);
+    await expect(grid.locator('svg image')).toHaveCount(2);
+    await expect(preview.getByRole('form', { name: 'Face corrections' })).toHaveCount(0);
+    const newFace = grid.getByRole('button', { name: 'Face 2, ungrouped', exact: true });
+    await expect(newFace).toHaveText('');
+    await newFace.click();
+    const form = preview.getByRole('form', { name: 'Face corrections' });
+    await expect(form).toBeVisible();
+    await form.getByLabel('Group name', { exact: true }).fill('Alex');
+    await form.getByRole('button', { name: 'Save face correction' }).click();
+    await expect(grid.getByRole('button', { name: 'Face 2, Alex', exact: true })).toBeVisible();
+    expect(state.corrections[0].change).toEqual({ case: 'groupName', value: 'Alex' });
+    await form.getByRole('combobox', { name: 'Correction', exact: true }).selectOption('separate');
+    await form.getByRole('button', { name: 'Save face correction' }).click();
+    await expect(newFace).toBeVisible();
+    await expect(form.getByLabel('Group name', { exact: true })).toHaveValue('');
+    await form.getByRole('combobox', { name: 'Correction', exact: true }).selectOption('move');
+    await form.getByRole('combobox', { name: 'Destination group', exact: true }).selectOption('noah');
+    await form.getByRole('button', { name: 'Save face correction' }).click();
+    await expect(grid.getByRole('button', { name: 'Face 2, Noah', exact: true })).toBeVisible();
+    if (source === 'fullscreen') await page.screenshot({ path: testInfo.outputPath('faces.png') });
+    await preview.getByRole('tab', { name: 'Details', exact: true }).click();
+    await expect(preview.locator('.face-box')).toHaveCount(0);
+    await expect(grid).toHaveCount(0);
+    await preview.getByRole('tab', { name: 'Details', exact: true }).press('ArrowRight');
+    await expect(preview.getByRole('tab', { name: 'Faces', exact: true })).toBeFocused();
+    await expect(preview.locator('.face-box')).toHaveCount(2);
+    await preview.getByRole('button', { name: 'Next file', exact: true }).click();
+    await expect(page.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.face-box')).toHaveCount(0);
+  });
+}
+
+test('loads automatic recognition results while Faces is open and handles empty results', async ({ page }) => {
+  const state = await fixture(page, true);
+  await page.goto('/files/group-photo.png');
+  const preview = page.getByRole('dialog', { name: photo.name });
+  await preview.getByRole('tab', { name: 'Faces', exact: true }).click();
+  await expect(preview.getByRole('status')).toHaveText('Face recognition is pending.');
+  state.complete();
+  await expect(preview.locator('.face-box')).toHaveCount(2, { timeout: 8000 });
+  await preview.getByRole('button', { name: 'Next file', exact: true }).click();
+  const next = page.getByRole('dialog', { name: other.name });
+  await next.getByRole('tab', { name: 'Faces', exact: true }).click();
+  await expect(next.getByText('No faces detected.', { exact: true })).toBeVisible();
+  await expect(next.locator('.face-box')).toHaveCount(0);
+});
+
+test('hides mobile face borders when the details pane closes and reports save conflicts', async ({ page }) => {
+  const state = await fixture(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/files/group-photo.png');
+  const preview = page.getByRole('dialog', { name: photo.name });
+  await expect(preview.getByRole('tab', { name: 'Faces', exact: true })).toBeHidden();
+  await preview.getByRole('button', { name: 'Show details', exact: true }).click();
+  await preview.getByRole('tab', { name: 'Faces', exact: true }).click();
+  await expect(preview.locator('.face-box')).toHaveCount(2);
+  await preview.getByRole('button', { name: 'Face 1, Maya', exact: true }).click();
+  const form = preview.getByRole('form', { name: 'Face corrections' });
+  state.reject();
+  await form.getByLabel('Group name', { exact: true }).fill('Changed name');
+  await form.getByRole('button', { name: 'Save face correction' }).click();
+  await expect(form.getByRole('alert')).toHaveText('The files changed. Refresh and try again.');
+  await preview.getByRole('button', { name: 'Hide details', exact: true }).click();
+  await expect(preview.locator('.face-box')).toHaveCount(0);
+  await preview.getByRole('button', { name: 'Show details', exact: true }).click();
+  await expect(preview.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true');
+});

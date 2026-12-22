@@ -26,6 +26,7 @@
   const connectionWorkerThreshold = 1000;
   const sidebarMinimum = 200;
   const topicBatchLimit = 32;
+  const canvasPreference = 'arcdos.file-map-canvas';
   const pathOrder = new Intl.Collator(undefined, { numeric: true });
   let dialog: HTMLDialogElement;
   let plot: ReturnType<typeof VectorPlot>;
@@ -38,6 +39,7 @@
   let vaultOnly = $state(false);
   let compact = $state(false);
   let autoRotate = $state(true);
+  let lightCanvas = $state(false);
   let bodyWidth = $state(0);
   let sidebarWidth = $state<number>();
   let measuredSidebarWidth = $state(0);
@@ -104,12 +106,20 @@
   $effect(() => { busy = loading || calculating || savingTopic; });
 
   onMount(() => {
+    try { lightCanvas = localStorage.getItem(canvasPreference) === 'light'; }
+    catch { /* The canvas still works without saved preferences. */ }
     dialog.showModal();
     return () => {
       topicRequest?.abort();
       dialog.close();
     };
   });
+
+  function toggleCanvasTheme() {
+    lightCanvas = !lightCanvas;
+    try { localStorage.setItem(canvasPreference, lightCanvas ? 'light' : 'dark'); }
+    catch { /* Keep the choice for the current dialog. */ }
+  }
 
   $effect(() => {
     void attempt;
@@ -341,14 +351,18 @@
         <button class="icon-button" type="button" aria-label="Auto-rotate" title="Auto-rotate" aria-pressed={autoRotate}
           disabled={!plotReady || !visible.length}
           onclick={() => { autoRotate = !autoRotate; }}><Icon name="auto-rotate" size={17} /></button>
+        <button class="icon-button" type="button" aria-label="Light canvas" aria-pressed={lightCanvas}
+          title={lightCanvas ? 'Use dark canvas' : 'Use light canvas'} onclick={toggleCanvasTheme}>
+          <Icon name={lightCanvas ? 'moon' : 'sun'} size={17} />
+        </button>
       </div>
     </div>
     <div class="map-body" bind:clientWidth={bodyWidth}
       style:--map-sidebar-width={sidebarWidth === undefined ? undefined : `${sidebarWidth}px`}
       style:--map-sidebar-max={`${sidebarMaximum}px`}>
-      <div class="map-viewport" aria-busy={loading}>
+      <div class="map-viewport" class:light-canvas={lightCanvas} aria-busy={loading}>
         <VectorPlot bind:this={plot} bind:status={plotStatus} label={topicMode ? 'Interactive three-dimensional image topics graph' : 'Interactive three-dimensional file embedding graph'}
-          points={visible} thumbnailClient={client} {showThumbnails} colorMode={pointColor} {autoRotate} {connections}
+          points={visible} thumbnailClient={client} {showThumbnails} colorMode={pointColor} {autoRotate} {connections} {lightCanvas}
           activePoint={hovered ?? selected} activeNeighbors={hovered && hovered.id !== selectedId ? [] : neighbors}
           shown={!loading && !error} onHover={(id) => { hoveredId = id; }} onSelect={selectNode} />
         {#if loading}
@@ -518,9 +532,19 @@
     grid-template-columns: minmax(0, 1fr) var(--map-sidebar-track);
   }
   .map-viewport { position: relative; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 48% 42%, #1c2b43 0%, #111b2c 46%, #0a111d 88%); color: #e2e8f0; }
+  .light-canvas {
+    --plot-overlay: #f9fbfff5;
+    --plot-border: #8da1bfaa;
+    --plot-text: #1b2a41;
+    --plot-muted: #495e7d;
+    --plot-hover: #dfe9f8;
+    --plot-focus: #315a93;
+    background: radial-gradient(ellipse at 48% 42%, #fafcff 0%, #eaf0f9 52%, #d8e2f1 100%);
+    color: var(--plot-text);
+  }
   .canvas-message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 0.5rem; margin: 0; padding: 1.5rem; text-align: center; }
   .canvas-message p { margin: 0; }
-  .canvas-name { position: absolute; max-width: calc(100% - 1.5rem); padding: 0.22rem 0.45rem; border-radius: 0.35rem; background: #101a2cec; color: #d3dded; font-size: 0.75rem; pointer-events: none; }
+  .canvas-name { position: absolute; max-width: calc(100% - 1.5rem); padding: 0.22rem 0.45rem; border-radius: 0.35rem; background: var(--plot-overlay, #101a2cec); color: var(--plot-text, #d3dded); font-size: 0.75rem; pointer-events: none; }
   .canvas-name { inset: 0.75rem auto auto 0.75rem; overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
   .map-files { display: flex; min-height: 0; min-width: 0; flex-direction: column; overflow: auto; border-left: 1px solid var(--drive-border); }
   .filter { display: flex; flex: none; align-items: center; gap: 0.4rem; margin: 0.7rem; padding: 0.15rem 0.45rem; border: 1px solid var(--drive-border); border-radius: 0.46rem; color: var(--drive-muted); }

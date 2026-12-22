@@ -6,6 +6,81 @@ fn lookup(store: &Store, path: &str) -> Resource {
 }
 
 #[test]
+fn photo_face_details_recheck_visibility_revisions_and_group_representatives() {
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path()).unwrap();
+    for path in ["public.png", "private.png"] {
+        fs::write(data.path().join("files").join(path), b"synthetic photo").unwrap();
+        store.observe_path(path).unwrap();
+    }
+    let jobs = store.index_jobs(24).unwrap();
+    let documents = jobs
+        .iter()
+        .map(|job| {
+            (
+                Job {
+                    id: job.id.clone(),
+                    path: job.path.clone(),
+                    revision: job.revision.clone(),
+                },
+                Document::read(&store.files_root(), job, None).unwrap(),
+            )
+        })
+        .collect();
+    store.write_index_batch(documents).unwrap();
+    let public = lookup(&store, "public.png");
+    let private = lookup(&store, "private.png");
+    let (_, _, scanned) = store.photo_faces(&public.id, &public.revision).unwrap();
+    assert!(!scanned);
+    for (index, job) in jobs.iter().enumerate() {
+        let mut vector = vec![0.0; super::super::ai_client::FACE_DIMENSIONS];
+        vector[index] = 1.0;
+        store
+            .save_face_scan(
+                job,
+                "synthetic-v1",
+                Some(&[index as u8; 32]),
+                vec![FaceEmbedding {
+                    bounds: [0.1, 0.1, 0.3, 0.4],
+                    vector,
+                }],
+            )
+            .unwrap();
+    }
+    let (faces, groups, scanned) = store.photo_faces(&public.id, &public.revision).unwrap();
+    assert!(scanned);
+    assert_eq!(faces.len(), 1);
+    assert_eq!(groups.len(), 2);
+    assert!(matches!(
+        store.photo_faces(&public.id, "stale"),
+        Err(Error::Stale)
+    ));
+    store
+        .set_entries_hidden(std::slice::from_ref(&private.id), true)
+        .unwrap();
+    store.with_vault_access(false, |store| {
+        assert!(matches!(
+            store.photo_faces(&private.id, &private.revision),
+            Err(Error::NotFound)
+        ));
+        let (_, groups, _) = store.photo_faces(&public.id, &public.revision).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].0, faces[0].group_id);
+    });
+    fs::write(
+        data.path().join("files/private.png"),
+        b"changed image bytes",
+    )
+    .unwrap();
+    let (_, groups, _) = store.photo_faces(&public.id, &public.revision).unwrap();
+    assert_eq!(
+        groups.len(),
+        1,
+        "stale groups must not be exposed even while unlocked"
+    );
+}
+
+#[test]
 fn vault_visibility_survives_restart_and_paginates_visible_items() {
     let data = tempfile::tempdir().unwrap();
     let store = Store::open(data.path()).unwrap();

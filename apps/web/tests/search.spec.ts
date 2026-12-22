@@ -165,29 +165,28 @@ test('browses photos across folders, combines filters, and corrects people label
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
-test('loads photos in order with blank space during loading and preserves the vault badge', async ({ page, baseURL }) => {
+test('adds measured photo rows without moving earlier photos and preserves the vault badge', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   const png = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
   const shared = { ...file, entryId: 'ordered-first', name: '01-shared.png', sizeBytes: BigInt(png.length) };
   const vaulted = { ...shared, entryId: 'ordered-second', name: '02-vaulted.png', hidden: true };
   const listing = Promise.withResolvers<void>();
-  const firstStarted = Promise.withResolvers<void>();
-  const firstImage = Promise.withResolvers<void>();
-  let firstReleased = false;
-  let secondStartedAfterRelease = false;
+  const secondStarted = Promise.withResolvers<void>();
+  const secondImage = Promise.withResolvers<void>();
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', async (route) => {
     await listing.promise;
     await route.fulfill(wire(ListVectorFilesResponseSchema, {
-      files: [shared, vaulted].map((entry) => ({ entry, path: entry.name }))
+      files: [
+        { entry: shared, path: shared.name, captureDate: '2026-03-02' },
+        { entry: vaulted, path: vaulted.name, captureDate: '2026-03-01' }
+      ]
     }));
   });
   await page.route('**/api/files/v1/ordered-*/content', async (route) => {
-    if (route.request().url().endsWith('/ordered-first/content')) {
-      firstStarted.resolve();
-      await firstImage.promise;
-    } else {
-      secondStartedAfterRelease = firstReleased;
+    if (route.request().url().endsWith('/ordered-second/content')) {
+      secondStarted.resolve();
+      await secondImage.promise;
     }
     await route.fulfill({ contentType: 'image/png', body: png });
   });
@@ -198,18 +197,15 @@ test('loads photos in order with blank space during loading and preserves the va
     await expect(gallery).toHaveAttribute('aria-busy', 'true');
     await expect(gallery.locator('.photo-loading-grid')).toHaveCount(0);
     listing.resolve();
-    await firstStarted.promise;
     const sharedTile = gallery.getByRole('button', { name: shared.name, exact: true });
     const vaultedTile = gallery.getByRole('button', { name: vaulted.name, exact: true });
-    for (const tile of [sharedTile, vaultedTile]) {
-      await expect(tile.locator('img')).toHaveCount(0);
-      await expect(tile.locator('.entry-icon')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    }
-    firstReleased = true;
-    firstImage.resolve();
+    await secondStarted.promise;
     await expect(sharedTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+    await expect(vaultedTile).toHaveCount(0);
+    const before = await sharedTile.boundingBox();
+    secondImage.resolve();
     await expect(vaultedTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
-    expect(secondStartedAfterRelease).toBe(true);
+    expect(await sharedTile.boundingBox()).toEqual(before);
     await expect(vaultedTile).toHaveAccessibleDescription('Hidden');
     await expect(sharedTile).not.toHaveAccessibleDescription('Hidden');
     const borderImage = await vaultedTile.locator('.entry-icon')
@@ -217,17 +213,18 @@ test('loads photos in order with blank space during loading and preserves the va
     expect(borderImage).toBe('none');
   } finally {
     listing.resolve();
-    firstImage.resolve();
+    secondImage.resolve();
   }
 });
 
-test('remembers parallel thumbnail loading and shows later photos while an earlier one loads', async ({ page, baseURL }) => {
+test('remembers parallel thumbnail loading and displays a row once its thumbnails are ready', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   const png = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
   const first = { ...file, entryId: 'parallel-first', name: '01-slow.png', sizeBytes: BigInt(png.length) };
   const later = { ...first, entryId: 'parallel-later', name: '02-ready.png' };
   const firstImage = Promise.withResolvers<void>();
+  const laterImage = Promise.withResolvers<void>();
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
     route.fulfill(wire(ListVectorFilesResponseSchema, {
       files: [first, later].map((entry) => ({ entry, path: entry.name }))
@@ -235,6 +232,7 @@ test('remembers parallel thumbnail loading and shows later photos while an earli
   await page.route('**/api/files/v1/parallel-*/content', async (route) => {
     if (route.request().url().endsWith('/parallel-first/content')) await firstImage.promise;
     await route.fulfill({ contentType: 'image/png', body: png });
+    if (route.request().url().endsWith('/parallel-later/content')) laterImage.resolve();
   });
 
   try {
@@ -254,10 +252,13 @@ test('remembers parallel thumbnail loading and shows later photos while an earli
     const gallery = page.getByRole('region', { name: 'Photo gallery' });
     const firstTile = gallery.getByRole('button', { name: first.name, exact: true });
     const laterTile = gallery.getByRole('button', { name: later.name, exact: true });
-    await expect(laterTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
-    await expect(firstTile.locator('img')).toHaveCount(0);
+    await laterImage.promise;
+    await expect(gallery.getByText('Loading thumbnails…')).toBeVisible();
+    await expect(firstTile).toHaveCount(0);
+    await expect(laterTile).toHaveCount(0);
     firstImage.resolve();
     await expect(firstTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+    await expect(laterTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
   } finally {
     firstImage.resolve();
   }
@@ -312,6 +313,13 @@ test('lays out Photos by day at their original ratios and reveals dates while us
 
   const scrollbar = gallery.getByRole('scrollbar', { name: 'Photos by date' });
   await expect(scrollbar).toBeVisible();
+  const viewport = gallery.getByRole('region', { name: 'File entries' });
+  const oldest = gallery.getByRole('button', { name: 'picture-29.png', exact: true });
+  await expect.poll(async () => {
+    await viewport.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    return oldest.count();
+  }).toBe(1);
+  await viewport.evaluate((element) => { element.scrollTop = 0; });
   await expect(scrollbar).not.toHaveAttribute('aria-valuetext', /.+/);
   const bounds = (await scrollbar.boundingBox())!;
   const x = bounds.x + bounds.width / 2;
@@ -997,11 +1005,21 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
   for (const { entry } of [picture, movie]) {
     const tile = page.getByRole('button', { name: entry.name, exact: true });
     await expect(tile.locator('img')).toHaveJSProperty('naturalWidth', 32, { timeout: 10_000 });
+    expect(await tile.locator('img').boundingBox()).toEqual(await tile.boundingBox());
+    await expect(tile.locator('.entry-title-line')).toHaveCSS('position', 'absolute');
   }
   const search = await openSearch(page);
   await search.getByRole('button', { name: 'File map' }).click();
   const map = page.getByRole('dialog', { name: 'File map' });
   const mapCanvas = map.getByLabel('Interactive three-dimensional file embedding graph');
+  const lightCanvas = map.getByRole('button', { name: 'Light canvas', exact: true });
+  await expect(lightCanvas).toHaveAttribute('aria-pressed', 'false');
+  await lightCanvas.click();
+  await expect(map.locator('.map-viewport')).toHaveClass(/light-canvas/);
+  await expect(map.getByRole('list', { name: 'Color legend' })).toHaveCSS('color', 'rgb(27, 42, 65)');
+  await expect(lightCanvas).toHaveAttribute('aria-pressed', 'true');
+  await lightCanvas.click();
+  await expect(map.locator('.map-viewport')).not.toHaveClass(/light-canvas/);
   const thumbnails = map.getByRole('button', { name: 'Thumbnails', exact: true });
   await expect(thumbnails).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => mediaPixels(mapCanvas), { timeout: 10_000 }).toBeGreaterThan(400);
@@ -1141,6 +1159,36 @@ test('shows an interactive 3D search graph and syncs it with scrollable results'
 test.describe('mobile file preview', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
+  test('selects files and folders by tap without opening them in mobile selection mode', async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await mockWorkspace(page, baseURL);
+    await page.addInitScript(() => localStorage.setItem('arcdos.open-with-one-click', 'true'));
+    await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
+      route.fulfill(wire(ListEntriesResponseSchema, { entries: [folder, { ...file, parentId: root.entryId }] })));
+    await page.goto('/files/');
+    const select = page.getByRole('button', { name: 'Select', exact: true });
+    const canvas = page.getByRole('region', { name: 'File entries' });
+    const folderTile = canvas.getByRole('button', { name: folder.name, exact: true });
+    const fileTile = canvas.getByRole('button', { name: file.name, exact: true });
+
+    await select.tap();
+    await expect(select).toHaveAttribute('aria-pressed', 'true');
+    await folderTile.tap();
+    await fileTile.tap();
+    await expect(folderTile).toHaveAttribute('aria-pressed', 'true');
+    await expect(fileTile).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page).toHaveURL(/\/files\/$/);
+    await fileTile.tap();
+    await expect(fileTile).toHaveAttribute('aria-pressed', 'false');
+    await expect(folderTile).toHaveAttribute('aria-pressed', 'true');
+
+    await select.tap();
+    await expect(select).toHaveAttribute('aria-pressed', 'false');
+    await folderTile.tap();
+    await expect(page).toHaveURL(/Field%20notes/);
+  });
+
   test('shows content on tap, toggles details, and swipes between files while arrows are hidden', async ({ page, baseURL }) => {
     if (!baseURL) throw new Error('The Playwright base URL is required.');
     await mockWorkspace(page, baseURL);
@@ -1242,7 +1290,7 @@ test('opens and dismisses a file modal while the containing folder is still load
   const preview = page.getByRole('dialog', { name: file.name });
   await entry.dblclick();
   await expect(page).toHaveURL(fileUrl);
-  await expect(preview.getByLabel('File contents')).toHaveText('synthetic');
+  await expect(preview.getByLabel('Edit file contents')).toHaveValue('synthetic');
   const { promise: listing, resolve: releaseListing } = Promise.withResolvers<void>();
   const { promise: requested, resolve: listingRequested } = Promise.withResolvers<void>();
   await page.route('**/arcdos.files.v1.FileService/ListEntries', async (route) => {
@@ -1253,7 +1301,7 @@ test('opens and dismisses a file modal while the containing folder is still load
   try {
     await page.reload();
     await requested;
-    await expect(preview.getByLabel('File contents')).toHaveText('synthetic');
+    await expect(preview.getByLabel('Edit file contents')).toHaveValue('synthetic');
     await page.keyboard.press('Escape');
     await expect(preview).toBeHidden();
     await expect(page).toHaveURL(folderUrl);
@@ -1302,7 +1350,7 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
   await page.getByRole('button', { name: 'report.txt', exact: true }).click();
   const preview = page.getByRole('dialog', { name: 'report.txt' });
   await expect(page).toHaveURL(fileUrl);
-  await expect(preview.getByLabel('File contents')).toHaveText('synthetic');
+  await expect(preview.getByLabel('Edit file contents')).toHaveValue('synthetic');
   await preview.getByRole('button', { name: 'Close preview' }).click();
   await expect(page).toHaveURL(folderUrl);
   await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'My files' }).click();

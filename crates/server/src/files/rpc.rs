@@ -52,6 +52,7 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
         search_service::SEARCH_SERVICE_GET_IMAGE_NEIGHBORS_SPEC.procedure,
         search_service::SEARCH_SERVICE_SET_IMAGE_TOPICS_SPEC.procedure,
         search_service::SEARCH_SERVICE_SET_PHOTO_PEOPLE_SPEC.procedure,
+        search_service::SEARCH_SERVICE_GET_PHOTO_FACES_SPEC.procedure,
         search_service::SEARCH_SERVICE_UPDATE_PHOTO_FACE_SPEC.procedure,
     ];
     let connect = service::FileServiceExt::register(api.clone(), connectrpc::Router::new());
@@ -431,6 +432,32 @@ impl search_service::SearchService for FileApi {
             .await?;
         Response::ok(search_pb::SetPhotoPeopleResponse {
             people,
+            ..Default::default()
+        })
+    }
+
+    async fn get_photo_faces(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, search_pb::GetPhotoFacesRequest>,
+    ) -> ServiceResult<search_pb::GetPhotoFacesResponse> {
+        let request = request.to_owned_message();
+        let (faces, groups, scan_complete) = self
+            .run_visible(&ctx, move |store| {
+                store.photo_faces(&request.entry_id, &request.expected_revision)
+            })
+            .await?;
+        Response::ok(search_pb::GetPhotoFacesResponse {
+            faces: faces.into_iter().map(photo_face).collect(),
+            groups: groups
+                .into_iter()
+                .map(|(group_id, name)| search_pb::PhotoFaceGroup {
+                    group_id,
+                    name,
+                    ..Default::default()
+                })
+                .collect(),
+            scan_complete,
             ..Default::default()
         })
     }

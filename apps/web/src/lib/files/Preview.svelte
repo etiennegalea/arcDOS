@@ -1,23 +1,29 @@
 <script lang="ts">
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
+  import type { PhotoFace, PhotoFaceGroup } from '../gen/arcdos/search/v1/search_pb';
+  import { fileError, rpcOptions, type FileClient } from './client';
   import { openMediaStream } from './media';
   import { loadPreview, previewMedia, type ContentLoader, type PreviewContent } from './preview';
   import Icon from './Icon.svelte';
   import PdfPreview from './PdfPreview.svelte';
+  import PhotoFaces from './PhotoFaces.svelte';
   import { isGif, stillGif, type GifPlayback } from './thumbnail-frame';
 
   interface Props {
     entry: Entry;
+    client?: FileClient;
     load: ContentLoader;
     busy?: boolean;
     modal?: boolean;
     photoFullscreen?: boolean;
     extraDetails?: Snippet;
     imageOverlay?: Snippet;
+    onFaceChange?: (face: PhotoFace, renamed: boolean) => void;
     gifPlayback?: GifPlayback;
     previous?: () => void;
     next?: () => void;
+    editOnOpen?: boolean;
     onSaveText?: (entry: Entry, text: string, signal: AbortSignal) => Promise<void>;
     onClose: () => void;
     onDownload: (entry: Entry) => void;
@@ -30,11 +36,20 @@
     | { kind: 'pdf'; blob: Blob }
     | { kind: 'loading' | 'folder' };
 
-  let { entry, load, busy = $bindable(false), modal = false, photoFullscreen = false, extraDetails, imageOverlay,
-    gifPlayback = 'hover', previous, next, onSaveText, onClose, onDownload, onOpenFolder }: Props = $props();
+  let { entry, client, load, busy = $bindable(false), modal = false, photoFullscreen = false, extraDetails, imageOverlay, onFaceChange,
+    gifPlayback = 'hover', previous, next, editOnOpen = false, onSaveText, onClose, onDownload, onOpenFolder }: Props = $props();
   let panel = $state<HTMLElement>();
   let dialog = $state<HTMLDialogElement>();
   let photoDetailsOpen = $state(false);
+  let windowWidth = $state(0);
+  let detailsTab = $state<'details' | 'faces'>('details');
+  let faces = $state.raw<PhotoFace[]>([]);
+  let groups = $state.raw<PhotoFaceGroup[]>([]);
+  let activeFaceId = $state('');
+  let facesLoading = $state(false);
+  let facesScanned = $state(false);
+  let facesError = $state('');
+  let facesRetry = $state(0);
   let navigationVisible = $state(true);
   let navigationTimer: ReturnType<typeof setTimeout>;
   let swipeStart: { id: number; x: number; y: number } | undefined;
@@ -60,11 +75,74 @@
   let mediaFallback: (() => void) | undefined;
   const titleId = $props.id();
   const detailsId = `${titleId}-details`;
+  const entryId = $derived(entry.entryId);
+  const entryRevision = $derived(entry.revision);
+  const supportsFaces = $derived(!!client && !entry.trashed && entry.kind === EntryKind.FILE
+    && previewMedia(entry.name)?.kind === 'image');
+  const facesVisible = $derived(supportsFaces && detailsTab === 'faces' && (!photoFullscreen || windowWidth > 630 || photoDetailsOpen));
+  const faceGroups = $derived(groups.map((group, index) => ({ id: group.groupId, label: group.name || `Unnamed group ${index + 1}` })));
   const isModal = $derived(modal || photoFullscreen);
   const typeLabel = $derived(entry.kind === EntryKind.DIRECTORY ? 'Folder'
     : entry.name.includes('.') ? `${entry.name.split('.').at(-1)?.toUpperCase()} file` : 'File');
 
   $effect(() => { busy = preview.kind === 'loading'; });
+
+  $effect(() => {
+    void entryId;
+    void entryRevision;
+    detailsTab = 'details';
+    activeFaceId = '';
+  });
+
+  $effect(() => {
+    if (!facesVisible || !client) return;
+    const source = client;
+    const targetId = entryId;
+    const expectedRevision = entryRevision;
+    void facesRetry;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    faces = [];
+    groups = [];
+    activeFaceId = '';
+    facesLoading = true;
+    facesScanned = false;
+    facesError = '';
+    async function refreshFaces() {
+      try {
+        const result = await source.search.getPhotoFaces({ entryId: targetId, expectedRevision }, rpcOptions(controller.signal));
+        if (controller.signal.aborted) return;
+        faces = result.faces;
+        groups = result.groups;
+        facesScanned = result.scanComplete;
+        if (!result.scanComplete) timer = setTimeout(() => { void refreshFaces(); }, 3_000);
+      } catch (error) {
+        if (!controller.signal.aborted) facesError = fileError(error);
+      } finally {
+        if (!controller.signal.aborted) facesLoading = false;
+      }
+    }
+    void refreshFaces();
+    return () => { controller.abort(); clearTimeout(timer); };
+  });
+
+  function updateFace(updated: PhotoFace, renamed: boolean) {
+    faces = faces.map((face) => face.faceId === updated.faceId ? updated
+      : renamed && face.groupId === updated.groupId ? { ...face, groupName: updated.groupName } : face);
+    const existing = groups.some((group) => group.groupId === updated.groupId);
+    groups = existing ? groups.map((group) => group.groupId === updated.groupId ? { ...group, name: updated.groupName } : group)
+      : [...groups, { $typeName: 'arcdos.search.v1.PhotoFaceGroup', groupId: updated.groupId, name: updated.groupName }];
+    onFaceChange?.(updated, renamed);
+  }
+
+  function tabKeyboard(event: KeyboardEvent) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    detailsTab = event.key === 'Home' ? 'details' : event.key === 'End' ? 'faces' : detailsTab === 'details' ? 'faces' : 'details';
+    const button = (event.currentTarget as HTMLElement).parentElement?.querySelector<HTMLButtonElement>(`[data-tab="${detailsTab}"]`);
+    button?.focus();
+  }
 
   $effect(() => {
     const activeDialog = dialog;
@@ -147,7 +225,7 @@
   }
 
   function beginEdit() {
-    if (preview.kind !== 'text') return;
+    if (preview.kind !== 'text' || preview.truncated) return;
     initialDraft = draft = preview.text.replaceAll(/\r\n?/g, '\n');
     saveError = '';
     editing = true;
@@ -174,7 +252,8 @@
       await onSaveText(entry, text, request.signal);
       if (!request.signal.aborted) {
         preview = { kind: 'text', text, truncated: false };
-        editing = false;
+        initialDraft = draft;
+        editing = editOnOpen;
       }
     } catch (error) {
       if (!request.signal.aborted) saveError = error instanceof Error ? error.message : 'Could not save this file.';
@@ -188,6 +267,7 @@
 
   async function showPhotoDetails(show: boolean) {
     photoDetailsOpen = show;
+    if (!show) { detailsTab = 'details'; activeFaceId = ''; }
     await tick();
     (show ? hideDetailsButton : showDetailsButton)?.focus();
   }
@@ -207,6 +287,7 @@
 
   $effect(() => {
     const selected = entry;
+    const startEditing = editOnOpen && !!onSaveText;
     untrack(() => {
       if (!isModal && document.activeElement instanceof HTMLElement && !panel?.contains(document.activeElement)) {
         previousFocus = document.activeElement;
@@ -240,6 +321,7 @@
           preview = { kind: result.kind, url: objectUrl };
         } else {
           preview = result;
+          if (startEditing) beginEdit();
         }
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -297,6 +379,8 @@
 
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 {#snippet closeButton()}
   <button type="button" class="close" aria-label="Close preview" onclick={close}><Icon name="close" size={20} /></button>
 {/snippet}
@@ -323,6 +407,34 @@
     <div><dt>Size</dt><dd title={entry.kind === EntryKind.FILE ? `${entry.sizeBytes.toLocaleString()} bytes` : undefined}>{sizeLabel()}</dd></div>
     <div><dt>Modified</dt><dd>{modifiedLabel()}</dd></div>
   </dl>
+{/snippet}
+
+{#snippet detailTabs()}
+  {#if supportsFaces}
+    <div class="detail-tabs" role="tablist" aria-label="File details">
+      {#each ['details', 'faces'] as tab (tab)}
+        <button type="button" role="tab" data-tab={tab} id={`${detailsId}-${tab}-tab`}
+          aria-selected={detailsTab === tab} aria-controls={`${detailsId}-${tab}-panel`}
+          tabindex={detailsTab === tab ? 0 : -1} onkeydown={tabKeyboard}
+          onclick={() => { detailsTab = tab as 'details' | 'faces'; }}>{tab === 'details' ? 'Details' : 'Faces'}</button>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet facesDetails()}
+  <div class="faces-details" id={`${detailsId}-faces-panel`} role="tabpanel" aria-labelledby={`${detailsId}-faces-tab`} tabindex="0">
+    {#if facesLoading}<p role="status">Loading faces…</p>
+    {:else if facesError}<p role="alert">{facesError}</p><button type="button" onclick={() => { facesRetry += 1; }}>Retry</button>
+    {:else}
+      {#if faces.length && client}
+        <PhotoFaces {client} {entry} {faces} groups={faceGroups} bind:activeId={activeFaceId} onChange={updateFace}
+          imageUrl={preview.kind === 'image' ? preview.url : undefined} {imageWidth} {imageHeight} />
+      {:else if facesScanned}<p>No faces detected.</p>
+      {/if}
+      {#if !facesScanned}<p role="status">Face recognition is pending.</p>{/if}
+    {/if}
+  </div>
 {/snippet}
 
 {#snippet mediaContent()}
@@ -357,7 +469,7 @@
     {:else if preview.kind === 'image'}
       {@const imageUrl = gif && !animateGif ? stillUrl : preview.url}
       {#if imageUrl}
-        {#if imageOverlay}
+        {#if imageOverlay || supportsFaces}
           <div class="annotated-photo">
             <img src={imageUrl} alt={entry.name} bind:clientWidth={imageWidth} bind:clientHeight={imageHeight}
               onpointerenter={(event) => { if (event.pointerType !== 'touch') gifHover = true; }}
@@ -365,7 +477,17 @@
               onerror={() => { decodeError = true; }} />
             {#if imageWidth && imageHeight}
               <div class="image-overlay" style:width={`${imageWidth}px`} style:height={`${imageHeight}px`}>
-                {@render imageOverlay()}
+                {@render imageOverlay?.()}
+                {#if facesVisible}
+                  {#each faces as face, index (face.faceId)}
+                    {#if !face.hidden}
+                      <button type="button" class="face-box" class:current={activeFaceId === face.faceId}
+                        style:left={`${face.left * 100}%`} style:top={`${face.top * 100}%`}
+                        style:width={`${(face.right - face.left) * 100}%`} style:height={`${(face.bottom - face.top) * 100}%`}
+                        aria-label={`Select face ${index + 1}`} onclick={() => { activeFaceId = face.faceId; }}><span>{index + 1}</span></button>
+                    {/if}
+                  {/each}
+                {/if}
               </div>
             {/if}
           </div>
@@ -415,10 +537,17 @@
 
 {#snippet contents()}
   {@render header()}
-  {@render fileDetails()}
+  {@render detailTabs()}
+  {#if detailsTab === 'details'}
+    <div id={`${detailsId}-details-panel`} role={supportsFaces ? 'tabpanel' : undefined}
+      aria-labelledby={supportsFaces ? `${detailsId}-details-tab` : undefined}>
+      {@render fileDetails()}
+      {@render extraDetails?.()}
+    </div>
+  {/if}
   {@render navigationButtons()}
   {@render mediaContent()}
-  {@render extraDetails?.()}
+  {#if facesVisible}{@render facesDetails()}{/if}
   {@render footer()}
 {/snippet}
 
@@ -432,8 +561,16 @@
     {#if photoFullscreen}
       <aside class="photo-details-pane" id={detailsId} aria-label="Details">
         {@render header()}
-        {@render fileDetails()}
-        {@render extraDetails?.()}
+        {@render detailTabs()}
+        {#if detailsTab === 'details'}
+          <div id={`${detailsId}-details-panel`} role={supportsFaces ? 'tabpanel' : undefined}
+            aria-labelledby={supportsFaces ? `${detailsId}-details-tab` : undefined}>
+            {@render fileDetails()}
+            {@render extraDetails?.()}
+          </div>
+        {:else if facesVisible}
+          {@render facesDetails()}
+        {/if}
         {@render footer()}
       </aside>
       <div class="viewer-actions">
@@ -455,6 +592,16 @@
 {/if}
 
 <style>
+  .detail-tabs { display: flex; flex: none; gap: .5rem; padding: .35rem 1rem 0; border-bottom: 1px solid var(--drive-border); }
+  .detail-tabs button { flex: 1; border-radius: 0; border-bottom: 2px solid transparent; }
+  .detail-tabs button[aria-selected="true"] { color: var(--drive-accent); border-bottom-color: var(--drive-accent); font-weight: 650; }
+  .faces-details { padding: 1rem; overflow: auto; flex: none; max-height: 45dvh; }
+  .photo-details-pane .faces-details { max-height: none; }
+  .faces-details p { margin: 0 0 .75rem; color: var(--drive-muted); font-size: .85rem; }
+  .face-box { position: absolute; min-height: 0; padding: 0; border: 2px solid #fff; outline: 1px solid #16262e;
+    border-radius: 0; background: transparent; color: #fff; pointer-events: auto; cursor: pointer; }
+  .face-box.current, .face-box:focus-visible { border-color: #f5cd69; }
+  .face-box span { position: absolute; top: 0; left: 0; background: #16262e; padding: .08rem .3rem; font-size: .75rem; }
   .preview {
     box-sizing: border-box;
     flex: none;

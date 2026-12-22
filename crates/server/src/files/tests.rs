@@ -10,7 +10,9 @@ use std::{
 use arcdos_protocol::proto::arcdos::search::v1::{
     GetIndexingStatusRequest, GetIndexingStatusResponse, SearchFilesRequest, SearchFilesResponse,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use buffa::Message;
+use sha2::{Digest, Sha256};
 
 use axum::{
     Json, Router,
@@ -33,6 +35,7 @@ const INDEXING_STATUS: &str = "/arcdos.search.v1.SearchService/GetIndexingStatus
 const VECTOR_FILES: &str = "/arcdos.search.v1.SearchService/ListVectorFiles";
 const IMAGE_NEIGHBORS: &str = "/arcdos.search.v1.SearchService/GetImageNeighbors";
 const UPDATE_FACE: &str = "/arcdos.search.v1.SearchService/UpdatePhotoFace";
+const GET_FACES: &str = "/arcdos.search.v1.SearchService/GetPhotoFaces";
 
 async fn indexing_status(app: &Router, token: Option<&str>) -> (StatusCode, Vec<u8>) {
     let mut request = Request::post(INDEXING_STATUS)
@@ -378,6 +381,27 @@ async fn background_face_matching_lists_groups_and_validates_corrections() {
     );
     assert!(first["faces"][0]["vector"].is_null());
 
+    let lookup =
+        json!({"entryId":first["entry"]["entryId"],"expectedRevision":first["entry"]["revision"]});
+    assert_eq!(
+        search_rpc_json(&app, GET_FACES, lookup.clone(), false)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut stale_lookup = lookup.clone();
+    stale_lookup["expectedRevision"] = json!("stale");
+    assert_eq!(
+        search_rpc_json(&app, GET_FACES, stale_lookup, true).await.0,
+        StatusCode::CONFLICT
+    );
+    let (status, details) = search_rpc_json(&app, GET_FACES, lookup, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(details["scanComplete"], true);
+    assert_eq!(details["faces"], first["faces"]);
+    assert_eq!(details["groups"].as_array().unwrap().len(), 2);
+    assert!(details["faces"][0]["vector"].is_null());
+
     let request = json!({"entryId":second["entry"]["entryId"],"expectedRevision":second["entry"]["revision"],
         "faceId":second["faces"][0]["faceId"],"separate":true});
     assert_eq!(
@@ -396,6 +420,62 @@ async fn background_face_matching_lists_groups_and_validates_corrections() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(response["face"]["manual"], true);
     assert_ne!(response["face"]["groupId"], first["faces"][0]["groupId"]);
+
+    // Uploading through the regular file API schedules recognition without visiting Photos.
+    let (_, root) = search_rpc_json(
+        &app,
+        "/arcdos.files.v1.FileService/GetEntry",
+        json!({}),
+        true,
+    )
+    .await;
+    let (status, upload) = search_rpc_json(&app, "/arcdos.files.v1.TransferService/BeginUpload", json!({
+        "name":"uploaded.png", "expectedParentRevision":root["entry"]["revision"], "sizeBytes":"11",
+        "sha256":STANDARD.encode(Sha256::digest(b"same person"))
+    }), true).await;
+    assert_eq!(status, StatusCode::OK, "{upload}");
+    let upload_id = upload["upload"]["uploadId"].as_str().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::patch(format!("/api/files/v1/uploads/{upload_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {FILE_TOKEN}"))
+                .header("upload-offset", "0")
+                .header(header::CONTENT_LENGTH, "11")
+                .body(Body::from("same person"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let (status, committed) = search_rpc_json(
+        &app,
+        "/arcdos.files.v1.TransferService/CommitUpload",
+        json!({"uploadId":upload_id}),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{committed}");
+    let lookup = json!({"entryId":committed["entry"]["entryId"],"expectedRevision":committed["entry"]["revision"]});
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let (status, details) = search_rpc_json(&app, GET_FACES, lookup.clone(), true).await;
+            assert_eq!(status, StatusCode::OK, "{details}");
+            if details["scanComplete"] == true {
+                assert_eq!(details["faces"].as_array().unwrap().len(), 1);
+                assert!(
+                    details["faces"][0]["groupName"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .is_empty()
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("new uploads should be recognized automatically");
     service.abort();
 }
 

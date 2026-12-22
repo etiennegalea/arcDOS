@@ -249,6 +249,14 @@ Keep the browser vault open across reloads using a Secure, HttpOnly session cook
 
 Read capture metadata through the confined filesystem in the native background indexer. Bound reads and parsing independently of file size and store only the resulting calendar date for the indexed revision in the private workspace catalog. Schedule supported existing files after upgrading. The authorized Photos listing serves current capture dates from the catalog without opening files for metadata extraction or involving an inference worker. Preserve the local calendar day when known and use the file's modification day when no date is available. [Search API](../api/search-v1.md)
 
+## ADR 033 · Read face details independently of the gallery
+
+**Status** Accepted. Extends ADR 029.
+
+Keep recognition in the existing background scanner so supported uploads are eligible without opening Photos. Add a revision-checked Connect read for one picture's detections, scan completion, and bounded current workspace groups. Reuse server-side authorization and vault filtering, and revalidate group representatives against live storage. Reading details never starts inference or waits for the worker.
+
+Use the shared picture preview for Files, Photos and direct URLs. Open Details by default; show face borders only while Faces is active and its details pane is visible. Present unnamed detections as crops without generated person labels, and open group corrections only after selecting a face. Poll incomplete results while Faces remains open and cancel requests when the tab, picture or workspace changes. [Search API](../api/search-v1.md)
+
 ## ADR 033 · Persist authorized thumbnails and share active transfer progress
 
 **Status** Accepted. ADR 034 updates thumbnail storage.
