@@ -5,7 +5,8 @@ import { expect, test } from '@playwright/test';
 import ts from 'typescript';
 import { EntryKind, EntrySchema } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import { loadPreview, type ContentLoader } from '../src/lib/files/preview';
-import { loadThumbnail } from '../src/lib/files/thumbnail-frame';
+import { cachedThumbnail, loadThumbnail } from '../src/lib/files/thumbnail-frame';
+import type { FileClient } from '../src/lib/files/client';
 
 const TEXT_LIMIT = 128 * 1024;
 const MIB = 1024 * 1024;
@@ -107,6 +108,43 @@ test('cancels a pending body read when the preview closes', async () => {
   controller.abort();
   await expect(result).rejects.toThrow();
   expect(cancelled).toBe(true);
+});
+
+test('retries busy thumbnail generators without downloading the original', async () => {
+  let attempts = 0;
+  let originals = 0;
+  const client = {
+    workspaceId: 'synthetic-busy-thumbnails',
+    thumbnail: async () => {
+      attempts++;
+      return new Response(null, { status: 429 });
+    },
+    content: async () => { originals++; return new Response(); }
+  } as unknown as FileClient;
+  const result = await cachedThumbnail(entry('image.png', 100n), client, new AbortController().signal);
+  expect(result).toBeNull();
+  expect(attempts).toBe(4);
+  expect(originals).toBe(0);
+});
+
+test('cancels thumbnail retries when the tile leaves the viewport', async () => {
+  const controller = new AbortController();
+  const started = Promise.withResolvers<void>();
+  let attempts = 0;
+  const client = {
+    workspaceId: 'synthetic-cancelled-thumbnails',
+    thumbnail: async () => {
+      attempts++;
+      started.resolve();
+      return new Response(null, { status: 503 });
+    }
+  } as unknown as FileClient;
+  const result = cachedThumbnail(entry('image.png', 100n), client, controller.signal);
+  const cancelled = expect(result).rejects.toThrow();
+  await started.promise;
+  controller.abort();
+  await cancelled;
+  expect(attempts).toBe(1);
 });
 
 test('streams native audio ranges through its owning page', async ({ page }) => {

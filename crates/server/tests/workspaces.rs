@@ -169,6 +169,9 @@ async fn vault_hides_items_in_place_and_guards_metadata_and_transfers() {
     fs::create_dir_all(legacy.join("files")).unwrap();
     fs::create_dir(&archive).unwrap();
     fs::write(drive.join("files/private/existing.txt"), b"vault fixture").unwrap();
+    image::RgbImage::from_pixel(32, 16, image::Rgb([30, 60, 90]))
+        .save(drive.join("files/private/photo.png"))
+        .unwrap();
     fs::write(drive.join("files/public.txt"), b"public fixture").unwrap();
     fs::write(legacy.join("files/legacy.txt"), b"legacy fixture").unwrap();
     let hash = root.path().join("password.hash");
@@ -255,6 +258,30 @@ async fn vault_hides_items_in_place_and_guards_metadata_and_transfers() {
         assert_eq!(before["name"], after["name"]);
     }
 
+    let (_, photo) = call(
+        FILES,
+        "GetEntry",
+        json!({"path":["private","photo.png"]}),
+        None,
+    )
+    .await;
+    let thumbnail_url = format!(
+        "/api/files/v1/{}/thumbnail",
+        photo["entry"]["entryId"].as_str().unwrap()
+    );
+    let thumbnail = |token: Option<&str>| {
+        let mut request = Request::builder().uri(&thumbnail_url);
+        if let Some(token) = token {
+            request = request.header("x-arcdos-workspace-token", token);
+        }
+        app.clone().oneshot(request.body(Body::empty()).unwrap())
+    };
+    let public_thumbnail = thumbnail(None).await.unwrap();
+    assert_eq!(public_thumbnail.status(), StatusCode::OK);
+    let public_thumbnail = to_bytes(public_thumbnail.into_body(), 256 * 1024)
+        .await
+        .unwrap();
+
     let (_, folder) = call(FILES, "GetEntry", json!({"path":["private"]}), None).await;
     let folder_id = folder["entry"]["entryId"].as_str().unwrap();
     let folder_revision = folder["entry"]["revision"].as_str().unwrap();
@@ -274,6 +301,19 @@ async fn vault_hides_items_in_place_and_guards_metadata_and_transfers() {
     assert_eq!(
         call(FILES, "SetEntriesHidden", hide, authorized).await.0,
         StatusCode::OK
+    );
+    // A public cache entry must not bypass a subsequent vault visibility change.
+    assert_eq!(
+        thumbnail(None).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let cached_thumbnail = thumbnail(authorized).await.unwrap();
+    assert_eq!(cached_thumbnail.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(cached_thumbnail.into_body(), 256 * 1024)
+            .await
+            .unwrap(),
+        public_thumbnail
     );
     let (_, locked_page) = call(FILES, "ListEntries", json!({"pageSize":1}), None).await;
     assert_eq!(locked_page["totalEntries"], "1");

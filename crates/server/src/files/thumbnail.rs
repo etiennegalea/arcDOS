@@ -1,11 +1,14 @@
 use std::{
+    collections::{HashMap, VecDeque},
     fs::File,
     io::{Cursor, Read},
     sync::Arc,
+    time::Duration,
 };
 
 use arcdos_filesystem::Entry;
 use axum::{
+    body::Bytes,
     extract::{Path, State},
     http::{Extensions, HeaderMap, HeaderName, StatusCode, header},
     response::{IntoResponse, Response},
@@ -18,6 +21,49 @@ const SOURCE_LIMIT: u64 = 32 * 1024 * 1024;
 const THUMBNAIL_BYTES_LIMIT: usize = 256 * 1024;
 const MAX_EDGE: u32 = 384;
 const MAX_PIXELS: u64 = 48_000_000;
+const CACHE_ENTRIES: usize = 512;
+const CACHE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Disposable, workspace-local LRU. Access and source revisions are checked on every read.
+#[derive(Default)]
+pub(super) struct Cache {
+    images: HashMap<String, (String, Bytes)>,
+    order: VecDeque<String>,
+    bytes: usize,
+}
+
+impl Cache {
+    fn get(&mut self, id: &str, revision: &str) -> Option<Bytes> {
+        let (cached_revision, image) = self.images.get(id)?;
+        if cached_revision != revision {
+            return None;
+        }
+        let image = image.clone();
+        self.order.retain(|key| key != id);
+        self.order.push_back(id.to_owned());
+        Some(image)
+    }
+
+    fn insert(&mut self, id: String, revision: String, image: Bytes) {
+        if image.len() > THUMBNAIL_BYTES_LIMIT {
+            return;
+        }
+        if let Some((_, previous)) = self.images.remove(&id) {
+            self.bytes -= previous.len();
+            self.order.retain(|key| key != &id);
+        }
+        self.bytes += image.len();
+        self.order.push_back(id.clone());
+        self.images.insert(id, (revision, image));
+        while self.images.len() > CACHE_ENTRIES || self.bytes > CACHE_BYTES {
+            if let Some(oldest) = self.order.pop_front()
+                && let Some((_, image)) = self.images.remove(&oldest)
+            {
+                self.bytes -= image.len();
+            }
+        }
+    }
+}
 
 pub(super) async fn get(
     State(api): State<Arc<FileApi>>,
@@ -42,29 +88,47 @@ pub(super) async fn get(
         Ok(result) => result,
         Err(error) => return error_response(error),
     };
-    let Ok(permit) = api.thumbnail_workers.clone().try_acquire_owned() else {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
-    };
-    let opened_id = id.clone();
-    let decoded = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let bytes = generate(&file, format)?;
-        if revision(&opened_id, &Entry::from_file(&file)?) != expected {
-            return Err(Error::Stale);
+    let cached = api.thumbnail_cache.lock().await.get(&id, &expected);
+    let bytes = if let Some(bytes) = cached {
+        bytes
+    } else {
+        let Ok(Ok(permit)) = tokio::time::timeout(
+            Duration::from_secs(2),
+            api.thumbnail_workers.clone().acquire_owned(),
+        )
+        .await
+        else {
+            return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "1")]).into_response();
+        };
+        // A request ahead of this one may have populated the cache while we waited.
+        let cached = api.thumbnail_cache.lock().await.get(&id, &expected);
+        if let Some(bytes) = cached {
+            bytes
+        } else {
+            let opened_id = id.clone();
+            let source_revision = expected.clone();
+            let decoded = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let bytes = generate(&file, format)?;
+                if revision(&opened_id, &Entry::from_file(&file)?) != source_revision {
+                    return Err(Error::Stale);
+                }
+                Ok(Bytes::from(bytes))
+            })
+            .await
+            .unwrap_or(Err(Error::Inconsistent));
+            match decoded {
+                Ok(bytes) => bytes,
+                Err(error) => return error_response(error),
+            }
         }
-        Ok((bytes, expected))
-    })
-    .await
-    .unwrap_or(Err(Error::Inconsistent));
-    let (bytes, expected) = match decoded {
-        Ok(result) => result,
-        Err(error) => return error_response(error),
     };
 
-    let revision = expected.clone();
+    let source_revision = expected.clone();
+    let source_id = id.clone();
     let result = api
         .run_with_access(access.clone(), move |store| {
-            let current = store.get(&id)?;
+            let current = store.get(&source_id)?;
             if current.trashed() || current.revision != expected {
                 return Err(Error::Stale);
             }
@@ -72,7 +136,13 @@ pub(super) async fn get(
         })
         .await;
     match result {
-        Ok(hidden) if !hidden || access.unlocked() => image_response(bytes, &revision),
+        Ok(hidden) if !hidden || access.unlocked() => {
+            api.thumbnail_cache
+                .lock()
+                .await
+                .insert(id, source_revision.clone(), bytes.clone());
+            image_response(bytes, &source_revision)
+        }
         Ok(_) => error_response(Error::VaultLocked),
         Err(error) => error_response(error),
     }
@@ -127,7 +197,7 @@ fn generate(file: &File, format: ImageFormat) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn image_response(bytes: Vec<u8>, revision: &str) -> Response {
+fn image_response(bytes: Bytes, revision: &str) -> Response {
     (
         [
             (header::CONTENT_TYPE, "image/webp"),
@@ -141,4 +211,49 @@ fn image_response(bytes: Vec<u8>, revision: &str) -> Response {
         bytes,
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_tracks_revisions_and_evicts_the_least_recently_used_entry() {
+        let mut cache = Cache::default();
+        for index in 0..CACHE_ENTRIES {
+            cache.insert(index.to_string(), "r1".into(), Bytes::from_static(b"frame"));
+        }
+        assert!(cache.get("0", "r1").is_some());
+        cache.insert("new".into(), "r1".into(), Bytes::from_static(b"new"));
+        assert!(cache.get("1", "r1").is_none());
+        assert!(cache.get("0", "r1").is_some());
+        assert!(cache.get("0", "r2").is_none());
+        cache.insert("0".into(), "r2".into(), Bytes::from_static(b"replacement"));
+        assert!(cache.get("0", "r1").is_none());
+        assert_eq!(cache.get("0", "r2").unwrap(), "replacement");
+        assert_eq!(cache.images.len(), CACHE_ENTRIES);
+        assert_eq!(cache.order.len(), CACHE_ENTRIES);
+        assert_eq!(cache.bytes, (CACHE_ENTRIES - 2) * 5 + 3 + 11);
+    }
+
+    #[test]
+    fn cache_bounds_total_bytes_and_rejects_oversized_frames() {
+        let mut cache = Cache::default();
+        let frame = Bytes::from(vec![0; THUMBNAIL_BYTES_LIMIT]);
+        let capacity = CACHE_BYTES / frame.len();
+        for index in 0..=capacity {
+            cache.insert(index.to_string(), "r1".into(), frame.clone());
+        }
+        assert!(cache.get("0", "r1").is_none());
+        assert!(cache.get("1", "r1").is_some());
+        assert_eq!(cache.images.len(), capacity);
+        assert_eq!(cache.bytes, CACHE_BYTES);
+        cache.insert(
+            "oversized".into(),
+            "r1".into(),
+            Bytes::from(vec![0; THUMBNAIL_BYTES_LIMIT + 1]),
+        );
+        assert!(cache.get("oversized", "r1").is_none());
+        assert_eq!(cache.bytes, CACHE_BYTES);
+    }
 }

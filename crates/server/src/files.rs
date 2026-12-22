@@ -134,6 +134,7 @@ pub(super) struct FileApi {
     store: Arc<Mutex<Store>>,
     uploads: Uploads,
     thumbnail_workers: Arc<tokio::sync::Semaphore>,
+    thumbnail_cache: Mutex<thumbnail::Cache>,
     live_transfers: live_transfers::LiveTransfers,
     vault: Option<Arc<Gate>>,
     semantic: Option<semantic::SemanticIndex>,
@@ -305,6 +306,7 @@ fn build_workspace(
         store,
         uploads,
         thumbnail_workers: Arc::new(tokio::sync::Semaphore::new(2)),
+        thumbnail_cache: Mutex::new(thumbnail::Cache::default()),
         live_transfers: Default::default(),
         vault,
         semantic: worker.clone().map(|worker| {

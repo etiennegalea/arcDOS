@@ -39,7 +39,7 @@ export async function cachedThumbnail(entry: Entry, client: FileClient, signal: 
   let verified = false;
   let thumbnail: ThumbnailImage | null = null;
   if (media.kind === 'image' && media.type !== 'image/avif') {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
       const response = await client.thumbnail(entry.entryId, signal);
       if (response.ok && response.headers.get('content-type') === 'image/webp') {
         const revision = response.headers.get('x-arcdos-source-revision');
@@ -55,9 +55,11 @@ export async function cachedThumbnail(entry: Entry, client: FileClient, signal: 
         break;
       }
       await response.body?.cancel();
-      if (response.status !== 429 || attempt > 0) break;
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      signal.throwIfAborted();
+      if (response.status === 401 || response.status === 403) return null;
+      if (response.status !== 429 && response.status < 500) break;
+      // Busy generators must not cause a storm of original-image downloads.
+      if (attempt === 3) return null;
+      await retryThumbnail(200 * 2 ** attempt, signal);
     }
   }
 
@@ -86,6 +88,21 @@ export async function cachedThumbnail(entry: Entry, client: FileClient, signal: 
   }
   signal.throwIfAborted();
   return thumbnail;
+}
+
+function retryThumbnail(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, delay);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', cancel, { once: true });
+  });
 }
 
 export async function cachedThumbnailFrame(entry: Entry, client: FileClient, signal: AbortSignal) {

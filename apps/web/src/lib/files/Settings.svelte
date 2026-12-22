@@ -5,7 +5,7 @@
 
   let {
     client, vaultEnabled, gifPlayback, onGifPlayback, videoHoverPreview, onVideoHoverPreview,
-    orderedThumbnails, onOrderedThumbnails, openWithOneClick, onOpenWithOneClick, onVaultChange, onClose
+    openWithOneClick, onOpenWithOneClick, onVaultChange, onClose
   }: {
     client: FileClient;
     vaultEnabled?: boolean;
@@ -13,8 +13,6 @@
     onGifPlayback: (value: GifPlayback) => void;
     videoHoverPreview: boolean;
     onVideoHoverPreview: (value: boolean) => void;
-    orderedThumbnails: boolean;
-    onOrderedThumbnails: (value: boolean) => void;
     openWithOneClick: boolean;
     onOpenWithOneClick: (value: boolean) => void;
     onVaultChange: () => void;
@@ -94,13 +92,6 @@
       <input type="checkbox" checked={videoHoverPreview}
         onchange={(event) => onVideoHoverPreview(event.currentTarget.checked)} />
       Play video previews on hover
-    </label>
-    <label>Thumbnail loading
-      <select value={orderedThumbnails ? 'ordered' : 'parallel'}
-        onchange={(event) => onOrderedThumbnails(event.currentTarget.value === 'ordered')}>
-        <option value="ordered">In order</option>
-        <option value="parallel">As ready (faster)</option>
-      </select>
     </label>
     <button class="open-click" type="button" aria-label="Open with one click" aria-pressed={openWithOneClick}
       onclick={() => onOpenWithOneClick(!openWithOneClick)}>

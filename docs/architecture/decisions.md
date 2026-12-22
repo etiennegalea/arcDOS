@@ -303,3 +303,13 @@ Store independent indexing and face-matching pause flags under opaque entry IDs 
 Keep existing indexed content, embeddings, detections and user corrections when paused. Continue observing filesystem metadata and enforce the usual live revision and authorization checks when reading cached results. Remove paused native jobs from the queue, exclude paused entries from extraction and embedding selection, and recheck rules before publishing results from work already running. Resuming queues stale or missing native content; background embedding and face scans revisit eligible entries normally.
 
 Select face jobs from current observed metadata independently of content indexing, so users can pause either pipeline without stopping the other. Preserve root confinement and the existing exclusion of hidden inputs from background inference. A locked caller cannot modify processing rules for a folder containing hidden descendants. [File API](../api/files-v1.md#processing-options)
+
+## ADR 038 · Cache generated thumbnails and load media concurrently
+
+**Status** Accepted. Extends ADR 034.
+
+Keep the browser revision cache and add a disposable raster-thumbnail LRU in each server workspace, bounded to 512 entries and 32 MiB. Key frames by opaque file ID and source revision, replacing prior revisions. Open the source through the confined filesystem and recheck current visibility, vault access and revision before returning either generated or cached bytes. Keep HTTP responses `no-store`; cache hits skip image reads and decoding, but never skip authorization. Server restarts clear this cache, so it adds no persistent derived data or catalog migration.
+
+Keep generation outside the catalog lock and limited to two workers. Wait at most two seconds for a worker and report HTTP 429 when busy. Browser retries use cancellable bounded backoff; exhausted busy or server-error responses do not trigger downloads of original images.
+
+Always load up to four grid thumbnails concurrently and remove the ordering preference. Use provisional photo aspect ratios to lay out placeholders immediately, refining dimensions as thumbnails finish. One slow file must not hide later photos or stop their requests. Retain viewport-based scheduling, bounded browser caches and cancellation when files leave the loading window.

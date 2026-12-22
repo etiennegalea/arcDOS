@@ -33,6 +33,8 @@ Optional CLIP encoders match text queries against supported raster images in a s
 
 The workspace file map pages through authorized live files and shows a three-dimensional projection of current embeddings. Files without embeddings remain browsable in the map. Text and image models occupy independent spaces. The Topics view groups images by a subject inferred from their existing local CLIP embeddings. Image connections in Embeddings view use the selected image’s full-vector similarity to its neighbors. [Search API](../api/search-v1.md) · [Decision](decisions.md#adr-024--project-workspace-embeddings-for-the-file-map)
 
+Generated raster thumbnails also use a bounded per-workspace memory cache, with access and revision checks on every read. Browser thumbnail requests run concurrently; Photos renders placeholders before dimensions are known and shows each thumbnail as it becomes ready. [Thumbnail cache decision](decisions.md#adr-038--cache-generated-thumbnails-and-load-media-concurrently)
+
 Future inference can propose file changes for user approval. The server owns validation, execution, and auditing.
 
 Face recognition runs continuously after metadata discovery, independently of content indexing and the browser. The server sends current, visible supported images, documents and videos smaller than the configured `ARCDOS_AI_FACE_MAX_FILE_MB` limit (100 decimal MB by default) to the private worker. PDF/Office image extraction and video sampling run in bounded disposable child processes. Face vectors, small crops and page/time labels remain private workspace-derived state; authorized revision-checked reads expose them in the Faces tab. [Background face processing](../deployment/local-ai.md#prepare-and-recreate-the-background-face-worker)

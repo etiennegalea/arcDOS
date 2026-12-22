@@ -37,7 +37,6 @@
   const sidebarPreference = 'arcdos.sidebar-condensed';
   const previewPreference = 'arcdos.preview-width';
   const openingPreference = 'arcdos.open-with-one-click';
-  const orderedThumbnailPreference = 'arcdos.ordered-thumbnails';
   const videoHoverPreference = 'arcdos.video-hover-preview';
   const minPreviewWidth = 224;
   const maxPreviewWidth = 640;
@@ -97,7 +96,6 @@
   let openWithOneClick = $state<boolean>();
   let gifPlayback = $state<GifPlayback>('hover');
   let videoHoverPreview = $state(true);
-  let orderedThumbnails = $state(true);
   let mobileSelecting = $state(false);
   let remoteTransfers = $state.raw<ActiveTransfer[]>([]);
   let vaultEnabled = $state<boolean>();
@@ -171,8 +169,6 @@
     } catch { /* Playback still works without browser storage. */ }
     try { videoHoverPreview = localStorage.getItem(videoHoverPreference) !== 'false'; }
     catch { /* The default remains active without browser storage. */ }
-    try { orderedThumbnails = localStorage.getItem(orderedThumbnailPreference) !== 'false'; }
-    catch { /* Ordered thumbnails still work without browser storage. */ }
     try { openWithOneClick = readOpeningPreference(localStorage.getItem(openingPreference)); }
     catch { /* Opening preferences are optional. */ }
     previewWidth = readPaneWidth(previewPreference, minPreviewWidth, maxPreviewWidth);
@@ -353,12 +349,6 @@
     catch { /* The preference remains active in this tab. */ }
   }
 
-  function setOrderedThumbnails(value: boolean) {
-    orderedThumbnails = value;
-    try { localStorage.setItem(orderedThumbnailPreference, String(value)); }
-    catch { /* The preference remains active in this tab. */ }
-  }
-
   function readOpeningPreference(value: string | null) {
     return value === 'true' ? true : value === 'false' ? false : undefined;
   }
@@ -371,7 +361,6 @@
 
   function syncPreferences(event: StorageEvent) {
     if (event.key === videoHoverPreference) videoHoverPreview = event.newValue !== 'false';
-    if (event.key === orderedThumbnailPreference) orderedThumbnails = event.newValue !== 'false';
     if (event.key === openingPreference) openWithOneClick = readOpeningPreference(event.newValue);
     if (event.key === gifPreference) {
       gifPlayback = event.newValue === 'always' || event.newValue === 'off' ? event.newValue : 'hover';
@@ -1159,7 +1148,7 @@
               onCanvasContext={openCanvasMenu}
               onSelect={selectEntry} onFavorite={(entry) => drive.toggleFavorite(entry)}
               onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} loadContent={client.content}
-              {gifPlayback} {orderedThumbnails} {videoHoverPreview} />
+              {gifPlayback} {videoHoverPreview} />
           {/if}
         </div>
         {/snippet}
@@ -1201,7 +1190,6 @@
     </main>
     {#if settingsOpen}
       <Settings client={drive.client} {vaultEnabled} {gifPlayback} onGifPlayback={setGifPlayback}
-        {orderedThumbnails} onOrderedThumbnails={setOrderedThumbnails}
         {videoHoverPreview} onVideoHoverPreview={setVideoHoverPreview}
         openWithOneClick={openWithOneClick ?? false} onOpenWithOneClick={setOpenWithOneClick}
         onVaultChange={() => publishVaultChange(false)} onClose={() => { settingsOpen = false; }} />

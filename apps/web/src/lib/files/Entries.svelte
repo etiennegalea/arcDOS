@@ -38,7 +38,6 @@
     readOnly?: boolean;
     photoDays?: readonly PhotoDay[];
     canSelectDays?: boolean;
-    orderedThumbnails?: boolean;
     loadThumbnail?: ThumbnailLoader;
     loadContent?: ContentLoader;
     gifPlayback?: GifPlayback;
@@ -50,7 +49,7 @@
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
     readOnly = false, loadThumbnail, loadContent, gifPlayback = 'off', videoHoverPreview = false, openWithOneClick = false,
     onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
-    listLabel = 'Files and folders', photoDays, canSelectDays = false, orderedThumbnails = true, selectionMode = false
+    listLabel = 'Files and folders', photoDays, canSelectDays = false, selectionMode = false
   }: Props = $props();
 
   const OVERSCAN = 4;
@@ -60,7 +59,7 @@
   const DRAG_FORMAT = 'application/x-arcdos-entry-ids';
   const MAX_BUFFER_THUMBNAILS_PER_SIDE = 64;
   const MAX_CACHED_THUMBNAILS = 256;
-  const PHOTO_PREFETCH = 12;
+  const THUMBNAIL_CONCURRENCY = 4;
   const MAX_THUMBNAIL_BYTES = 48 * 1024 * 1024;
   const THUMBNAIL_TIMEOUT_MS = 15_000;
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -92,13 +91,13 @@
     const groups = photoDays ?? [];
     const width = viewportWidth;
     const items = entries;
-    const loader = loadThumbnail;
     const listRowHeight = view === 'list' ? LIST_ROW : undefined;
     return untrack(() => layoutPhotos(groups, width, (index) => {
       const entry = items[index];
       const known = photoAspects.get(entry.entryId);
       if (known?.revision === entry.revision) return known.ratio;
-      if (!loader || !thumbnailMedia(entry)) return fallbackAspect(entry);
+      // Unknown dimensions must not hide later photos or stop their requests.
+      return fallbackAspect(entry);
     }, listRowHeight));
   });
   let columns = $derived(view === 'grid' ? Math.max(1, Math.floor(viewportWidth / GRID_COLUMN)) : 1);
@@ -114,7 +113,6 @@
   let rendered = $derived(entries.slice(firstIndex, indexAtRow(afterVisibleRow + OVERSCAN)));
   const firstThumbnailBufferRow = $derived(rowAtOffset(Math.max(0, scrollTop - viewportHeight)));
   const lastThumbnailBufferRow = $derived(rowAtOffset(scrollTop + 2 * viewportHeight));
-  const nearPhotoFrontier = $derived(scrollTop + 3 * viewportHeight >= totalHeight);
 
   function rowAtOffset(offset: number) {
     return grouped ? photoRowAt(photoLayout.rows, offset) : Math.floor(offset / rowHeight);
@@ -450,7 +448,6 @@
   let thumbnailBytes = 0;
   let desiredThumbnails = new SvelteMap<string, Entry>();
   let activeLoader: ThumbnailLoader | undefined;
-  let thumbnailConcurrency = 1;
 
   function thumbnailKey(entry: Entry) {
     return `${entry.entryId}:${entry.revision}`;
@@ -518,15 +515,14 @@
   function scheduleThumbnails() {
     const loader = activeLoader;
     if (!loader) return;
-    const decodeFirst = mosaic || thumbnailConcurrency === 1;
     for (const [key, entry] of desiredThumbnails) {
-      if (thumbnailRequests.size >= thumbnailConcurrency) break;
+      if (thumbnailRequests.size >= THUMBNAIL_CONCURRENCY) break;
       if (thumbnails.has(key) || thumbnailRequests.has(key)) continue;
       const controller = new AbortController();
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(THUMBNAIL_TIMEOUT_MS)]);
       thumbnailRequests.set(key, controller);
       void loader(entry, signal).catch(() => null)
-        .then((image) => rememberThumbnail(key, entry, image, controller.signal, decodeFirst))
+        .then((image) => rememberThumbnail(key, entry, image, controller.signal, mosaic))
         .finally(() => {
           thumbnailRequests.delete(key);
           scheduleThumbnails();
@@ -542,9 +538,7 @@
 
   $effect(() => {
     const loader = loadThumbnail;
-    const inOrder = orderedThumbnails;
     const loadingGrid = view === 'grid' && viewportHeight > 0;
-    const galleryGrid = loadingGrid && mosaic;
     const first = loadingGrid ? indexAtRow(firstVisibleRow) : 0;
     const end = loadingGrid ? indexAtRow(afterVisibleRow) : 0;
     const visible = loadingGrid ? entries.slice(first, end).filter(thumbnailMedia) : [];
@@ -552,15 +546,10 @@
       .filter(thumbnailMedia).slice(0, MAX_BUFFER_THUMBNAILS_PER_SIDE) : [];
     const behind = loadingGrid ? entries.slice(indexAtRow(firstThumbnailBufferRow), first)
       .filter(thumbnailMedia).slice(-MAX_BUFFER_THUMBNAILS_PER_SIDE).reverse() : [];
-    const nextIndex = galleryGrid ? photoLayout.nextIndex : entries.length;
-    const prefetch = galleryGrid && nearPhotoFrontier
-      ? entries.slice(nextIndex, nextIndex + PHOTO_PREFETCH)
-      : [];
     untrack(() => {
       if (activeLoader !== loader) clearThumbnails();
       activeLoader = loader;
-      thumbnailConcurrency = inOrder ? 1 : 3;
-      desiredThumbnails = new SvelteMap([...visible, ...prefetch.filter(thumbnailMedia), ...ahead, ...behind]
+      desiredThumbnails = new SvelteMap([...visible, ...ahead, ...behind]
         .map((entry) => [thumbnailKey(entry), entry] as const));
       for (const entry of visible) {
         const key = thumbnailKey(entry);
@@ -617,9 +606,6 @@
     onkeydown={canvasContextMenu}
   >
     <div class="entry-space" style:height={`${totalHeight}px`}>
-      {#if mosaic && entries.length && viewportWidth && !rows}
-        <div class="thumbnail-status"><LoadingSpinner label="Loading thumbnails" /></div>
-      {/if}
       {#if marquee}
         <div class="selection-rectangle" aria-hidden="true" style:left={`${marquee.left}px`}
           style:top={`${marquee.top}px`} style:width={`${marquee.width}px`} style:height={`${marquee.height}px`}></div>
@@ -814,7 +800,6 @@
   }
 
   .entry-space { position: relative; min-height: 100%; }
-  .thumbnail-status { margin: 0; padding: 1rem; color: var(--drive-muted); }
   .entry-viewport.selecting { user-select: none; }
   .selection-rectangle {
     position: absolute;

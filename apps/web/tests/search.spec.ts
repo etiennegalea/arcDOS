@@ -206,7 +206,7 @@ test('browses photos across folders, combines filters, and corrects people label
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
-test('adds measured photo rows without moving earlier photos and preserves the vault badge', async ({ page, baseURL }) => {
+test('shows photo placeholders immediately and preserves the vault badge', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   const png = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
@@ -242,7 +242,8 @@ test('adds measured photo rows without moving earlier photos and preserves the v
     const vaultedTile = gallery.getByRole('button', { name: vaulted.name, exact: true });
     await secondStarted.promise;
     await expect(sharedTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
-    await expect(vaultedTile).toHaveCount(0);
+    await expect(vaultedTile).toBeVisible();
+    await expect(vaultedTile.locator('img')).toHaveCount(0);
     const before = await sharedTile.boundingBox();
     secondImage.resolve();
     await expect(vaultedTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
@@ -258,52 +259,56 @@ test('adds measured photo rows without moving earlier photos and preserves the v
   }
 });
 
-test('remembers parallel thumbnail loading and displays a row once its thumbnails are ready', async ({ page, baseURL }) => {
-  if (!baseURL) throw new Error('The Playwright base URL is required.');
-  await mockWorkspace(page, baseURL);
-  const png = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
-  const first = { ...file, entryId: 'parallel-first', name: '01-slow.png', sizeBytes: BigInt(png.length) };
-  const later = { ...first, entryId: 'parallel-later', name: '02-ready.png' };
-  const firstImage = Promise.withResolvers<void>();
-  const laterImage = Promise.withResolvers<void>();
-  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
-    route.fulfill(wire(ListVectorFilesResponseSchema, {
-      files: [first, later].map((entry) => ({ entry, path: entry.name }))
-    })));
-  await page.route('**/api/files/v1/parallel-*/content', async (route) => {
-    if (route.request().url().endsWith('/parallel-first/content')) await firstImage.promise;
-    await route.fulfill({ contentType: 'image/png', body: png });
-    if (route.request().url().endsWith('/parallel-later/content')) laterImage.resolve();
-  });
+for (const view of ['file grid', 'Photos']) {
+  test(`loads later thumbnails in ${view} while an earlier file is stalled and ignores the retired loading preference`, async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await mockWorkspace(page, baseURL);
+    await page.addInitScript(() => localStorage.setItem('arcdos.ordered-thumbnails', 'true'));
+    const png = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
+    const first = { ...file, entryId: 'parallel-first', name: '01-slow.png', sizeBytes: BigInt(png.length) };
+    const ready = Array.from({ length: 5 }, (_, index) => ({
+      ...first, entryId: `parallel-ready-${index}`, name: `0${index + 2}-ready.png`
+    }));
+    const later = ready.at(-1)!;
+    const firstImage = Promise.withResolvers<void>();
+    await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
+      route.fulfill(wire(ListEntriesResponseSchema, { entries: [first, ...ready] })));
+    await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+      route.fulfill(wire(ListVectorFilesResponseSchema, {
+        files: [first, ...ready].map((entry) => ({ entry, path: entry.name }))
+      })));
+    await page.route('**/api/files/v1/parallel-*/content', async (route) => {
+      if (route.request().url().endsWith('/parallel-first/content')) await firstImage.promise;
+      await route.fulfill({ contentType: 'image/png', body: png });
+    });
 
-  try {
-    await page.goto('/files/');
-    const settings = page.getByRole('button', { name: 'Settings', exact: true });
-    const dialog = page.getByRole('dialog', { name: 'Settings' });
-    const loading = dialog.getByLabel('Thumbnail loading');
-    await settings.click();
-    await expect(loading).toHaveValue('ordered');
-    await loading.selectOption('parallel');
-    await dialog.getByRole('button', { name: 'Done' }).click();
-    await page.reload();
-    await settings.click();
-    await expect(loading).toHaveValue('parallel');
-    await dialog.getByRole('button', { name: 'Done' }).click();
-    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Photos' }).click();
-    const gallery = page.getByRole('region', { name: 'Photo gallery' });
-    const firstTile = gallery.getByRole('button', { name: first.name, exact: true });
-    const laterTile = gallery.getByRole('button', { name: later.name, exact: true });
-    await laterImage.promise;
-    await expect(gallery.getByRole('status', { name: 'Loading thumbnails' })).toBeVisible();
-    await expect(firstTile).toHaveCount(0);
-    await expect(laterTile).toHaveCount(0);
-    firstImage.resolve();
-    await expect(firstTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
-    await expect(laterTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
-  } finally {
-    firstImage.resolve();
-  }
-});
+    try {
+      await page.goto('/files/');
+      const settings = page.getByRole('button', { name: 'Settings', exact: true });
+      const dialog = page.getByRole('dialog', { name: 'Settings' });
+      await settings.click();
+      await expect(dialog.getByLabel('Thumbnail loading')).toHaveCount(0);
+      await dialog.getByRole('button', { name: 'Done' }).click();
+      if (view === 'Photos') {
+        await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Photos' }).click();
+      } else {
+        await page.getByRole('button', { name: 'Grid view', exact: true }).click();
+      }
+      const gallery = page.getByRole('region', { name: view === 'Photos' ? 'Photo gallery' : 'File entries' });
+      const firstTile = gallery.getByRole('button', { name: first.name, exact: true });
+      const laterTile = gallery.getByRole('button', { name: later.name, exact: true });
+      // More than four files finish while the first request still occupies a worker.
+      await expect(laterTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+      await expect(firstTile).toBeVisible();
+      await expect(firstTile.locator('img')).toHaveCount(0);
+      firstImage.resolve();
+      await expect(firstTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+      await expect(laterTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+    } finally {
+      firstImage.resolve();
+    }
+  });
+}
 
 for (const view of ['file grid', 'Photos']) {
   test(`preloads nearby thumbnails and reuses them after scrolling in ${view}`, async ({ page, baseURL }) => {

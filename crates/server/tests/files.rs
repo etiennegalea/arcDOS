@@ -636,6 +636,15 @@ async fn raster_thumbnails_follow_the_source_revision_and_reject_uploads() {
         headers["x-arcdos-source-revision"],
         lookup["entry"]["revision"].as_str().unwrap()
     );
+    let (status, warm_headers, warm) = send(&app, load(&href)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(warm, first);
+    assert_eq!(
+        warm_headers["x-arcdos-source-revision"],
+        headers["x-arcdos-source-revision"]
+    );
+    let unauthorized = Request::builder().uri(&href).body(Body::empty()).unwrap();
+    assert_eq!(send(&app, unauthorized).await.0, StatusCode::UNAUTHORIZED);
     let upload = request("PUT", &href)
         .header(header::CONTENT_TYPE, "image/webp")
         .body(Body::from(first.clone()))
@@ -643,7 +652,7 @@ async fn raster_thumbnails_follow_the_source_revision_and_reject_uploads() {
     assert_eq!(send(&app, upload).await.0, StatusCode::METHOD_NOT_ALLOWED);
 
     image::RgbImage::from_pixel(400, 800, image::Rgb([0, 0, 200]))
-        .save(path)
+        .save(&path)
         .unwrap();
     let (status, updated, second) = send(&app, load(&href)).await;
     assert_eq!(status, StatusCode::OK);
@@ -652,6 +661,8 @@ async fn raster_thumbnails_follow_the_source_revision_and_reject_uploads() {
         updated["x-arcdos-source-revision"]
     );
     assert_ne!(first, second);
+    fs::remove_file(path).unwrap();
+    assert_ne!(send(&app, load(&href)).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
