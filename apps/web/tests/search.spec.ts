@@ -980,7 +980,9 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
     route.fulfill(wire(ListVectorFilesResponseSchema, { files: [picture, streamedMovie, document] })));
   await page.route(searchRpc, (route) => route.fulfill(wire(SearchFilesResponseSchema, { hits: [picture, movie] })));
   await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
-    route.fulfill(wire(ListEntriesResponseSchema, { entries: [picture.entry, streamedMovie.entry] })));
+    route.fulfill(wire(ListEntriesResponseSchema, {
+      entries: [folder, picture.entry, streamedMovie.entry, { ...file, parentId: root.entryId }]
+    })));
 
   const mediaPixels = async (canvas: Locator) => page.evaluate(async (png) => {
     const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
@@ -1002,11 +1004,34 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
 
   await page.goto('/files/');
   await page.getByRole('button', { name: 'Grid view', exact: true }).click();
+  const grid = page.getByRole('list', { name: 'Files and folders' });
+  const entries = grid.getByRole('listitem');
+  await expect(entries).toHaveCount(4);
   for (const { entry } of [picture, movie]) {
-    const tile = page.getByRole('button', { name: entry.name, exact: true });
-    await expect(tile.locator('img')).toHaveJSProperty('naturalWidth', 32, { timeout: 10_000 });
-    expect(await tile.locator('img').boundingBox()).toEqual(await tile.boundingBox());
-    await expect(tile.locator('.entry-title-line')).toHaveCSS('position', 'absolute');
+    const thumbnail = grid.getByRole('button', { name: entry.name, exact: true }).locator('img');
+    await expect(thumbnail).toHaveJSProperty('naturalWidth', 32, { timeout: 10_000 });
+    await expect(thumbnail).toHaveCSS('object-fit', 'cover');
+  }
+  const cards = [];
+  for (const item of await entries.all()) {
+    const card = await item.boundingBox();
+    const label = await item.locator('.entry-title').boundingBox();
+    if (!card || !label) throw new Error('Expected a visible card and filename.');
+    const thumbnail = item.locator('img');
+    if (await thumbnail.count()) {
+      const image = await thumbnail.boundingBox();
+      expect(image).toEqual({ x: card.x + 1, y: card.y + 1, width: card.width - 2, height: card.height - 2 });
+      expect(label.y).toBeGreaterThan(card.y + card.height / 2);
+      expect(label.y + label.height).toBeLessThan(card.y + card.height - 1);
+    }
+    cards.push({ ...card, labelBottom: label.y + label.height });
+  }
+  cards.sort((left, right) => left.x - right.x);
+  for (let index = 1; index < cards.length; index++) {
+    const previous = cards[index - 1];
+    const current = cards[index];
+    expect(current.labelBottom).toBe(previous.labelBottom);
+    expect(current.x - previous.x - previous.width).toBeCloseTo(8, 1);
   }
   const search = await openSearch(page);
   await search.getByRole('button', { name: 'File map' }).click();

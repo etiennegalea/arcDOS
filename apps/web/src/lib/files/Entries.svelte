@@ -258,15 +258,19 @@
     }
     const first = Math.max(0, Math.floor(box.top / rowHeight));
     const last = Math.min(rows - 1, Math.floor((box.top + box.height) / rowHeight));
-    const cellWidth = viewport.clientWidth / columns;
+    const windowElement = viewport.querySelector<HTMLElement>('.entry-window');
+    const firstItem = viewport.querySelector<HTMLElement>('.entry-item');
+    const padding = view === 'grid' && windowElement ? parseFloat(getComputedStyle(windowElement).paddingLeft) || 0 : 0;
+    const cellWidth = (viewport.clientWidth - 2 * padding) / columns;
+    const margin = view === 'grid' && firstItem ? parseFloat(getComputedStyle(firstItem).marginLeft) || 0 : 0;
     for (let row = first; row <= last; row++) {
       for (let column = 0; column < columns; column++) {
         const entry = entries[row * columns + column];
         if (!entry) continue;
-        const left = column * cellWidth;
-        const top = row * rowHeight;
-        if (box.left < left + cellWidth && box.left + box.width > left &&
-            box.top < top + rowHeight && box.top + box.height > top) next.add(entry.entryId);
+        const left = padding + column * cellWidth + margin;
+        const top = row * rowHeight + margin;
+        if (box.left < left + cellWidth - 2 * margin && box.left + box.width > left &&
+            box.top < top + rowHeight - 2 * margin && box.top + box.height > top) next.add(entry.entryId);
       }
     }
     onSelectionChange?.(next);
@@ -887,11 +891,14 @@
     display: grid;
     grid-template-columns: repeat(var(--entry-columns), minmax(0, 1fr));
     grid-auto-rows: var(--entry-height);
+    padding-inline: 0.2rem;
   }
 
   .grid-view .entry-item {
     position: relative;
+    margin: 0.25rem;
     border-color: var(--drive-border, #dfe7de);
+    border-radius: 0.62rem;
     background: var(--drive-surface, #fff);
   }
 
@@ -902,56 +909,58 @@
   }
 
   .grid-view .entry-name {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
+    position: relative;
+    display: block;
     width: 100%;
     height: 100%;
-    gap: 0.4rem;
-    padding: 0.45rem 0.55rem 0.7rem;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
   }
 
+  .grid-view .entry-name:focus-visible { outline-offset: -3px; }
+
   .grid-view .entry-icon {
+    box-sizing: border-box;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     width: 100%;
-    height: 5.5rem;
+    height: 100%;
     overflow: hidden;
-    border-radius: 0.35rem;
     background: var(--drive-tile, #edf2ec);
   }
 
+  .grid-view .entry-item:not(.media-tile) .entry-icon { padding-bottom: 1.65rem; }
+  .grid-view .entry-item:not(.media-tile):hover .entry-icon { background: var(--drive-control-hover, #dce9df); }
+
   .grid-view .entry-icon img {
+    display: block;
     width: 100%;
-    height: 5.5rem;
+    height: 100%;
     object-fit: cover;
   }
   .grid-view .pdf-thumbnail img { object-fit: contain; }
 
-  .grid-view .media-tile .entry-name {
-    position: relative;
-    display: block;
-    overflow: hidden;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-  }
-  .grid-view .media-tile .entry-name:focus-visible { outline-offset: -3px; }
-  .grid-view .media-tile .entry-icon, .grid-view .media-tile .entry-icon img { height: 100%; border-radius: 0; }
-  .grid-view .media-tile .entry-icon { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-  .grid-view .media-tile .entry-title-line {
+  .grid-view .entry-title-line {
     position: absolute;
     inset: auto 0 0;
-    padding: 1.15rem 0.4rem 0.35rem;
-    background: linear-gradient(transparent, rgb(5 9 13 / 86%));
+    padding: 1.3rem 0.65rem 0.6rem;
+    line-height: 1.2;
+  }
+  .grid-view .media-tile .entry-title-line {
+    background: linear-gradient(transparent, rgb(9 15 18 / 88%));
     color: #fff;
   }
   .grid-view .media-tile .entry-hidden { color: #f5d4fb; }
-  .grid-view .media-tile.marked .entry-name::after {
+  .grid-view .entry-item:is(.marked, .drop-target) .entry-name::after {
     position: absolute;
     inset: 0;
     content: '';
-    box-shadow: inset 0 0 0 3px var(--drive-accent);
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 2px var(--drive-accent);
     pointer-events: none;
   }
+
   .entry-selection {
     display: grid;
     flex: none;
@@ -966,7 +975,6 @@
   .marked .entry-selection { border-color: var(--drive-accent); background: var(--drive-selected); color: var(--drive-accent); }
   :is(.grid-view, .photo-view) .entry-selection { position: absolute; z-index: 1; inset: 0.35rem 0.35rem auto auto; }
 
-  .grid-view .entry-title { padding-inline: 0.14rem; }
   .grid-view .modified, .grid-view .size { display: none; }
   .grouped-view { bottom: 0; overflow: clip; }
   .grouped-view .entry-item { position: absolute; }
