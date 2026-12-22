@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from .image_embeddings import UnsupportedImage
 from .server import (
-    CONNECTION_LIMIT, MAX_BATCH, MAX_BODY_BYTES, MAX_IMAGE_BYTES, WorkerServer, load_token, main,
+    CONNECTION_LIMIT, DEFAULT_FACE_MODEL, MAX_BATCH, MAX_BODY_BYTES, MAX_IMAGE_BYTES, WorkerServer, load_token, main,
 )
 
 
@@ -136,7 +136,7 @@ class WorkerTest(unittest.TestCase):
             (200, {"model": "pixels:v1", "vectors": [[1.0, 0.0]]}),
         )
 
-    def test_face_endpoint_is_opt_in_authenticated_and_bounded(self):
+    def test_face_endpoint_requires_loaded_models_and_is_authenticated_and_bounded(self):
         class FakeFaces:
             dimensions = 128
 
@@ -163,6 +163,37 @@ class WorkerTest(unittest.TestCase):
 
 
 class WorkerStartupTest(unittest.TestCase):
+    def test_face_matching_defaults_on_and_can_be_explicitly_disabled(self):
+        for enabled in (None, "true", "false"):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                env = {
+                    "ARCDOS_AI_TOKEN": TOKEN,
+                    "ARCDOS_AI_MODEL": MODEL,
+                    "ARCDOS_AI_MODEL_PATH": str(root / "onnx/model.onnx"),
+                    "ARCDOS_AI_TOKENIZER_PATH": str(root / "tokenizer.json"),
+                }
+                if enabled is not None:
+                    env["ARCDOS_AI_FACE_MATCHING"] = enabled
+                with (
+                    patch.dict(os.environ, env, clear=True),
+                    patch("worker.server.OnnxEmbedder", return_value=FakeEmbedder()) as text,
+                    patch("worker.server.FaceEmbedder") as faces,
+                    patch("worker.server.WorkerServer") as server,
+                    patch("worker.server.signal.signal"),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    main()
+                if enabled == "false":
+                    faces.assert_not_called()
+                    expected = None
+                else:
+                    faces.assert_called_once_with(root / "faces", 2)
+                    expected = (DEFAULT_FACE_MODEL, faces.return_value)
+                server.assert_called_once_with(
+                    ("127.0.0.1", 8081), TOKEN, MODEL, text.return_value, None, expected,
+                )
+
     def test_bad_face_artifact_leaves_text_and_image_models_available(self):
         for detector, recognizer, bad_model in (
             (None, None, "face_detection_yunet_2023mar.onnx"),
@@ -186,7 +217,6 @@ class WorkerStartupTest(unittest.TestCase):
                     "ARCDOS_AI_IMAGE_SEARCH": "true",
                     "ARCDOS_AI_IMAGE_MODEL": "pixels:v1",
                     "ARCDOS_AI_IMAGE_MODEL_DIR": temporary,
-                    "ARCDOS_AI_FACE_MATCHING": "true",
                     "ARCDOS_AI_FACE_MODEL": "faces:v1",
                     "ARCDOS_AI_FACE_MODEL_DIR": temporary,
                 }

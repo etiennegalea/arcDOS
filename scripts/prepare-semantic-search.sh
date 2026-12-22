@@ -64,7 +64,7 @@ if [[ ${ARCDOS_AI_IMAGE_SEARCH:-false} == true ]]; then
   prepare_artifact tokenizer.json f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd
 fi
 
-if [[ ${ARCDOS_AI_FACE_MATCHING:-false} == true ]]; then
+if [[ ${ARCDOS_AI_FACE_MATCHING:-true} == true ]]; then
   model_dir=$model_root/faces
   zoo=https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models
   install -d -o 10001 -g 10001 -m 0750 -- "$model_dir"

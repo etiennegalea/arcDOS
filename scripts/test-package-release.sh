@@ -302,6 +302,21 @@ class ReleaseBundleTests(unittest.TestCase):
                         self.assertNotIn("/workspaces/secure", mounts)
                     if name == "ai-worker":
                         self.assertEqual(mounts["/models"]["source"], "/srv/synthetic/custom-models")
+                        self.assertEqual(service["environment"]["ARCDOS_AI_FACE_MATCHING"], "true")
+
+    def test_face_matching_can_be_explicitly_disabled_in_release_compose(self):
+        output, _ = self.package()
+        bundle = self.unpack(output)
+        (bundle / ".env").write_bytes((bundle / ".env.example").read_bytes())
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", ".env", "-f", "deploy/compose.tunnel.yml",
+             "-f", "deploy/compose.ai.yml", "config", "--format", "json"],
+            cwd=bundle, env=dict(self.environment, ARCDOS_AI_FACE_MATCHING="false"),
+            text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        worker = json.loads(result.stdout)["services"]["ai-worker"]
+        self.assertEqual(worker["environment"]["ARCDOS_AI_FACE_MATCHING"], "false")
 
 
 unittest.main(argv=[sys.argv[0]], verbosity=2)

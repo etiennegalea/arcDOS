@@ -173,6 +173,8 @@ ARCDOS_DATA_PATH=/srv/arcdos/data
 # Optional workers. Keep token and models outside the shared file tree.
 ARCDOS_AI_TOKEN_PATH=/etc/arcdos/ai-token
 ARCDOS_AI_MODEL_DIR=/srv/arcdos/models/minilm
+# Human face recognition defaults on with the AI worker. Set false to opt out.
+# ARCDOS_AI_FACE_MATCHING=false
 # Optional vault and local drive overlay. Create the private configuration and hash first.
 ARCDOS_WORKSPACES_CONFIG_PATH=/etc/arcdos/workspaces.json
 ARCDOS_WORKSPACE_PASSWORD_HASH_PATH=/etc/arcdos/workspace-password.hash
@@ -220,7 +222,8 @@ together on a Linux filesystem. See [backups](docs/deployment/backup-restore.md)
 
 ## Optional search workers
 
-For semantic search, prepare the pinned model and private worker credential:
+For semantic search and default human face recognition, prepare the pinned models
+and private worker credential:
 
 ```sh
 sudo bash scripts/prepare-semantic-search.sh

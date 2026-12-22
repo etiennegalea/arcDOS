@@ -23,6 +23,7 @@ MAX_IMAGE_BYTES = 16 * 1024 * 1024
 MAX_BATCH = 16
 CONNECTION_LIMIT = 4
 SOCKET_TIMEOUT = 5
+DEFAULT_FACE_MODEL = "yunet-sface@48b10fa505aeb51fbd127fc60a5c660040e823b7:cpu-v1"
 
 
 class Embedder(Protocol):
@@ -312,16 +313,17 @@ def main():
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", image_model):
             raise ValueError("invalid image model identity")
         image = (image_model, ClipEmbedder(Path(os.environ["ARCDOS_AI_IMAGE_MODEL_DIR"]), threads))
-    if os.environ.get("ARCDOS_AI_FACE_MATCHING", "false") == "true":
-        face_model = os.environ["ARCDOS_AI_FACE_MODEL"]
+    if os.environ.get("ARCDOS_AI_FACE_MATCHING", "true") == "true":
+        face_model = os.environ.get("ARCDOS_AI_FACE_MODEL", DEFAULT_FACE_MODEL)
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", face_model):
             raise ValueError("invalid face model identity")
         try:
-            faces = (face_model, FaceEmbedder(Path(os.environ["ARCDOS_AI_FACE_MODEL_DIR"]), threads))
+            face_path = Path(os.environ.get("ARCDOS_AI_FACE_MODEL_DIR", model_path.parent.parent / "faces"))
+            faces = (face_model, FaceEmbedder(face_path, threads))
         except FaceModelError as error:
             print(
                 f"Face matching unavailable: {error}. On the Docker host, run "
-                "scripts/prepare-semantic-search.sh with ARCDOS_AI_FACE_MATCHING=true, "
+                "scripts/prepare-semantic-search.sh, "
                 "check the model mount and permissions, then restart ai-worker.",
                 file=sys.stderr, flush=True,
             )

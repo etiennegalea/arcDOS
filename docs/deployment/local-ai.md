@@ -10,7 +10,7 @@ Run deployment commands from the repository root and keep the server settings in
 
 Prepare the pinned model and tokenizer with `curl` available in the VM:
 
-From the updated repository root, the preparation helper downloads and checks the pinned artifacts, sets permissions for UID 10001, and creates the worker credential without overwriting an existing one:
+From the updated repository root, the preparation helper downloads and checks the pinned text and face model artifacts, sets permissions for UID 10001, and creates the worker credential without overwriting an existing one:
 
 ```sh
 sudo bash scripts/prepare-semantic-search.sh
@@ -81,13 +81,17 @@ The private image vectors live in `/data/state/image-semantic.db` and its WAL. S
 
 ### Enable local face matching
 
-Prepare the pinned YuNet detector and SFace encoder on the Docker host. Then set `ARCDOS_AI_FACE_MATCHING=true` in the Compose environment and follow the existing Compose deployment instructions.
+Human face matching is enabled by default with the AI worker. The standard preparation helper includes the pinned YuNet detector and SFace encoder:
 
 ```sh
-sudo env ARCDOS_AI_FACE_MATCHING=true bash scripts/prepare-semantic-search.sh
+sudo bash scripts/prepare-semantic-search.sh
 ```
 
 Run the helper with the same `ARCDOS_AI_MODEL_DIR` and `ARCDOS_AI_TOKEN_PATH` values as Compose if you use custom paths. Compose mounts the model directory at `/models`. The helper creates `faces/` under that directory, verifies both ONNX files, and sets permissions for the worker's UID 10001.
+
+For an existing deployment, run the helper once to prepare the face models, remove any `ARCDOS_AI_FACE_MATCHING=false` override from `.env` (or set it to `true`), and repeat the [Compose startup command](#start-the-worker-with-compose) to rebuild and recreate the worker. A restart alone does not apply changed environment settings. Release bundles use their existing image-only upgrade command instead of building from source.
+
+To opt out, set `ARCDOS_AI_FACE_MATCHING=false` in `.env` and recreate the worker. Pass `sudo env ARCDOS_AI_FACE_MATCHING=false bash scripts/prepare-semantic-search.sh` when preparing a deployment that should omit face artifacts; the helper does not read `.env` automatically.
 
 The optional worker processes visible raster photos in configured workspaces that use the AI overlay. Vault-hidden photos are skipped for new scans. Initial indexing runs in the background and can take time on a large library. Use **Refresh photos** in the Photos view to pick up completed scans.
 
@@ -97,7 +101,7 @@ The pilot compares cosine scores with up to 4,096 current group representatives.
 
 #### Recover from a face model startup error
 
-If the worker logs `Face matching unavailable` or OpenCV reports `Can't read ONNX file: /models/faces/...`, rerun the face model preparation command above on the Docker host. It checks existing files, replaces missing or invalid artifacts, and repairs permissions. A `.env` setting enables face matching in Compose. Pass the flag in the helper command as shown so it prepares the optional face artifacts too.
+If the worker logs `Face matching unavailable` or OpenCV reports `Can't read ONNX file: /models/faces/...`, rerun the preparation command above on the Docker host. It checks existing files, replaces missing or invalid artifacts, and repairs permissions. Face artifacts are included by default.
 
 Once preparation succeeds, restart just the worker using the same Compose files and environment as the running stack.
 

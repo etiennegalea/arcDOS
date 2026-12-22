@@ -275,3 +275,11 @@ Use the existing staged publication and rubbish-bin recovery flow for revision-c
 Use a bounded IndexedDB cache for visible files and key each record by workspace, opaque file ID, and revision. Recheck access and revision before reusing a stored thumbnail. Cache vaulted thumbnails in memory, and clear the browser cache on sign-out and known vault visibility changes.
 
 Generate raster previews on demand from the authorized source. Browser decoders generate video and AVIF frames and PDF first pages. Remove the thumbnail upload route and drop the previous cache table during the catalog migration.
+
+## ADR 035 · Enable face recognition by default with the AI worker
+
+**Status** Accepted. Updates the opt-in default in ADR 029.
+
+Default human face matching to enabled in the AI Compose overlay and worker startup, and include the existing pinned YuNet and SFace artifacts in standard model preparation. Keep an explicit `ARCDOS_AI_FACE_MATCHING=false` opt-out. Existing visible pictures and supported uploads use the existing bounded background scanner without depending on the gallery or details tab being open.
+
+The AI overlay remains a deployment choice. File operations remain independent of inference, hidden photos retain their existing exclusion from new worker requests, and missing face artifacts continue to leave text and image inference available. Upgrades must prepare the face models and recreate the worker; deployments that explicitly disabled matching keep that override. [Deployment](../deployment/local-ai.md#enable-local-face-matching)
