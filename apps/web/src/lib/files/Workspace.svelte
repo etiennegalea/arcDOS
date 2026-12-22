@@ -13,6 +13,7 @@
   import EntryMenu, { type CanvasMenuTarget, type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
   import IndexingStatus from './IndexingStatus.svelte';
+  import LoadingSpinner from './LoadingSpinner.svelte';
   import MobileOptions from './MobileOptions.svelte';
   import PaneResize from './PaneResize.svelte';
   import { photoDays, type PhotoEntry } from './photo-layout';
@@ -1144,13 +1145,13 @@
         {#snippet canvas()}
         <div class="drive-entries">
           {#if !photos && drive.loading && !listing.length}
-            <div class="drive-placeholder" role="status">Loading files…</div>
+            <div class="drive-placeholder"><LoadingSpinner label="Loading files" /></div>
           {:else}
             <Entries {entries} view={layout} {selected} {favorites} photoDays={photos ? galleryDays : undefined}
               canSelectDays={photos?.canSelectDays} listLabel={photos ? 'Photos' : undefined}
               resetKey={`${section}/${drive.location.folderId}/${viewSort}/${filter}/${photos?.key ?? ''}`}
-              readOnly={!writable} hasMore={!photos && !!drive.next && !drive.moreError} loadingMore={!photos && drive.loadingMore}
-              autoLoad={!filter.trim()} onLoadMore={() => drive.loadMore()}
+              readOnly={!writable} hasMore={!photos && !drive.loading && !!drive.next && !drive.moreError} loadingMore={!photos && drive.loadingMore}
+              onLoadMore={() => drive.loadMore()}
               onOpen={openCanvasEntry} onInspect={scheduleInspection} openWithOneClick={openWithOneClick ?? Boolean(photos)}
               selectionMode={compact && mobileSelecting}
               onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}

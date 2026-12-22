@@ -21,6 +21,7 @@
   import { fileError, rpcOptions, type FileClient } from './client';
   import { searchableFileTypes } from './file-types';
   import Icon from './Icon.svelte';
+  import LoadingSpinner from './LoadingSpinner.svelte';
   import MobileOptions from './MobileOptions.svelte';
   import { photoDate, type PhotoEntry } from './photo-layout';
   import Preview from './Preview.svelte';
@@ -374,7 +375,11 @@
 {#snippet footer(selected: number)}
   <div class="drive-footer-details photo-footer">
     {#if searchError}<span role="status">Content search is unavailable. Showing metadata matches.</span>{/if}
-    <span role="status">{pending ? 'Discovering photos…' : searching ? 'Searching photos…' : `${filtered.length.toLocaleString()} ${mediaCount}${filtered.length === 1 ? '' : 's'}${selected ? ` (${selected} selected)` : ''}`}</span>
+    {#if pending || searching}
+      <LoadingSpinner label={pending ? 'Discovering photos' : 'Searching photos'} />
+    {:else}
+      <span role="status">{filtered.length.toLocaleString()} {mediaCount}{filtered.length === 1 ? '' : 's'}{selected ? ` (${selected} selected)` : ''}</span>
+    {/if}
   </div>
 {/snippet}
 
@@ -451,7 +456,7 @@
   select, textarea, .photo-actions button, .gallery-error button { background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; padding: .42rem .5rem; }
   select { width: 100%; }
   .photo-match { width: 2.5rem; height: 2.5rem; border-radius: .48rem; }
-  .photo-footer { display: grid; text-align: right; gap: .15rem; }
+  .photo-footer { display: grid; justify-items: end; text-align: right; gap: .15rem; }
   .gallery-error { color: var(--drive-text); font-size: .85rem; }
   .photo-details { display: grid; gap: .35rem; padding: .45rem 1rem; color: var(--drive-muted); font-size: .83rem; }
   .photo-details p { margin: 0; overflow-wrap: anywhere; }

@@ -5,6 +5,7 @@
   import type { CanvasMenuTarget, EntryMenuTarget } from './EntryMenu.svelte';
   import { searchableFileTypes } from './file-types';
   import Icon from './Icon.svelte';
+  import LoadingSpinner from './LoadingSpinner.svelte';
   import GifTile from './GifTile.svelte';
   import VideoHoverPreview from './VideoHoverPreview.svelte';
   import type { ContentLoader } from './preview';
@@ -35,7 +36,6 @@
     resetKey: string;
     listLabel?: string;
     readOnly?: boolean;
-    autoLoad?: boolean;
     photoDays?: readonly PhotoDay[];
     canSelectDays?: boolean;
     orderedThumbnails?: boolean;
@@ -48,7 +48,7 @@
   let {
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
-    readOnly = false, autoLoad = true, loadThumbnail, loadContent, gifPlayback = 'off', videoHoverPreview = false, openWithOneClick = false,
+    readOnly = false, loadThumbnail, loadContent, gifPlayback = 'off', videoHoverPreview = false, openWithOneClick = false,
     onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
     listLabel = 'Files and folders', photoDays, canSelectDays = false, orderedThumbnails = true, selectionMode = false
   }: Props = $props();
@@ -76,7 +76,6 @@
   let dropId = $state<string | null>(null);
   let hoveredVideo = $state<string>();
   let draggedIds: string[] = [];
-  let autoRequestedLength = -1;
   type Rectangle = { left: number; top: number; width: number; height: number };
   let marquee = $state<Rectangle | null>(null);
   let gesture: { pointerId: number; x: number; y: number; clientX: number; clientY: number;
@@ -160,7 +159,6 @@
     scrollTop = 0;
     dropId = null;
     hoveredVideo = undefined;
-    autoRequestedLength = -1;
     stopSelection();
     return stopSelection;
   });
@@ -171,19 +169,11 @@
 
   $effect(() => {
     if (
-      !autoLoad || !hasMore || loadingMore || !entries.length || !viewportHeight ||
-      scrollTop + viewportHeight < totalHeight - 2 * rowHeight ||
-      autoRequestedLength === entries.length
+      !hasMore || loadingMore || !viewportHeight ||
+      scrollTop + viewportHeight < totalHeight - 2 * rowHeight
     ) return;
-    // Keep the explicit button available if a page fails or the active filter adds no rows.
-    autoRequestedLength = entries.length;
     untrack(onLoadMore);
   });
-
-  function loadNextPage() {
-    autoRequestedLength = entries.length;
-    onLoadMore();
-  }
 
   function entryIcon(entry: Entry): string {
     if (entry.kind === EntryKind.DIRECTORY) return 'folder';
@@ -628,7 +618,7 @@
   >
     <div class="entry-space" style:height={`${totalHeight}px`}>
       {#if mosaic && entries.length && viewportWidth && !rows}
-        <p class="thumbnail-status" role="status">Loading thumbnails…</p>
+        <div class="thumbnail-status"><LoadingSpinner label="Loading thumbnails" /></div>
       {/if}
       {#if marquee}
         <div class="selection-rectangle" aria-hidden="true" style:left={`${marquee.left}px`}
@@ -764,11 +754,9 @@
   {/if}
   </div>
 
-  {#if hasMore || loadingMore}
+  {#if loadingMore}
     <div class="entry-pagination">
-      <button type="button" disabled={loadingMore} onclick={loadNextPage}>
-        {loadingMore ? 'Loading…' : 'Load more'}
-      </button>
+      <LoadingSpinner label="Loading more files" />
     </div>
   {/if}
 </div>
@@ -861,7 +849,7 @@
   .entry-item.marked { background: var(--drive-selected, #e8f2eb); }
   .entry-item.drop-target { border-color: var(--drive-accent, #3b6e52); background: var(--drive-selected, #e8f2eb); }
 
-  .entry-item button, .entry-pagination button {
+  .entry-item button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -874,7 +862,7 @@
     cursor: pointer;
   }
 
-  .entry-item button:focus-visible, .entry-pagination button:focus-visible {
+  .entry-item button:focus-visible {
     outline: 2px solid var(--drive-accent, #3b6e52);
     outline-offset: 2px;
   }
@@ -1093,16 +1081,6 @@
     padding: 0.45rem;
     border-top: 1px solid var(--drive-border, #dfe7de);
   }
-
-  .entry-pagination button {
-    min-height: 1.95rem;
-    padding: 0.2rem 0.85rem;
-    border-color: var(--drive-border, #dfe7de);
-    background: var(--drive-surface, #fff);
-  }
-
-  .entry-pagination button:hover:enabled { background: var(--drive-hover, #f1f5ef); }
-  .entry-pagination button:disabled { cursor: default; opacity: 0.6; }
 
   @container (max-width: 38rem) {
     .entry-header, .list-view .entry-item {

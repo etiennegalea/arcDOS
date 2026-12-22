@@ -76,6 +76,47 @@ async function setPhotoFilter(page: Page, name: string, value: string) {
   await page.getByRole('button', { name: 'Close photo filters', exact: true }).click();
 }
 
+test('shows spinners and automatically loads pages through an empty folder filter', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const firstPage = Promise.withResolvers<void>();
+  const secondPage = Promise.withResolvers<void>();
+  await page.route('**/arcdos.files.v1.FileService/ListEntries', async (route) => {
+    const request = fromBinary(ListEntriesRequestSchema, route.request().postDataBuffer()!);
+    if (!request.pageToken) {
+      await firstPage.promise;
+      return route.fulfill(wire(ListEntriesResponseSchema, {
+        entries: Array.from({ length: 60 }, (_, index) => ({ ...file, entryId: `note-${index}`, name: `note-${index}.txt` })),
+        nextPageToken: 'second'
+      }));
+    }
+    if (request.pageToken === 'second') {
+      await secondPage.promise;
+      return route.fulfill(wire(ListEntriesResponseSchema, { entries: [file], nextPageToken: 'third' }));
+    }
+    return route.fulfill(wire(ListEntriesResponseSchema, {
+      entries: [{ ...file, entryId: 'target', name: 'target.txt' }]
+    }));
+  });
+
+  try {
+    await page.goto('/files/');
+    await expect(page.getByRole('status', { name: 'Loading files', exact: true })).toBeVisible();
+    firstPage.resolve();
+    await expect(page.getByRole('button', { name: 'note-0.txt', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Load more', exact: true })).toHaveCount(0);
+    await page.getByRole('searchbox', { name: 'Filter files' }).fill('target');
+    const spinner = page.getByRole('status', { name: 'Loading more files', exact: true });
+    await expect(spinner).toBeVisible();
+    secondPage.resolve();
+    await expect(page.getByRole('button', { name: 'target.txt', exact: true })).toBeVisible();
+    await expect(spinner).toHaveCount(0);
+  } finally {
+    firstPage.resolve();
+    secondPage.resolve();
+  }
+});
+
 test('browses photos across folders, combines filters, and corrects people labels', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
@@ -253,7 +294,7 @@ test('remembers parallel thumbnail loading and displays a row once its thumbnail
     const firstTile = gallery.getByRole('button', { name: first.name, exact: true });
     const laterTile = gallery.getByRole('button', { name: later.name, exact: true });
     await laterImage.promise;
-    await expect(gallery.getByText('Loading thumbnails…')).toBeVisible();
+    await expect(gallery.getByRole('status', { name: 'Loading thumbnails' })).toBeVisible();
     await expect(firstTile).toHaveCount(0);
     await expect(laterTile).toHaveCount(0);
     firstImage.resolve();
