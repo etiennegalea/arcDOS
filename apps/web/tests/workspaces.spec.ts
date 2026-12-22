@@ -2,7 +2,8 @@ import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape }
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { CheckResponseSchema } from '../src/lib/gen/arcdos/account/v1/health_pb';
 import {
-  EntryKind, GetEntryRequestSchema, GetEntryResponseSchema, ListEntriesRequestSchema, ListEntriesResponseSchema,
+  ChangeVaultPasswordRequestSchema, ChangeVaultPasswordResponseSchema, EntryKind,
+  GetEntryRequestSchema, GetEntryResponseSchema, ListEntriesRequestSchema, ListEntriesResponseSchema,
   ListChangesResponseSchema, ListWorkspacesResponseSchema, SetEntriesHiddenRequestSchema, SetEntriesHiddenResponseSchema,
   UnlockWorkspaceRequestSchema, UnlockWorkspaceResponseSchema, LockWorkspaceResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
@@ -136,6 +137,26 @@ async function unlock(page: Page) {
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'true');
 }
+
+test('accepts eight lowercase letters as a new vault password', async ({ page }) => {
+  await fixture(page);
+  const replacement = 'testnext';
+  await page.route('**/arcdos.files.v1.WorkspaceService/ChangeVaultPassword', route => {
+    const request = fromBinary(ChangeVaultPasswordRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
+    expect(request.currentPassword).toBe(password);
+    expect(request.newPassword).toBe(replacement);
+    return route.fulfill(wire(ChangeVaultPasswordResponseSchema));
+  });
+  await page.goto('/files/');
+  await expect(vaultButton(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await settings.getByLabel('Current password', { exact: true }).fill(password);
+  await settings.getByLabel('New password', { exact: true }).fill(replacement);
+  await settings.getByLabel('Repeat new password', { exact: true }).fill(replacement);
+  await settings.getByRole('button', { name: 'Change vault password' }).click();
+  await expect(settings.getByRole('status')).toHaveText('Vault password changed.');
+});
 
 test('reveals hidden files in the same drive and clears previews and favorites when locked', async ({ page }) => {
   const state = await fixture(page);

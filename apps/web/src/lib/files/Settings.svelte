@@ -101,15 +101,15 @@
   {#if vaultEnabled}
     <form onsubmit={savePassword}>
       <h3>Vault password</h3>
-      <p>Changing the password locks the vault on every device.</p>
+      <p>Use at least 8 characters. Changing the password locks the vault on every device.</p>
       <label>Current password
         <input type="password" bind:value={current} autocomplete="current-password" maxlength="256" required disabled={busy} />
       </label>
       <label>New password
-        <input type="password" bind:value={replacement} autocomplete="new-password" minlength="12" maxlength="256" required disabled={busy} />
+        <input type="password" bind:value={replacement} autocomplete="new-password" minlength="8" maxlength="256" required disabled={busy} />
       </label>
       <label>Repeat new password
-        <input type="password" bind:value={confirm} autocomplete="new-password" minlength="12" maxlength="256" required disabled={busy} />
+        <input type="password" bind:value={confirm} autocomplete="new-password" minlength="8" maxlength="256" required disabled={busy} />
       </label>
       {#if error}<p class="drive-gate-error" role="alert">{error}</p>{/if}
       {#if saved}<p role="status">Vault password changed.</p>{/if}

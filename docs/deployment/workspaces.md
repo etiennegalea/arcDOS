@@ -24,7 +24,7 @@ server_image="ghcr.io/etiennegalea/arcdos/server:$(cat VERSION)"
 sudo docker pull "$server_image"
 ```
 
-Choose a strong, unique password of at least 12 characters. Generate its Argon2id hash through standard input so the password is absent from process arguments and shell history. Run in Bash:
+Choose a vault password of at least 8 characters. Letters alone are accepted. Generate its Argon2id hash through standard input to keep the password out of process arguments and shell history. Run the following commands in Bash.
 
 ```sh
 sudo install -o 10001 -g 10001 -m 0600 /dev/null /etc/arcdos/workspace-password.hash

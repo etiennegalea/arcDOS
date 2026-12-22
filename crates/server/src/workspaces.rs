@@ -320,11 +320,7 @@ impl Gate {
         current: String,
         replacement: String,
     ) -> Result<(), ConnectError> {
-        if !(12..=256).contains(&replacement.len()) {
-            return Err(ConnectError::invalid_argument(
-                "Use a vault password between 12 and 256 UTF-8 bytes",
-            ));
-        }
+        validate_password(&replacement).map_err(ConnectError::invalid_argument)?;
         let permit = self.verify_password(current).await?;
         let gate = self.clone();
         tokio::task::spawn_blocking(move || {
@@ -540,15 +536,20 @@ fn argon() -> Argon2<'static> {
     )
 }
 
-pub(super) fn hash_password(password: &str) -> io::Result<String> {
-    if password.chars().count() < 12
+fn validate_password(password: &str) -> Result<(), &'static str> {
+    if password.chars().count() < 8
         || password.len() > 256
         || password.chars().any(char::is_control)
     {
-        return Err(invalid(
-            "password must contain at least 12 characters, at most 256 UTF-8 bytes, and no control characters",
-        ));
+        return Err(
+            "password must contain at least 8 characters, at most 256 UTF-8 bytes, and no control characters",
+        );
     }
+    Ok(())
+}
+
+pub(super) fn hash_password(password: &str) -> io::Result<String> {
+    validate_password(password).map_err(invalid)?;
     let mut random = Vec::from(Uuid::new_v4().as_bytes().as_slice());
     random.extend_from_slice(Uuid::new_v4().as_bytes());
     let salt = SaltString::encode_b64(&random).map_err(|_| invalid("could not generate salt"))?;

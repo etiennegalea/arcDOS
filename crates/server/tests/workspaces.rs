@@ -461,7 +461,7 @@ fn rejects_overlapping_roots_and_weak_or_unbounded_passwords() {
         arcdos_server::app_without_auth_with_workspaces(&root.path().join("web"), &public, config)
             .is_err()
     );
-    assert!(arcdos_server::hash_workspace_password("short").is_err());
+    assert!(arcdos_server::hash_workspace_password("abcdefg").is_err());
     assert!(arcdos_server::hash_workspace_password("🦀🦀🦀").is_err());
     assert!(arcdos_server::hash_workspace_password(&"x".repeat(257)).is_err());
     assert!(arcdos_server::hash_workspace_password("password\nwith newline").is_err());
@@ -511,8 +511,8 @@ async fn vaulted_text_edits_and_password_rotation_keep_private_data_confined() {
     fs::create_dir_all(drive.join("files")).unwrap();
     fs::write(drive.join("files/hidden.txt"), b"old text").unwrap();
     let hash = root.path().join("password.hash");
-    let initial = "synthetic-initial-vault-password";
-    let changed = "synthetic-rotated-vault-password";
+    let initial = "testseed";
+    let changed = "testnext";
     fs::write(
         &hash,
         arcdos_server::hash_workspace_password(initial).unwrap(),
@@ -599,6 +599,19 @@ async fn vaulted_text_edits_and_password_rotation_keep_private_data_confined() {
     );
 
     let rotate = format!("{WORKSPACES}/ChangeVaultPassword");
+    for too_short in ["abcdefg", "ééééééé"] {
+        assert_eq!(
+            rpc_request(
+                &app,
+                &rotate,
+                json!({"currentPassword":initial,"newPassword":too_short}),
+                credential,
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
     let response = rpc_request(
         &app,
         &rotate,
