@@ -14,7 +14,8 @@ use super::{
     ai_client::{AiClient, FACE_DIMENSIONS, FaceEmbedding},
     catalog::{Action, VISIBLE_ENTRY, record_change},
     index::{Job, normalized_photo_people},
-    semantic::{ImageRead, read_image},
+    processing::FACES_ALLOWED,
+    semantic::{ImageRead, read_bounded_file},
     store::{Store, parse_id},
 };
 
@@ -23,6 +24,17 @@ const MIN_FACE_MARGIN: f32 = 0.08;
 const MAX_GROUP_PROTOTYPES: i64 = 4096;
 const MAX_SAVED_FACES: usize = 32;
 const MODEL_POLL: Duration = Duration::from_secs(30);
+
+pub(super) const EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "avif", "pdf", "docx", "xlsx",
+    "pptx", "odt", "ods", "odp", "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "mpeg", "mpg",
+    "ts",
+];
+
+pub(super) fn supports_file(name: &str, kind: arcdos_filesystem::Kind) -> bool {
+    kind == arcdos_filesystem::Kind::File
+        && EXTENSIONS.contains(&super::index::file_extension(name, kind).as_str())
+}
 
 pub(super) const SCHEMA: &str = r"
 BEGIN IMMEDIATE;
@@ -95,11 +107,12 @@ async fn scan(
     worker: &AiClient,
     model: &str,
 ) -> Result<()> {
+    let scan_model = format!("{model}:scan-v1:{}", worker.face_max_file_bytes());
     let deadline = Instant::now() + MODEL_POLL;
     let mut after = String::new();
     while Instant::now() < deadline {
         let resume = after.clone();
-        let model_key = model.to_owned();
+        let model_key = scan_model.clone();
         let guard = store.clone().lock_owned().await;
         let job = spawn_blocking(move || guard.next_face_job(&resume, &model_key))
             .await
@@ -111,8 +124,9 @@ async fn scan(
         };
         after.clone_from(&job.id);
         let source = root.clone();
+        let limit = worker.face_max_file_bytes() - 1;
         let (job, image) = spawn_blocking(move || {
-            let image = read_image(&source, &job.id, &job.path, &job.revision)?;
+            let image = read_bounded_file(&source, &job.id, &job.path, &job.revision, limit)?;
             Ok::<_, std::io::Error>((job, image))
         })
         .await
@@ -131,7 +145,9 @@ async fn scan(
                 if !visible {
                     continue;
                 }
-                match worker.embed_faces(bytes, model).await {
+                let extension =
+                    super::index::file_extension(&job.path, arcdos_filesystem::Kind::File);
+                match worker.embed_faces(bytes, model, &extension).await {
                     Ok(faces) => (Some(digest), faces, job),
                     Err(error) => {
                         // Advance the cursor so a failing image cannot starve the rest of the library.
@@ -142,7 +158,7 @@ async fn scan(
                 }
             }
         };
-        let model_key = model.to_owned();
+        let model_key = scan_model.clone();
         let guard = store.clone().lock_owned().await;
         spawn_blocking(move || guard.save_face_scan(&job, &model_key, digest.as_ref(), detections))
             .await
@@ -157,22 +173,24 @@ pub(super) fn next_job(conn: &Connection, after: &str, model: &str) -> Result<Op
         "SELECT e.id, e.path, s.revision
          FROM entries e JOIN search_state s ON s.entry_id=e.id
          LEFT JOIN face_scans scan ON scan.entry_id=e.id
-         WHERE e.area=0 AND e.id>?1 AND e.path=s.indexed_path
-           AND s.indexed_revision=s.revision AND s.entry_kind=1
-           AND s.extension IN ('jpg','jpeg','png','webp','gif','bmp','tif','tiff','avif')
+         WHERE e.area=0 AND e.id>?1 AND s.entry_kind=1
+           AND s.extension IN (SELECT value FROM json_each(?3))
            AND (scan.entry_id IS NULL OR scan.revision<>s.revision OR scan.model<>?2)
-           AND ({VISIBLE_ENTRY})
+           AND ({VISIBLE_ENTRY}) AND ({FACES_ALLOWED})
          ORDER BY e.id LIMIT 1"
     );
     Ok(conn
         .prepare_cached(&sql)?
-        .query_row(params![after, model], |row| {
-            Ok(Job {
-                id: row.get(0)?,
-                path: row.get(1)?,
-                revision: row.get(2)?,
-            })
-        })
+        .query_row(
+            params![after, model, serde_json::to_string(EXTENSIONS)?],
+            |row| {
+                Ok(Job {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    revision: row.get(2)?,
+                })
+            },
+        )
         .optional()?)
 }
 
@@ -184,6 +202,8 @@ pub(super) struct Face {
     pub bounds: [f32; 4],
     pub hidden: bool,
     pub manual: bool,
+    pub thumbnail: Vec<u8>,
+    pub source_label: String,
 }
 
 pub(super) type PhotoFaces = (Vec<Face>, Vec<(String, String)>, bool);
@@ -203,17 +223,33 @@ fn face_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Face> {
         bounds: [row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?],
         hidden: row.get(7)?,
         manual: row.get(8)?,
+        thumbnail: row.get(9)?,
+        source_label: row.get(10)?,
     })
 }
 
 pub(super) fn list(conn: &Connection, id: &str, revision: &str) -> Result<Vec<Face>> {
+    list_with_thumbnails(conn, id, revision, true)
+}
+
+pub(super) fn list_metadata(conn: &Connection, id: &str, revision: &str) -> Result<Vec<Face>> {
+    list_with_thumbnails(conn, id, revision, false)
+}
+
+fn list_with_thumbnails(
+    conn: &Connection,
+    id: &str,
+    revision: &str,
+    thumbnails: bool,
+) -> Result<Vec<Face>> {
     let mut statement = conn.prepare_cached(
-        "SELECT f.id, f.group_id, g.name, f.left, f.top, f.right, f.bottom, f.hidden, f.manual
+        "SELECT f.id, f.group_id, g.name, f.left, f.top, f.right, f.bottom, f.hidden, f.manual,
+           CASE WHEN ?3 THEN f.thumbnail ELSE X'' END, f.source_label
          FROM photo_faces f JOIN face_groups g ON g.id=f.group_id
          WHERE f.entry_id=?1 AND f.revision=?2 ORDER BY f.top, f.left, f.ordinal",
     )?;
     Ok(statement
-        .query_map(params![id, revision], face_record)?
+        .query_map(params![id, revision, thumbnails], face_record)?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -364,6 +400,18 @@ pub(super) fn save(
         )
         .optional()?;
     let mut previous = Vec::new();
+    if digest.is_none() && detections.is_empty() {
+        // A lower size limit must not erase confirmed faces on unchanged content.
+        tx.execute(
+            "INSERT INTO face_scans VALUES (?1,?2,?3,NULL)
+             ON CONFLICT(entry_id) DO UPDATE SET
+               digest=CASE WHEN face_scans.revision=excluded.revision THEN face_scans.digest ELSE NULL END,
+               revision=excluded.revision, model=excluded.model",
+            params![job.id, job.revision, model],
+        )?;
+        tx.commit()?;
+        return Ok(());
+    }
     if let Some((revision, Some(old_digest))) = previous_scan
         && digest.is_some_and(|digest| digest.as_slice() == old_digest)
     {
@@ -384,6 +432,7 @@ pub(super) fn save(
         let matched = previous
             .iter()
             .enumerate()
+            .filter(|(_, face)| face.source_label == detection.source_label)
             .map(|(index, face)| (index, overlap(face.bounds, detection.bounds)))
             .filter(|(_, score)| *score >= 0.65)
             .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -411,11 +460,12 @@ pub(super) fn save(
             .flat_map(|value| value.to_le_bytes())
             .collect();
         tx.execute(
-            "INSERT INTO photo_faces (id, entry_id, revision, model, group_id, left, top, right, bottom, embedding, hidden, manual)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+            "INSERT INTO photo_faces (id, entry_id, revision, model, group_id, left, top, right, bottom, embedding, hidden, manual, thumbnail, source_label)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
              ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, model=excluded.model,
-               left=excluded.left, top=excluded.top, right=excluded.right, bottom=excluded.bottom, embedding=excluded.embedding",
-            params![id, job.id, job.revision, model, group, left, top, right, bottom, embedding, hidden, manual],
+               left=excluded.left, top=excluded.top, right=excluded.right, bottom=excluded.bottom, embedding=excluded.embedding,
+               thumbnail=excluded.thumbnail, source_label=excluded.source_label",
+            params![id, job.id, job.revision, model, group, left, top, right, bottom, embedding, hidden, manual, detection.thumbnail, detection.source_label],
         )?;
         retained.push(id);
     }
@@ -477,6 +527,7 @@ mod tests {
         FaceEmbedding {
             bounds: [left, 0.1, left + 0.2, 0.4],
             vector,
+            ..Default::default()
         }
     }
 
@@ -538,6 +589,28 @@ mod tests {
         let occupied = HashSet::new();
         assert_eq!(match_group(&[1.0, 0.0], &groups, &occupied), None);
         assert_eq!(match_group(&[0.0, 1.0], &groups, &occupied), None);
+    }
+
+    #[test]
+    fn lowering_a_size_limit_does_not_remove_existing_corrections() {
+        let catalog = Catalog::open(std::path::Path::new(":memory:")).unwrap();
+        let conn = catalog.connection();
+        let job = fixture(conn, "limit");
+        save(conn, &job, "large", Some(&[1; 32]), vec![detection(0, 0.1)]).unwrap();
+        let face = list(conn, &job.id, "r1").unwrap().pop().unwrap();
+        correct(
+            conn,
+            &job.id,
+            "r1",
+            &face.id,
+            Correction::Name("Maya".into()),
+            false,
+        )
+        .unwrap();
+        save(conn, &job, "small", None, Vec::new()).unwrap();
+        assert_eq!(list(conn, &job.id, "r1").unwrap()[0].name, "Maya");
+        save(conn, &job, "large", Some(&[1; 32]), vec![detection(0, 0.1)]).unwrap();
+        assert_eq!(list(conn, &job.id, "r1").unwrap()[0].id, face.id);
     }
 
     #[test]

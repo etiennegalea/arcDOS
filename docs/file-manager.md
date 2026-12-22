@@ -19,6 +19,8 @@ Use the magnifying glass in the toolbar to open **Search files**. Click outside 
 
 The **Semantic search** icon starts on. Turn it off to use only keyword matches for the current search. This preference lasts while the workspace is open and does not stop background indexing. The bottom-left indicator shows indexing counts where available, or an indeterminate bar during scanning, semantic updates and retry waits.
 
+Right-click a file or folder and choose **Disable indexing** or **Disable face matching** to pause either kind of automatic processing independently. Existing results and face names are kept. Folder settings apply to all descendants, including new files. A child shows when its parent disables processing; enable it on the parent first. Choose **Enable indexing** or **Enable face matching** to resume. Right-click the folder background to change the current folder, including the workspace root. File browsing and metadata discovery continue while processing is paused.
+
 | Shortcut | Action |
 | --- | --- |
 | Ctrl or Command + K | Open global search |
@@ -37,6 +39,6 @@ Select **Upload** or drop local files onto the workspace or a folder. The transf
 
 Open a regular file to preview raster images, PDFs up to 24 MiB, text and code, or browser-supported audio and video in the full-screen viewer. Use the left and right buttons to move between files. Open a UTF-8 `.txt` file up to 128 KiB to start editing immediately. Previews of `.txt` files are read-only. Other supported text formats offer **Edit text**. Saving keeps the previous version in the rubbish bin. Grid thumbnails load in display order by default. Choose **As ready (faster)** under **Thumbnail loading** in Settings to let visible thumbnails load in parallel. Your browser can reuse thumbnails across reloads. Vaulted thumbnails stay in memory while you browse.
 
-Use the **All**, **Open**, and **Vaulted** visibility filter in Photos. In **Settings**, choose Light, Dark, or System appearance, set GIF playback to Always, On hover only, or Off, and change the password of an enabled vault.
+Use the **All**, **Open**, and **Vaulted** visibility filter in Photos. Hover over a video tile in the file grid or Photos to play up to four seconds of muted video. Turn this off with **Play video previews on hover** in **Settings**. You can also choose Light, Dark, or System appearance, set GIF playback to Always, On hover only, or Off, and change the password of an enabled vault.
 
 Audio and video stream and seek with HTTP range requests when the browser supports service workers and transferable streams. This requires HTTPS or a trusted loopback origin. The worker relays requests through the open preview and stores no credentials or file bytes. In browsers without those capabilities, the preview uses a bounded in-memory copy.

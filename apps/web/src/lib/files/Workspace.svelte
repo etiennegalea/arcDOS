@@ -37,6 +37,7 @@
   const previewPreference = 'arcdos.preview-width';
   const openingPreference = 'arcdos.open-with-one-click';
   const orderedThumbnailPreference = 'arcdos.ordered-thumbnails';
+  const videoHoverPreference = 'arcdos.video-hover-preview';
   const minPreviewWidth = 224;
   const maxPreviewWidth = 640;
   const minFileListWidth = 240;
@@ -94,6 +95,7 @@
   let settingsOpen = $state(false);
   let openWithOneClick = $state<boolean>();
   let gifPlayback = $state<GifPlayback>('hover');
+  let videoHoverPreview = $state(true);
   let orderedThumbnails = $state(true);
   let mobileSelecting = $state(false);
   let remoteTransfers = $state.raw<ActiveTransfer[]>([]);
@@ -166,6 +168,8 @@
       const saved = localStorage.getItem(gifPreference);
       if (saved === 'always' || saved === 'off') gifPlayback = saved;
     } catch { /* Playback still works without browser storage. */ }
+    try { videoHoverPreview = localStorage.getItem(videoHoverPreference) !== 'false'; }
+    catch { /* The default remains active without browser storage. */ }
     try { orderedThumbnails = localStorage.getItem(orderedThumbnailPreference) !== 'false'; }
     catch { /* Ordered thumbnails still work without browser storage. */ }
     try { openWithOneClick = readOpeningPreference(localStorage.getItem(openingPreference)); }
@@ -342,6 +346,12 @@
     catch { /* The preference remains active in this tab. */ }
   }
 
+  function setVideoHoverPreview(value: boolean) {
+    videoHoverPreview = value;
+    try { localStorage.setItem(videoHoverPreference, String(value)); }
+    catch { /* The preference remains active in this tab. */ }
+  }
+
   function setOrderedThumbnails(value: boolean) {
     orderedThumbnails = value;
     try { localStorage.setItem(orderedThumbnailPreference, String(value)); }
@@ -359,6 +369,7 @@
   }
 
   function syncPreferences(event: StorageEvent) {
+    if (event.key === videoHoverPreference) videoHoverPreview = event.newValue !== 'false';
     if (event.key === orderedThumbnailPreference) orderedThumbnails = event.newValue !== 'false';
     if (event.key === openingPreference) openWithOneClick = readOpeningPreference(event.newValue);
     if (event.key === gifPreference) {
@@ -561,6 +572,7 @@
     if (action === 'preview') inspectEntry(entry);
     else if (action === 'favorite') drive.toggleFavorite(entry);
     else if (action === 'hide' || action === 'unhide') void setHidden([entry], action === 'hide');
+    else if (action === 'indexing' || action === 'face-matching') void setProcessing(entry, action);
     else if (!entry.trashed && !operationBusy) {
       pickDialog(action === 'rename' ? { kind: 'rename', entry } : { kind: 'trash', entries: [entry] });
     }
@@ -656,6 +668,21 @@
       }
     }, hidden ? 'Hidden while the vault is locked.' : 'Visible while the vault is locked.');
     if (done) preview = null;
+  }
+
+  async function setProcessing(entry: Entry, action: 'indexing' | 'face-matching') {
+    const disabled = action === 'indexing' ? !entry.indexingDisabled : !entry.faceMatchingDisabled;
+    const label = action === 'indexing' ? 'Indexing' : 'Face matching';
+    await runOperation(async (client, signal) => {
+      const updated = requireEntry((await client.files.setProcessingOptions({
+        entryId: entry.entryId, expectedRevision: entry.revision,
+        indexingDisabled: action === 'indexing' ? disabled : undefined,
+        faceMatchingDisabled: action === 'face-matching' ? disabled : undefined
+      }, rpcOptions(signal))).entry);
+      signal.throwIfAborted();
+      if (preview?.entryId === updated.entryId) preview = updated;
+      if (drive.openedFile?.entryId === updated.entryId) drive.openedFile = updated;
+    }, disabled ? `${label} paused. Existing results are kept.` : `${label} enabled.`);
   }
 
   async function submitDialog(event: SubmitEvent) {
@@ -1130,7 +1157,8 @@
               onContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
               onCanvasContext={openCanvasMenu}
               onSelect={selectEntry} onFavorite={(entry) => drive.toggleFavorite(entry)}
-              onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} loadContent={client.content} {gifPlayback} {orderedThumbnails} />
+              onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} loadContent={client.content}
+              {gifPlayback} {orderedThumbnails} {videoHoverPreview} />
           {/if}
         </div>
         {/snippet}
@@ -1173,6 +1201,7 @@
     {#if settingsOpen}
       <Settings client={drive.client} {vaultEnabled} {gifPlayback} onGifPlayback={setGifPlayback}
         {orderedThumbnails} onOrderedThumbnails={setOrderedThumbnails}
+        {videoHoverPreview} onVideoHoverPreview={setVideoHoverPreview}
         openWithOneClick={openWithOneClick ?? false} onOpenWithOneClick={setOpenWithOneClick}
         onVaultChange={() => publishVaultChange(false)} onClose={() => { settingsOpen = false; }} />
     {/if}
@@ -1190,6 +1219,7 @@
         <EntryMenu target={entryMenu} allowChanges={entryMenu.entry ? !operationBusy : writable}
           favorite={entryMenu.entry && favorites.has(entryMenu.entry.entryId)}
           directoryToHide={canHideCurrentDirectory ? drive.folder ?? undefined : undefined}
+          directoryToConfigure={section === 'files' ? drive.folder ?? undefined : undefined}
           allowVisibilityChanges={canSetHidden} onAction={runEntryAction}
           onCreate={(kind) => { if (writable) pickDialog({ kind }); }}
           onDismiss={() => { entryMenu = undefined; }} />

@@ -7079,6 +7079,14 @@ pub struct PhotoFaceView<'a> {
     pub hidden: bool,
     /// Field 9: `manual`
     pub manual: bool,
+    /// Bounded JPEG face crop, including faces from documents and video frames.
+    ///
+    /// Field 10: `thumbnail`
+    pub thumbnail: &'a [u8],
+    /// Page/image or video timestamp label. Empty for a standalone picture.
+    ///
+    /// Field 11: `source_label`
+    pub source_label: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for PhotoFaceView<'a> {
@@ -7174,6 +7182,20 @@ impl<'a> ::buffa::MessageView<'a> for PhotoFaceView<'a> {
                 )?;
                 view.manual = ::buffa::types::decode_bool(&mut cur)?;
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.thumbnail = ::buffa::types::borrow_bytes(&mut cur)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.source_label = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -7205,6 +7227,8 @@ impl<'a> ::buffa::MessageView<'a> for PhotoFaceView<'a> {
             bottom: self.bottom,
             hidden: self.hidden,
             manual: self.manual,
+            thumbnail: (self.thumbnail).to_vec(),
+            source_label: self.source_label.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -7243,6 +7267,12 @@ impl<'a> ::buffa::ViewEncode<'a> for PhotoFaceView<'a> {
         if self.manual {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if !self.thumbnail.is_empty() {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(&self.thumbnail) as u64;
+        }
+        if !self.source_label.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.source_label) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -7280,6 +7310,12 @@ impl<'a> ::buffa::ViewEncode<'a> for PhotoFaceView<'a> {
         }
         if self.manual {
             ::buffa::types::put_bool_field(9u32, self.manual, buf);
+        }
+        if !self.thumbnail.is_empty() {
+            ::buffa::types::put_shared_bytes_field(10u32, &self.thumbnail, buf);
+        }
+        if !self.source_label.is_empty() {
+            ::buffa::types::put_string_field(11u32, &self.source_label, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7337,6 +7373,16 @@ impl<'__a> ::serde::Serialize for PhotoFaceView<'__a> {
         }
         if self.manual {
             __map.serialize_entry("manual", &self.manual)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_bytes(self.thumbnail) {
+            __map
+                .serialize_entry(
+                    "thumbnail",
+                    &::buffa::json_helpers::BytesJson(self.thumbnail),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.source_label) {
+            __map.serialize_entry("sourceLabel", self.source_label)?;
         }
         __map.end()
     }
@@ -7475,6 +7521,20 @@ impl PhotoFaceOwnedView {
     #[must_use]
     pub fn manual(&self) -> bool {
         self.0.reborrow().manual
+    }
+    /// Bounded JPEG face crop, including faces from documents and video frames.
+    ///
+    /// Field 10: `thumbnail`
+    #[must_use]
+    pub fn thumbnail(&self) -> &'_ [u8] {
+        self.0.reborrow().thumbnail
+    }
+    /// Page/image or video timestamp label. Empty for a standalone picture.
+    ///
+    /// Field 11: `source_label`
+    #[must_use]
+    pub fn source_label(&self) -> &'_ str {
+        self.0.reborrow().source_label
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<PhotoFaceView<'static>>>

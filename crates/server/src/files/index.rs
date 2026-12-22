@@ -15,6 +15,7 @@ use super::{
     Error, Result, capture_date,
     catalog::{Area, Location, VISIBLE_ENTRY},
     extract_client::{self, ExtractClient, Passage},
+    processing::{self, INDEXING_ALLOWED},
     store::revision,
 };
 
@@ -30,10 +31,15 @@ pub(super) const PHOTO_EXTENSIONS: [&str; 14] = [
 
 // SQLite preserves CROSS JOIN order. Start at the ready queue so LIMIT stops
 // the ordered index scan without walking and sorting the live catalog.
-const READY_JOBS: &str = "SELECT j.entry_id, e.path, s.revision
+fn ready_jobs_sql() -> String {
+    format!(
+        "SELECT j.entry_id, e.path, s.revision
     FROM index_jobs j CROSS JOIN entries e CROSS JOIN search_state s
     WHERE j.ready_at <= ?1 AND e.area=0 AND e.id=j.entry_id AND s.entry_id=j.entry_id
-    ORDER BY j.ready_at, j.entry_id LIMIT ?2";
+      AND ({INDEXING_ALLOWED})
+    ORDER BY j.ready_at, j.entry_id LIMIT ?2"
+    )
+}
 
 pub(super) const SCHEMA_V2: &str = r"
 BEGIN IMMEDIATE;
@@ -374,7 +380,7 @@ pub(super) fn schedule_extraction(conn: &Connection) -> Result<()> {
     conn.execute(
         &format!("INSERT INTO index_jobs (entry_id)
          SELECT e.id FROM entries e JOIN search_state s ON s.entry_id=e.id
-         WHERE e.area=0 AND ({VISIBLE_ENTRY}) AND (s.extraction_version IS NULL OR s.extraction_version<>?1)
+         WHERE e.area=0 AND ({VISIBLE_ENTRY}) AND ({INDEXING_ALLOWED}) AND (s.extraction_version IS NULL OR s.extraction_version<>?1)
            AND (lower(e.path) GLOB '*.pdf' OR lower(e.path) GLOB '*.docx' OR lower(e.path) GLOB '*.xlsx')
          ON CONFLICT(entry_id) DO NOTHING"),
         [extract_client::VERSION],
@@ -420,22 +426,29 @@ pub(super) fn observe(
     if location.area != Area::Files || location.path.is_empty() {
         return Ok(false);
     }
+    let disabled = processing::state(conn, location)?.indexing_disabled;
     let current = revision(id, entry);
     let extension = file_extension(location.name(), entry.kind);
-    let previous: Option<(String, bool)> = conn
+    let previous: Option<(String, bool, bool)> = conn
         .query_row(
-            "SELECT revision, entry_kind IS NOT NULL AND extension=?2 AND size_bytes IS NOT NULL FROM search_state WHERE entry_id=?1",
-            params![id, extension],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            "SELECT revision, entry_kind IS NOT NULL AND extension=?2 AND size_bytes IS NOT NULL,
+                (indexed_revision=revision AND indexed_path=?3) IS TRUE
+                  OR EXISTS (SELECT 1 FROM index_jobs WHERE entry_id=?1)
+             FROM search_state WHERE entry_id=?1",
+            params![id, extension, location.path],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
     let same_revision = previous
         .as_ref()
-        .is_some_and(|(revision, _)| *revision == current);
-    if same_revision
+        .is_some_and(|(revision, _, _)| *revision == current);
+    if !disabled
+        && same_revision
         && previous
             .as_ref()
-            .is_some_and(|(_, metadata_current)| *metadata_current)
+            .is_some_and(|(_, metadata_current, scheduled_or_indexed)| {
+                *metadata_current && *scheduled_or_indexed
+            })
     {
         return Ok(false);
     }
@@ -454,9 +467,15 @@ pub(super) fn observe(
             i64::try_from(entry.size).unwrap_or(i64::MAX),
         ],
     )?;
+    if disabled {
+        processing::pause_index(conn, id)?;
+        return Ok(previous.is_some() && !same_revision);
+    }
     if same_revision {
-        // A catalog upgraded from before extension tracking gets its extension on observation.
-        if capture_date::EXTENSIONS.contains(&extension.as_str()) {
+        // Requeue files moved out of a paused tree, and metadata backfills.
+        if previous.as_ref().is_some_and(|(_, _, ready)| !ready)
+            || capture_date::EXTENSIONS.contains(&extension.as_str())
+        {
             conn.execute(
                 "INSERT INTO index_jobs (entry_id) VALUES (?1) ON CONFLICT(entry_id) DO NOTHING",
                 [id],
@@ -473,7 +492,7 @@ pub(super) fn observe(
 }
 
 pub(super) fn jobs(conn: &Connection, limit: usize) -> Result<Vec<Job>> {
-    let mut query = conn.prepare_cached(READY_JOBS)?;
+    let mut query = conn.prepare_cached(&ready_jobs_sql())?;
     Ok(query
         .query_map(params![now(), limit as i64], |row| {
             Ok(Job {
@@ -493,7 +512,7 @@ pub(super) fn progress(conn: &Connection, vault_unlocked: bool) -> Result<(u64, 
                 coalesce(sum(j.entry_id IS NOT NULL AND j.ready_at<=?1), 0)
          FROM search_state s JOIN entries e ON e.id=s.entry_id
          LEFT JOIN index_jobs j ON j.entry_id=s.entry_id
-         WHERE e.area=0 AND e.path<>'' AND (?2 OR {VISIBLE_ENTRY})"
+         WHERE e.area=0 AND e.path<>'' AND (?2 OR {VISIBLE_ENTRY}) AND ({INDEXING_ALLOWED})"
     );
     let (total, pending, ready): (i64, i64, i64) =
         conn.query_row(&sql, params![now(), vault_unlocked], |row| {
@@ -521,12 +540,11 @@ pub(super) fn write_batch(conn: &Connection, documents: &[(Job, Document)]) -> R
     }
     let tx = conn.unchecked_transaction()?;
     {
-        let mut find_document = tx.prepare_cached(
-            "SELECT s.document_id, s.indexed_revision=?3 AND s.indexed_path=?2, t.topic
+        let find_sql = format!("SELECT s.document_id, s.indexed_revision=?3 AND s.indexed_path=?2, t.topic
              FROM search_state s JOIN entries e ON e.id=s.entry_id
              LEFT JOIN image_topic_overrides t ON t.entry_id=e.id
-             WHERE s.entry_id=?1 AND e.area=0 AND e.path=?2 AND s.revision=?3",
-        )?;
+             WHERE s.entry_id=?1 AND e.area=0 AND e.path=?2 AND s.revision=?3 AND ({INDEXING_ALLOWED})");
+        let mut find_document = tx.prepare_cached(&find_sql)?;
         let mut replace_document = tx.prepare_cached(
             "INSERT OR REPLACE INTO file_search (rowid, name, path, tags, content, metadata)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -917,7 +935,7 @@ mod tests {
         let catalog = Catalog::open(Path::new(":memory:")).unwrap();
         let conn = catalog.connection();
         let plan: Vec<String> = conn
-            .prepare(&format!("EXPLAIN QUERY PLAN {READY_JOBS}"))
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", ready_jobs_sql()))
             .unwrap()
             .query_map(params![0, 24], |row| row.get(3))
             .unwrap()

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { type Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { PhotoFace, UpdatePhotoFaceRequest } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
@@ -22,6 +23,7 @@
   let form = $state<HTMLFormElement>();
   let error = $state('');
   let request = $state.raw<AbortController>();
+  let crops = $state.raw<SvelteMap<string, string>>(new SvelteMap());
   const active = $derived(faces.find((face) => face.faceId === activeId));
 
   $effect(() => {
@@ -30,6 +32,18 @@
   });
 
   $effect(() => () => request?.abort());
+
+  $effect(() => {
+    const urls = new SvelteMap<string, string>();
+    for (const face of faces) {
+      if (face.thumbnail.length) {
+        const blob = new Blob([new Uint8Array(face.thumbnail).buffer], { type: 'image/jpeg' });
+        urls.set(face.faceId, URL.createObjectURL(blob));
+      }
+    }
+    crops = urls;
+    return () => { for (const url of urls.values()) URL.revokeObjectURL(url); };
+  });
 
   function reset(face: PhotoFace | undefined) {
     groupName = face?.groupName ?? '';
@@ -80,7 +94,9 @@
     <button type="button" class="face-tile" class:current={face.faceId === activeId} class:hidden-face={face.hidden}
       aria-label={`Face ${index + 1}${face.groupName ? `, ${face.groupName}` : ', ungrouped'}${face.hidden ? ', hidden' : ''}`}
       aria-pressed={face.faceId === activeId} disabled={!!request} onclick={() => { activeId = face.faceId; }}>
-      {#if imageUrl && imageWidth && imageHeight}
+      {#if crops.has(face.faceId)}
+        <img src={crops.get(face.faceId)} alt="" />
+      {:else if imageUrl && imageWidth && imageHeight}
         <svg viewBox={`${face.left * imageWidth} ${face.top * imageHeight} ${(face.right - face.left) * imageWidth} ${(face.bottom - face.top) * imageHeight}`}
           preserveAspectRatio="xMidYMid slice" aria-hidden="true">
           <image href={imageUrl} width={imageWidth} height={imageHeight} />
@@ -97,6 +113,7 @@
   <form bind:this={form} onsubmit={save} aria-label="Face corrections">
     <h3>Face details</h3>
     {#if active.groupName}<p>{active.groupName}</p>{/if}
+    {#if active.sourceLabel}<p>{active.sourceLabel}</p>{/if}
     <label>
       Correction
       <select bind:value={action} disabled={!!request}>
@@ -128,6 +145,7 @@
   .face-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: .6rem; }
   .face-tile { position: relative; display: grid; padding: 0; overflow: hidden; aspect-ratio: 1; }
   .face-tile svg, .placeholder { display: block; width: 100%; height: 100%; }
+  .face-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .placeholder { display: grid; place-items: center; background: var(--drive-bg); }
   .face-tile.current { outline: 2px solid var(--drive-accent); outline-offset: 2px; }
   .hidden-face { opacity: .55; }

@@ -73,7 +73,15 @@ Run `bash scripts/test-package-release.sh` on Linux with Python 3 and Docker Com
 
 ## Local embedding worker
 
-Run the worker protocol tests with `python -B -m unittest worker.test_server`. These tests use synthetic inputs and run without model files. See [local AI setup](deployment/local-ai.md) to build and run the ONNX worker.
+Run the worker protocol tests with `python -B -m unittest worker.test_server`. Document/video face tests also require the pinned Pillow, pypdf and FFmpeg dependencies. Run both suites in the worker image:
+
+```sh
+docker build -f deploy/Dockerfile.ai-worker -t arcdos-ai-worker:check .
+docker run --rm --entrypoint python --mount "type=bind,source=$PWD,target=/src,readonly" \
+  --workdir /src arcdos-ai-worker:check -B -m unittest worker.test_server worker.test_face_media -v
+```
+
+These tests generate synthetic document and video inputs without model files. See [local AI setup](deployment/local-ai.md) for deployment.
 
 For document extraction changes, install the pinned parser dependencies with `python -m pip install --only-binary=:all: -r extractor/requirements.lock` and run `python -B -m unittest discover -s extractor -t . -v` on Linux with Python 3.14.2. These tests generate synthetic PDF/DOCX/XLSX fixtures and check parser limits, authentication, process timeouts, and recovery. Build `deploy/Dockerfile.extract-worker` and validate the optional Compose overlay. See [document extraction setup](deployment/document-extraction.md).
 

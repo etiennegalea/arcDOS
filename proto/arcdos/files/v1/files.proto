@@ -19,6 +19,7 @@ service FileService {
   rpc ListTrash(ListTrashRequest) returns (ListTrashResponse) {}
   rpc ListChanges(ListChangesRequest) returns (ListChangesResponse) {}
   rpc SetEntriesHidden(SetEntriesHiddenRequest) returns (SetEntriesHiddenResponse) {}
+  rpc SetProcessingOptions(SetProcessingOptionsRequest) returns (SetProcessingOptionsResponse) {}
   rpc SaveText(SaveTextRequest) returns (SaveTextResponse) {}
   rpc GetStorageBreakdown(GetStorageBreakdownRequest) returns (GetStorageBreakdownResponse) {}
 }
@@ -106,6 +107,23 @@ message Entry {
   bool trashed = 8;
   // Hidden directly or through an ancestor. Visible only with a vault session.
   bool hidden = 9;
+  // Effective settings, including disabled ancestor folders.
+  bool indexing_disabled = 10;
+  bool face_matching_disabled = 11;
+  bool indexing_disabled_by_parent = 12;
+  bool face_matching_disabled_by_parent = 13;
+}
+
+message SetProcessingOptionsRequest {
+  string entry_id = 1;
+  string expected_revision = 2;
+  // Omit a setting to leave it unchanged. Folder rules apply to descendants.
+  optional bool indexing_disabled = 3;
+  optional bool face_matching_disabled = 4;
+}
+
+message SetProcessingOptionsResponse {
+  Entry entry = 1;
 }
 
 message SetEntriesHiddenRequest {

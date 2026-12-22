@@ -363,6 +363,9 @@ impl Worker {
             if self.stopping() {
                 break;
             }
+            if !self.with_store(|store| store.indexing_allowed(&job))? {
+                continue;
+            }
             let binary = self.extractor.is_some()
                 && extract_client::format(&job.path).is_some()
                 && self.with_store(|store| {

@@ -3,11 +3,16 @@
   import { fileError, rpcOptions, type FileClient } from './client';
   import type { GifPlayback } from './thumbnail-frame';
 
-  let { client, vaultEnabled, gifPlayback, onGifPlayback, orderedThumbnails, onOrderedThumbnails, openWithOneClick, onOpenWithOneClick, onVaultChange, onClose }: {
+  let {
+    client, vaultEnabled, gifPlayback, onGifPlayback, videoHoverPreview, onVideoHoverPreview,
+    orderedThumbnails, onOrderedThumbnails, openWithOneClick, onOpenWithOneClick, onVaultChange, onClose
+  }: {
     client: FileClient;
     vaultEnabled?: boolean;
     gifPlayback: GifPlayback;
     onGifPlayback: (value: GifPlayback) => void;
+    videoHoverPreview: boolean;
+    onVideoHoverPreview: (value: boolean) => void;
     orderedThumbnails: boolean;
     onOrderedThumbnails: (value: boolean) => void;
     openWithOneClick: boolean;
@@ -85,6 +90,11 @@
         <option value="off">Off</option>
       </select>
     </label>
+    <label class="checkbox">
+      <input type="checkbox" checked={videoHoverPreview}
+        onchange={(event) => onVideoHoverPreview(event.currentTarget.checked)} />
+      Play video previews on hover
+    </label>
     <label>Thumbnail loading
       <select value={orderedThumbnails ? 'ordered' : 'parallel'}
         onchange={(event) => onOrderedThumbnails(event.currentTarget.value === 'ordered')}>
@@ -125,6 +135,8 @@
   .settings { max-height: calc(100dvh - 2rem); overflow: auto; }
   .preferences { display: grid; gap: .75rem; }
   .settings label { display: grid; gap: .3rem; }
+  .settings .checkbox { display: flex; align-items: center; gap: .5rem; }
+  .checkbox input { margin: 0; accent-color: var(--drive-accent); }
   .settings select {
     min-height: 2.4rem;
     padding: .35rem .55rem;

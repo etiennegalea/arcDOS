@@ -17,6 +17,14 @@ Use the generated clients for `arcdos.files.v1.FileService` and `arcdos.files.v1
 - A folder merge can review up to 100 file replacements in one request.
 - Persist the `next_sequence` from `ListChanges` and send it as `after_sequence` on the next call. This journal records ArcDOS mutations and observed external changes. Listings and metadata reads consult the live filesystem. [Keyword search and indexing](search-v1.md)
 
+## Processing options
+
+`FileService.SetProcessingOptions` pauses or resumes automatic content indexing and face matching independently for a live file or folder. Send `entry_id`, `expected_revision`, and at least one of the optional booleans `indexing_disabled` and `face_matching_disabled`. An omitted option is unchanged. The returned `Entry` includes the effective options and their `*_disabled_by_parent` flags.
+
+Folder rules apply recursively, including newly discovered descendants. A disabled ancestor takes precedence; enabling a child requires first enabling that ancestor. Settings persist across restarts, saved text edits, renames and moves. Moving an entry out of a paused folder removes that inherited restriction. Changes require the same authorization and revision checks as file mutations; locked callers cannot change a folder containing hidden descendants.
+
+Pausing preserves existing indexed text, embeddings, face detections and group corrections. Metadata discovery and file operations continue. Queued work is skipped, and work already running cannot publish while paused. Indexing controls native content extraction and text/image embeddings; face matching uses its own rule and can continue while indexing is paused. Resuming schedules eligible work again. Cached results remain subject to the usual authorization and current-revision checks.
+
 ## Vault
 
 When `ListWorkspaces` reports `secure_workspace_enabled`, use `WorkspaceService.UnlockWorkspace` with the vault password. Browsers set `browser_session` and use the server-issued session cookie on same-origin requests. `ListWorkspaces.vault_unlocked` reports whether the cookie grants access. Calling `LockWorkspace` with an empty request revokes the browser grant and clears the cookie.

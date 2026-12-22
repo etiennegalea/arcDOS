@@ -35,6 +35,10 @@ The workspace file map pages through authorized live files and shows a three-dim
 
 Future inference can propose file changes for user approval. The server owns validation, execution, and auditing.
 
+Face recognition runs continuously after metadata discovery, independently of content indexing and the browser. The server sends current, visible supported images, documents and videos smaller than the configured `ARCDOS_AI_FACE_MAX_FILE_MB` limit (100 decimal MB by default) to the private worker. PDF/Office image extraction and video sampling run in bounded disposable child processes. Face vectors, small crops and page/time labels remain private workspace-derived state; authorized revision-checked reads expose them in the Faces tab. [Background face processing](../deployment/local-ai.md#prepare-and-recreate-the-background-face-worker)
+
+Persistent file and folder rules independently pause content indexing (including embeddings) and face matching. Ancestor rules apply recursively at job selection and publication. Metadata discovery continues, while cached results and corrections remain available under existing authorization and revision checks. The browser exposes these controls in the context menu. [Processing options](../api/files-v1.md#processing-options) · [Decision](decisions.md#adr-037--pause-processing-with-persistent-file-and-folder-rules)
+
 The Android client uses generated Connect bindings and a Room change journal. It signs in through Keycloak and uses an authentication-bound Android Keystore key to unlock its saved session. [Android setup](../android.md)
 
 GitHub Actions runs the shared CI checks on pull requests, `main`, and release candidates. Version tags build and smoke-test Linux amd64 images with read-only permissions, then promote the exact tested images through a separate publishing job. GitHub Releases carry an image-only deployment bundle, checksums and immutable image references. Manual runs validate without publishing. VM upgrades remain an operator action. [Release pipeline](../deployment/releases.md)

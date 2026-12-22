@@ -217,6 +217,10 @@ message PhotoFace {
   float bottom = 7;
   bool hidden = 8;
   bool manual = 9;
+  // Bounded JPEG face crop, including faces from documents and video frames.
+  bytes thumbnail = 10;
+  // Page/image or video timestamp label. Empty for a standalone picture.
+  string source_label = 11;
 }
 
 message GetPhotoFacesRequest {

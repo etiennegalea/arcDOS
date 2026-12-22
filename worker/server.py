@@ -15,6 +15,7 @@ from typing import Protocol
 
 from .embeddings import OnnxEmbedder
 from .face_embeddings import FaceEmbedder, FaceModelError
+from .face_media import DOCUMENT_FORMATS, VIDEO_FORMATS, embed_media, file_limit
 from .image_embeddings import ClipEmbedder, UnsupportedImage
 
 
@@ -24,6 +25,7 @@ MAX_BATCH = 16
 CONNECTION_LIMIT = 4
 SOCKET_TIMEOUT = 5
 DEFAULT_FACE_MODEL = "yunet-sface@48b10fa505aeb51fbd127fc60a5c660040e823b7:cpu-v1"
+FACE_PIPELINE_VERSION = "frames-v1"
 
 
 class Embedder(Protocol):
@@ -64,6 +66,7 @@ class WorkerServer(ThreadingHTTPServer):
         self.image_inference = threading.Lock()
         self.faces = faces
         self.face_inference = threading.Lock()
+        self.face_max_file_bytes = file_limit()
         self.connections = threading.BoundedSemaphore(CONNECTION_LIMIT)
         super().__init__(address, WorkerHandler)
 
@@ -121,6 +124,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
         if self.server.faces is not None:
             model, detector = self.server.faces
             health["face_embedding"] = {"model": model, "dimensions": detector.dimensions}
+            health["face_max_file_bytes"] = self.server.face_max_file_bytes
         self.respond(HTTPStatus.OK, health)
 
     def do_POST(self):
@@ -168,21 +172,21 @@ class WorkerHandler(BaseHTTPRequestHandler):
         if self.server.faces is None:
             self.respond(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
             return
-        try:
-            data = self.read_body(MAX_IMAGE_BYTES, "application/octet-stream")
-            if not data:
-                raise RequestError(HTTPStatus.BAD_REQUEST, "expected image bytes")
-        except RequestError as error:
-            self.respond(error.status, {"error": str(error)})
-            return
         if not self.server.face_inference.acquire(blocking=False):
             self.respond(HTTPStatus.TOO_MANY_REQUESTS, {"error": "worker busy"})
             return
         try:
+            data = self.read_body(self.server.face_max_file_bytes - 1, "application/octet-stream")
+            if not data:
+                raise RequestError(HTTPStatus.BAD_REQUEST, "expected file bytes")
             model, encoder = self.server.faces
-            self.respond(HTTPStatus.OK, {"model": model, "faces": encoder.embed_faces(data)})
+            kind = self.headers.get("x-arcdos-file-extension", "jpg")
+            faces = embed_media(data, kind, encoder) if kind in DOCUMENT_FORMATS or kind in VIDEO_FORMATS else encoder.embed_faces(data)
+            self.respond(HTTPStatus.OK, {"model": model, "faces": faces})
+        except RequestError as error:
+            self.respond(error.status, {"error": str(error)})
         except UnsupportedImage:
-            self.respond(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "unsupported or invalid image"})
+            self.respond(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "unsupported or invalid file"})
         except Exception:
             self.log_message("face inference failed")
             self.respond(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "face inference failed"})
@@ -314,7 +318,7 @@ def main():
             raise ValueError("invalid image model identity")
         image = (image_model, ClipEmbedder(Path(os.environ["ARCDOS_AI_IMAGE_MODEL_DIR"]), threads))
     if os.environ.get("ARCDOS_AI_FACE_MATCHING", "true") == "true":
-        face_model = os.environ.get("ARCDOS_AI_FACE_MODEL", DEFAULT_FACE_MODEL)
+        face_model = f"{os.environ.get('ARCDOS_AI_FACE_MODEL', DEFAULT_FACE_MODEL)}:{FACE_PIPELINE_VERSION}"
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", face_model):
             raise ValueError("invalid face model identity")
         try:

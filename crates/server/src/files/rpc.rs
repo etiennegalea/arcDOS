@@ -38,6 +38,7 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
         service::FILE_SERVICE_LIST_TRASH_SPEC.procedure,
         service::FILE_SERVICE_LIST_CHANGES_SPEC.procedure,
         service::FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC.procedure,
+        service::FILE_SERVICE_SET_PROCESSING_OPTIONS_SPEC.procedure,
         service::FILE_SERVICE_SAVE_TEXT_SPEC.procedure,
         service::FILE_SERVICE_GET_STORAGE_BREAKDOWN_SPEC.procedure,
         service::TRANSFER_SERVICE_BEGIN_UPLOAD_SPEC.procedure,
@@ -505,6 +506,8 @@ fn photo_face(face: Face) -> search_pb::PhotoFace {
         bottom,
         hidden: face.hidden,
         manual: face.manual,
+        thumbnail: face.thumbnail,
+        source_label: face.source_label,
         ..Default::default()
     }
 }
@@ -627,6 +630,27 @@ fn search_links(hits: &[SearchHit]) -> Vec<search_pb::SearchLink> {
 
 #[allow(refining_impl_trait)]
 impl service::FileService for FileApi {
+    async fn set_processing_options(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, pb::SetProcessingOptionsRequest>,
+    ) -> ServiceResult<pb::SetProcessingOptionsResponse> {
+        let request = request.to_owned_message();
+        let entry = self
+            .run_visible(&ctx, move |store| {
+                store.set_processing_options(
+                    &request.entry_id,
+                    &request.expected_revision,
+                    request.indexing_disabled,
+                    request.face_matching_disabled,
+                )
+            })
+            .await?;
+        Response::ok(pb::SetProcessingOptionsResponse {
+            entry: to_entry(entry).into(),
+            ..Default::default()
+        })
+    }
     async fn get_entry(
         &self,
         ctx: RequestContext,
@@ -1055,6 +1079,10 @@ fn to_entry(resource: Resource) -> pb::Entry {
         modified_at: timestamp(resource.entry.mtime_sec, resource.entry.mtime_nsec as i32).into(),
         trashed,
         hidden: resource.hidden,
+        indexing_disabled: resource.processing.indexing_disabled,
+        face_matching_disabled: resource.processing.face_matching_disabled,
+        indexing_disabled_by_parent: resource.processing.indexing_disabled_by_parent,
+        face_matching_disabled_by_parent: resource.processing.face_matching_disabled_by_parent,
         ..Default::default()
     }
 }

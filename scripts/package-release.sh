@@ -175,6 +175,7 @@ ARCDOS_AI_TOKEN_PATH=/etc/arcdos/ai-token
 ARCDOS_AI_MODEL_DIR=/srv/arcdos/models/minilm
 # Human face recognition defaults on with the AI worker. Set false to opt out.
 # ARCDOS_AI_FACE_MATCHING=false
+ARCDOS_AI_FACE_MAX_FILE_MB=100
 # Optional vault and local drive overlay. Create the private configuration and hash first.
 ARCDOS_WORKSPACES_CONFIG_PATH=/etc/arcdos/workspaces.json
 ARCDOS_WORKSPACE_PASSWORD_HASH_PATH=/etc/arcdos/workspace-password.hash

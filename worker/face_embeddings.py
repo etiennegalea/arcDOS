@@ -1,6 +1,8 @@
 """Bounded YuNet detection and SFace embeddings for the private worker."""
 
 from pathlib import Path
+import base64
+from io import BytesIO
 
 from .image_embeddings import load_image
 
@@ -70,5 +72,10 @@ class FaceEmbedder:
             norm = self.np.linalg.norm(vector)
             if vector.size != self.dimensions or not self.np.isfinite(norm) or norm <= 0:
                 raise ValueError("invalid face embedding")
-            faces.append({"bounds": bounds.tolist(), "vector": (vector / norm).tolist()})
+            crop = rgb.crop((int(bounds[0] * width), int(bounds[1] * height), int(bounds[2] * width), int(bounds[3] * height)))
+            crop.thumbnail((96, 96))
+            thumbnail = BytesIO()
+            crop.save(thumbnail, "JPEG", quality=80)
+            faces.append({"bounds": bounds.tolist(), "vector": (vector / norm).tolist(),
+                          "thumbnail": base64.b64encode(thumbnail.getvalue()).decode("ascii")})
         return faces

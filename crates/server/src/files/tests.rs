@@ -476,6 +476,36 @@ async fn background_face_matching_lists_groups_and_validates_corrections() {
     })
     .await
     .expect("new uploads should be recognized automatically");
+    // Files discovered by the indexer receive faces without opening any viewer.
+    for name in [
+        "document.pdf",
+        "slides.pptx",
+        "spreadsheet.xlsx",
+        "video.mp4",
+    ] {
+        fs::write(files.join(name), b"same person").unwrap();
+        let (_, entry) = search_rpc_json(
+            &app,
+            "/arcdos.files.v1.FileService/GetEntry",
+            json!({"path":[name]}),
+            true,
+        )
+        .await;
+        let lookup = json!({"entryId":entry["entry"]["entryId"],"expectedRevision":entry["entry"]["revision"]});
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let (status, result) = search_rpc_json(&app, GET_FACES, lookup.clone(), true).await;
+                assert_eq!(status, StatusCode::OK, "{name}: {result}");
+                if result["scanComplete"] == true {
+                    assert_eq!(result["faces"].as_array().unwrap().len(), 1, "{name}");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("indexed documents and videos should receive automatic face scans");
+    }
     service.abort();
 }
 

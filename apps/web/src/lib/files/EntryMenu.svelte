@@ -1,7 +1,7 @@
 <script module lang="ts">
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
 
-  export type EntryAction = 'preview' | 'favorite' | 'rename' | 'trash' | 'hide' | 'unhide';
+  export type EntryAction = 'preview' | 'favorite' | 'rename' | 'trash' | 'hide' | 'unhide' | 'indexing' | 'face-matching';
   type MenuAnchor = {
     anchor: HTMLElement;
     point?: { x: number; y: number };
@@ -14,11 +14,12 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
 
-  let { target, allowChanges, allowVisibilityChanges = false, directoryToHide, favorite, onAction, onCreate, onDismiss }: {
+  let { target, allowChanges, allowVisibilityChanges = false, directoryToHide, directoryToConfigure, favorite, onAction, onCreate, onDismiss }: {
     target: EntryMenuTarget | CanvasMenuTarget;
     allowChanges: boolean;
     allowVisibilityChanges?: boolean;
     directoryToHide?: Entry;
+    directoryToConfigure?: Entry;
     favorite?: boolean;
     onAction: (action: EntryAction, entry: Entry) => void;
     onCreate?: (kind: 'create-folder' | 'create-file') => void;
@@ -70,6 +71,21 @@
   }
 </script>
 
+{#snippet processingOptions(entry: Entry)}
+  <button type="button" role="menuitem" tabindex="-1"
+    disabled={!allowChanges || entry.indexingDisabledByParent}
+    title="Folder settings apply to all contents. Existing results are kept."
+    onclick={() => choose('indexing', entry)}><Icon name="search" size={16} />
+    {entry.indexingDisabledByParent ? 'Indexing disabled by parent folder' : entry.indexingDisabled ? 'Enable indexing' : 'Disable indexing'}
+  </button>
+  <button type="button" role="menuitem" tabindex="-1"
+    disabled={!allowChanges || entry.faceMatchingDisabledByParent}
+    title="Folder settings apply to all contents. Existing faces are kept."
+    onclick={() => choose('face-matching', entry)}><Icon name="sparkles" size={16} />
+    {entry.faceMatchingDisabledByParent ? 'Face matching disabled by parent folder' : entry.faceMatchingDisabled ? 'Enable face matching' : 'Disable face matching'}
+  </button>
+{/snippet}
+
 <div class="entry-menu" popover="auto" bind:this={menu} role="menu" tabindex="-1"
   aria-label={target.entry ? `Actions for ${target.entry.name}` : 'Folder actions'}
   onkeydown={navigate} ontoggle={(event) => { if (event.newState === 'closed') onDismiss(); }}>
@@ -88,6 +104,7 @@
         <Icon name={target.entry.hidden ? 'unlock' : 'lock'} size={16} />{target.entry.hidden ? 'Unhide' : 'Hide'}
       </button>
     {/if}
+    {#if !target.entry.trashed}{@render processingOptions(target.entry)}{/if}
     <button type="button" role="menuitem" tabindex="-1" class="delete" disabled={!allowChanges || target.entry.trashed}
       onclick={() => choose('trash')}><Icon name="trash" size={16} /> Delete</button>
   {:else}
@@ -99,6 +116,7 @@
       <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
         onclick={() => choose('hide', directoryToHide)}><Icon name="lock" size={16} /> Make hidden</button>
     {/if}
+    {#if directoryToConfigure && !directoryToConfigure.trashed}{@render processingOptions(directoryToConfigure)}{/if}
   {/if}
 </div>
 

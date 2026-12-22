@@ -264,6 +264,58 @@ test('remembers parallel thumbnail loading and displays a row once its thumbnail
   }
 });
 
+for (const view of ['file grid', 'Photos']) {
+  test(`preloads nearby thumbnails and reuses them after scrolling in ${view}`, async ({ page, baseURL }) => {
+    if (!baseURL) throw new Error('The Playwright base URL is required.');
+    await mockWorkspace(page, baseURL);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const png = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
+    const images = Array.from({ length: 140 }, (_, index) => {
+      const entryId = `buffer-${String(index).padStart(3, '0')}`;
+      return { ...file, parentId: root.entryId, entryId, name: `${entryId}.png`, sizeBytes: BigInt(png.length) };
+    });
+    await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
+      route.fulfill(wire(ListEntriesResponseSchema, { entries: images })));
+    await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+      route.fulfill(wire(ListVectorFilesResponseSchema, {
+        files: images.map((entry) => ({ entry, path: entry.name, captureDate: '2026-03-01' }))
+      })));
+    const requests = new Map<string, number>();
+    await page.route('**/api/files/v1/buffer-*/thumbnail', (route) => route.fulfill({ status: 404 }));
+    await page.route('**/api/files/v1/buffer-*/content', (route) => {
+      const entryId = new URL(route.request().url()).pathname.split('/').at(-2)!;
+      requests.set(entryId, (requests.get(entryId) ?? 0) + 1);
+      return route.fulfill({ contentType: 'image/png', body: png });
+    });
+
+    await page.goto(view === 'Photos' ? '/files/?view=photos' : '/files/');
+    if (view === 'file grid') await page.getByRole('button', { name: 'Grid view', exact: true }).click();
+    const viewport = page.getByRole('region', { name: 'File entries' });
+    const first = images[0];
+    const last = images.at(-1)!;
+    const firstImage = viewport.getByRole('button', { name: first.name, exact: true }).locator('img');
+    const lastImage = viewport.getByRole('button', { name: last.name, exact: true }).locator('img');
+    await expect(firstImage).toHaveJSProperty('naturalWidth', 32);
+    const firstUrl = (await firstImage.getAttribute('src'))!;
+    await expect.poll(() => viewport.evaluate((element) => {
+      const bottom = element.getBoundingClientRect().bottom;
+      return [...element.querySelectorAll('img')].some((image) =>
+        image.naturalWidth > 0 && image.getBoundingClientRect().top > bottom + 12);
+    })).toBe(true);
+    expect(requests.has(last.entryId)).toBe(false);
+
+    await expect.poll(async () => {
+      await viewport.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      return lastImage.evaluateAll((images) => images.some((image) => (image as HTMLImageElement).naturalWidth > 0));
+    }, { timeout: 15_000 }).toBe(true);
+    await expect(firstImage).toHaveCount(0);
+    await viewport.evaluate((element) => { element.scrollTop = 0; });
+    await expect(firstImage).toHaveAttribute('src', firstUrl);
+    await expect(firstImage).toHaveJSProperty('naturalWidth', 32);
+    expect(requests.get(first.entryId)).toBe(1);
+  });
+}
+
 test('lays out Photos by day at their original ratios and reveals dates while using the scrollbar', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
@@ -333,6 +385,63 @@ test('lays out Photos by day at their original ratios and reveals dates while us
   await expect(scrollbar).toHaveAttribute('aria-valuetext', /2024/);
   await page.mouse.up();
   await expect(scrollbar).not.toHaveAttribute('aria-valuetext', /.+/);
+});
+
+test('plays muted video previews on hover and remembers when they are disabled', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const clip = await readFile(new URL('./fixtures/graph-movie.webm', import.meta.url));
+  const entry = {
+    ...file, parentId: root.entryId, entryId: 'hover-movie', name: 'hover-movie.webm', sizeBytes: BigInt(clip.length)
+  };
+  await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
+    route.fulfill(wire(ListEntriesResponseSchema, { entries: [entry] })));
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files: [{ entry, path: entry.name }] })));
+  await page.route('**/api/files/v1/hover-movie/content', (route) =>
+    route.fulfill({ contentType: 'video/webm', body: clip }));
+  await page.addInitScript(() => {
+    document.addEventListener('playing', (event) => {
+      if (event.target instanceof HTMLVideoElement && event.target.matches('.video-hover-preview')) {
+        event.target.dataset.playback = event.target.muted ? 'muted' : 'audible';
+      }
+    }, true);
+  });
+
+  await page.goto('/files/?view=photos');
+  const photoTile = page.getByRole('region', { name: 'Photo gallery' }).getByRole('button', { name: entry.name });
+  const preview = photoTile.locator('video');
+  await expect(photoTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+  await expect(preview).toHaveCount(0);
+  await photoTile.hover();
+  await expect(preview).toHaveAttribute('data-playback', 'muted');
+  await expect(preview).not.toHaveAttribute('src', /.+/);
+  await expect(photoTile.locator('.entry-play')).toBeVisible();
+  await page.mouse.move(1, 1);
+  await expect(preview).toHaveCount(0);
+
+  await page.goto('/files/');
+  await page.getByRole('button', { name: 'Grid view', exact: true }).click();
+  const fileTile = page.getByRole('list', { name: 'Files and folders' }).getByRole('button', { name: entry.name });
+  await expect(fileTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+  await fileTile.hover();
+  await expect(fileTile.locator('video')).toHaveAttribute('data-playback', 'muted');
+  await page.mouse.move(1, 1);
+  await expect(fileTile.locator('video')).toHaveCount(0);
+
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  const toggle = dialog.getByRole('checkbox', { name: 'Play video previews on hover' });
+  await settings.click();
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await page.goto('/files/?view=photos');
+  await expect(photoTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
+  await photoTile.hover();
+  await expect(preview).toHaveCount(0);
+  await settings.click();
+  await expect(toggle).not.toBeChecked();
 });
 
 async function mockLargeGalleryMovie(page: Page) {

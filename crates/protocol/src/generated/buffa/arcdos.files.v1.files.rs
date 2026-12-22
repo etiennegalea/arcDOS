@@ -1812,6 +1812,40 @@ pub struct Entry {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub hidden: bool,
+    /// Effective settings, including disabled ancestor folders.
+    ///
+    /// Field 10: `indexing_disabled`
+    #[serde(
+        rename = "indexingDisabled",
+        alias = "indexing_disabled",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub indexing_disabled: bool,
+    /// Field 11: `face_matching_disabled`
+    #[serde(
+        rename = "faceMatchingDisabled",
+        alias = "face_matching_disabled",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub face_matching_disabled: bool,
+    /// Field 12: `indexing_disabled_by_parent`
+    #[serde(
+        rename = "indexingDisabledByParent",
+        alias = "indexing_disabled_by_parent",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub indexing_disabled_by_parent: bool,
+    /// Field 13: `face_matching_disabled_by_parent`
+    #[serde(
+        rename = "faceMatchingDisabledByParent",
+        alias = "face_matching_disabled_by_parent",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub face_matching_disabled_by_parent: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1828,6 +1862,13 @@ impl ::core::fmt::Debug for Entry {
             .field("modified_at", &self.modified_at)
             .field("trashed", &self.trashed)
             .field("hidden", &self.hidden)
+            .field("indexing_disabled", &self.indexing_disabled)
+            .field("face_matching_disabled", &self.face_matching_disabled)
+            .field("indexing_disabled_by_parent", &self.indexing_disabled_by_parent)
+            .field(
+                "face_matching_disabled_by_parent",
+                &self.face_matching_disabled_by_parent,
+            )
             .finish()
     }
 }
@@ -1893,6 +1934,18 @@ impl ::buffa::Message for Entry {
         if self.hidden {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.indexing_disabled {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.face_matching_disabled {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.indexing_disabled_by_parent {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.face_matching_disabled_by_parent {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1937,6 +1990,22 @@ impl ::buffa::Message for Entry {
         }
         if self.hidden {
             ::buffa::types::put_bool_field(9u32, self.hidden, buf);
+        }
+        if self.indexing_disabled {
+            ::buffa::types::put_bool_field(10u32, self.indexing_disabled, buf);
+        }
+        if self.face_matching_disabled {
+            ::buffa::types::put_bool_field(11u32, self.face_matching_disabled, buf);
+        }
+        if self.indexing_disabled_by_parent {
+            ::buffa::types::put_bool_field(12u32, self.indexing_disabled_by_parent, buf);
+        }
+        if self.face_matching_disabled_by_parent {
+            ::buffa::types::put_bool_field(
+                13u32,
+                self.face_matching_disabled_by_parent,
+                buf,
+            );
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2018,6 +2087,36 @@ impl ::buffa::Message for Entry {
                 )?;
                 self.hidden = ::buffa::types::decode_bool(buf)?;
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.indexing_disabled = ::buffa::types::decode_bool(buf)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.face_matching_disabled = ::buffa::types::decode_bool(buf)?;
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.indexing_disabled_by_parent = ::buffa::types::decode_bool(buf)?;
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.face_matching_disabled_by_parent = ::buffa::types::decode_bool(
+                    buf,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2035,6 +2134,10 @@ impl ::buffa::Message for Entry {
         self.modified_at = ::buffa::MessageField::none();
         self.trashed = false;
         self.hidden = false;
+        self.indexing_disabled = false;
+        self.face_matching_disabled = false;
+        self.indexing_disabled_by_parent = false;
+        self.face_matching_disabled_by_parent = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -2065,6 +2168,363 @@ pub const __ENTRY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type
     type_url: "type.googleapis.com/arcdos.files.v1.Entry",
     to_json: ::buffa::type_registry::any_to_json::<Entry>,
     from_json: ::buffa::type_registry::any_from_json::<Entry>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct SetProcessingOptionsRequest {
+    /// Field 1: `entry_id`
+    #[serde(
+        rename = "entryId",
+        alias = "entry_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub entry_id: ::buffa::alloc::string::String,
+    /// Field 2: `expected_revision`
+    #[serde(
+        rename = "expectedRevision",
+        alias = "expected_revision",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub expected_revision: ::buffa::alloc::string::String,
+    /// Omit a setting to leave it unchanged. Folder rules apply to descendants.
+    ///
+    /// Field 3: `indexing_disabled`
+    #[serde(
+        rename = "indexingDisabled",
+        alias = "indexing_disabled",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub indexing_disabled: ::core::option::Option<bool>,
+    /// Field 4: `face_matching_disabled`
+    #[serde(
+        rename = "faceMatchingDisabled",
+        alias = "face_matching_disabled",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub face_matching_disabled: ::core::option::Option<bool>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for SetProcessingOptionsRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("SetProcessingOptionsRequest")
+            .field("entry_id", &self.entry_id)
+            .field("expected_revision", &self.expected_revision)
+            .field("indexing_disabled", &self.indexing_disabled)
+            .field("face_matching_disabled", &self.face_matching_disabled)
+            .finish()
+    }
+}
+impl SetProcessingOptionsRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetProcessingOptionsRequest";
+}
+impl SetProcessingOptionsRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::indexing_disabled`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_indexing_disabled(mut self, value: bool) -> Self {
+        self.indexing_disabled = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::face_matching_disabled`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_face_matching_disabled(mut self, value: bool) -> Self {
+        self.face_matching_disabled = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(SetProcessingOptionsRequest);
+impl ::buffa::MessageName for SetProcessingOptionsRequest {
+    const PACKAGE: &'static str = "arcdos.files.v1";
+    const NAME: &'static str = "SetProcessingOptionsRequest";
+    const FULL_NAME: &'static str = "arcdos.files.v1.SetProcessingOptionsRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetProcessingOptionsRequest";
+}
+impl ::buffa::Message for SetProcessingOptionsRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.entry_id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.entry_id) as u64;
+        }
+        if !self.expected_revision.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.expected_revision) as u64;
+        }
+        if self.indexing_disabled.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.face_matching_disabled.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.entry_id.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.entry_id, buf);
+        }
+        if !self.expected_revision.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.expected_revision, buf);
+        }
+        if let Some(v) = self.indexing_disabled {
+            ::buffa::types::put_bool_field(3u32, v, buf);
+        }
+        if let Some(v) = self.face_matching_disabled {
+            ::buffa::types::put_bool_field(4u32, v, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.entry_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.expected_revision, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.indexing_disabled = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.face_matching_disabled = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.entry_id.clear();
+        self.expected_revision.clear();
+        self.indexing_disabled = ::core::option::Option::None;
+        self.face_matching_disabled = ::core::option::Option::None;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for SetProcessingOptionsRequest {
+    const PROTO_FQN: &'static str = "arcdos.files.v1.SetProcessingOptionsRequest";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SetProcessingOptionsRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SET_PROCESSING_OPTIONS_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.files.v1.SetProcessingOptionsRequest",
+    to_json: ::buffa::type_registry::any_to_json::<SetProcessingOptionsRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<SetProcessingOptionsRequest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct SetProcessingOptionsResponse {
+    /// Field 1: `entry`
+    #[serde(
+        rename = "entry",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub entry: ::buffa::MessageField<Entry, ::buffa::Inline<Entry>>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for SetProcessingOptionsResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("SetProcessingOptionsResponse")
+            .field("entry", &self.entry)
+            .finish()
+    }
+}
+impl SetProcessingOptionsResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetProcessingOptionsResponse";
+}
+::buffa::impl_default_instance!(SetProcessingOptionsResponse);
+impl ::buffa::MessageName for SetProcessingOptionsResponse {
+    const PACKAGE: &'static str = "arcdos.files.v1";
+    const NAME: &'static str = "SetProcessingOptionsResponse";
+    const FULL_NAME: &'static str = "arcdos.files.v1.SetProcessingOptionsResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetProcessingOptionsResponse";
+}
+impl ::buffa::Message for SetProcessingOptionsResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.entry.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.entry.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.entry.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.entry.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.entry.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.entry = ::buffa::MessageField::none();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for SetProcessingOptionsResponse {
+    const PROTO_FQN: &'static str = "arcdos.files.v1.SetProcessingOptionsResponse";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SetProcessingOptionsResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SET_PROCESSING_OPTIONS_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.files.v1.SetProcessingOptionsResponse",
+    to_json: ::buffa::type_registry::any_to_json::<SetProcessingOptionsResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<SetProcessingOptionsResponse>,
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]

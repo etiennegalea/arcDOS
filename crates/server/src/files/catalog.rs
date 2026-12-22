@@ -143,6 +143,8 @@ pub(super) struct Intent {
     pub upload_id: Option<String>,
     #[serde(default)]
     pub preserve_hidden: bool,
+    #[serde(default)]
+    pub preserve_processing: (bool, bool),
 }
 
 impl Intent {
@@ -206,7 +208,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 14 {
+        if version > 16 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -305,6 +307,26 @@ impl Catalog {
             if version == 13 {
                 conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
             }
+        }
+        if version < 15 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE photo_faces ADD COLUMN thumbnail BLOB NOT NULL DEFAULT X'';
+                 ALTER TABLE photo_faces ADD COLUMN source_label TEXT NOT NULL DEFAULT '';
+                 PRAGMA user_version=15;
+                 COMMIT;",
+            )?;
+        }
+        if version < 16 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE entries ADD COLUMN indexing_disabled INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE entries ADD COLUMN face_matching_disabled INTEGER NOT NULL DEFAULT 0;
+                 CREATE INDEX entries_indexing_rules ON entries(area,path) WHERE indexing_disabled=1;
+                 CREATE INDEX entries_face_rules ON entries(area,path) WHERE face_matching_disabled=1;
+                 PRAGMA user_version=16;
+                 COMMIT;",
+            )?;
         }
         Ok(Self(conn))
     }
@@ -563,12 +585,16 @@ impl Catalog {
             ],
         )?;
         tx.execute(
-            "UPDATE entries SET hidden=(hidden AND NOT ?2) OR ?4, trash_hidden=?3 WHERE id=?1",
+            "UPDATE entries SET hidden=(hidden AND NOT ?2) OR ?4, trash_hidden=?3,
+               indexing_disabled=indexing_disabled OR ?5,
+               face_matching_disabled=face_matching_disabled OR ?6 WHERE id=?1",
             params![
                 intent.id,
                 clear_hidden,
                 matches!(intent.action, Action::Trashed) && source_hidden,
                 intent.preserve_hidden,
+                intent.preserve_processing.0,
+                intent.preserve_processing.1,
             ],
         )?;
         index::observe(&tx, &intent.id, &intent.to, entry)?;
@@ -821,6 +847,7 @@ fn has_hidden_descendant(conn: &Connection, location: &Location) -> Result<bool>
 
 fn register(conn: &Connection, location: &Location, entry: &Entry) -> Result<Record> {
     let mut hidden = false;
+    let mut processing_disabled = (false, false);
     if let Some(record) = by_path(conn, location)? {
         if record.identity.matches(entry) {
             if index::observe(conn, &record.id, location, entry)? && entry.kind == Kind::File {
@@ -834,10 +861,10 @@ fn register(conn: &Connection, location: &Location, entry: &Entry) -> Result<Rec
         if !location.path.is_empty() {
             record_change(conn, &record.id, Action::Removed)?;
         }
-        hidden = conn.query_row(
-            "SELECT hidden FROM entries WHERE id=?1",
+        (hidden, processing_disabled.0, processing_disabled.1) = conn.query_row(
+            "SELECT hidden, indexing_disabled, face_matching_disabled FROM entries WHERE id=?1",
             [&record.id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         if location_hidden(conn, location)? {
             conn.execute(
@@ -859,13 +886,15 @@ fn register(conn: &Connection, location: &Location, entry: &Entry) -> Result<Rec
         origin: None,
     };
     conn.execute(
-        "INSERT INTO entries (id, area, path, identity, hidden) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO entries (id, area, path, identity, hidden, indexing_disabled, face_matching_disabled) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             record.id,
             location.area as i64,
             location.path,
             serde_json::to_string(&record.identity)?,
             hidden,
+            processing_disabled.0,
+            processing_disabled.1,
         ],
     )?;
     if location.area == Area::Files && !location.path.is_empty() {
@@ -944,6 +973,7 @@ mod tests {
             origin: None,
             upload_id: None,
             preserve_hidden: false,
+            preserve_processing: (false, false),
         };
         assert!(!catalog.purge_allowed(&intent, 99).unwrap());
         assert!(catalog.purge_allowed(&intent, 100).unwrap());
@@ -1012,6 +1042,7 @@ mod tests {
             origin: None,
             upload_id: None,
             preserve_hidden: false,
+            preserve_processing: (false, false),
         };
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(SCHEMA_V1).unwrap();
@@ -1125,6 +1156,7 @@ mod tests {
             origin: None,
             upload_id: None,
             preserve_hidden: false,
+            preserve_processing: (false, false),
         };
         let catalog = Catalog::open(Path::new(":memory:")).unwrap();
         catalog
@@ -1220,7 +1252,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            14
+            16
         );
     }
 
@@ -1232,12 +1264,18 @@ mod tests {
         catalog
             .connection()
             .execute_batch(
-                "CREATE TABLE thumbnails (cache_key TEXT NOT NULL UNIQUE, image BLOB NOT NULL);
+                "ALTER TABLE photo_faces DROP COLUMN thumbnail;
+                 ALTER TABLE photo_faces DROP COLUMN source_label;
+                 CREATE TABLE thumbnails (cache_key TEXT NOT NULL UNIQUE, image BLOB NOT NULL);
              INSERT INTO thumbnails VALUES ('synthetic-frame', X'010203');
              INSERT INTO entries (id, area, path, identity) VALUES ('fixture', 0, 'old.jpg', '{}');
              INSERT INTO search_state (entry_id, revision, entry_kind, extension, size_bytes)
                 VALUES ('fixture', 'rev', 1, 'jpg', 256);
-             PRAGMA user_version=13;",
+             DROP INDEX entries_indexing_rules;
+                 DROP INDEX entries_face_rules;
+                 ALTER TABLE entries DROP COLUMN indexing_disabled;
+                 ALTER TABLE entries DROP COLUMN face_matching_disabled;
+                 PRAGMA user_version=13;",
             )
             .unwrap();
         drop(catalog);
@@ -1259,6 +1297,37 @@ mod tests {
     }
 
     #[test]
+    fn face_crop_migration_preserves_existing_groups_and_corrections() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = directory.path().join("metadata.db");
+        let catalog = Catalog::open(&db).unwrap();
+        catalog.connection().execute_batch(
+            "INSERT INTO entries (id, area, path, identity) VALUES ('source', 0, 'old.jpg', '{}');
+             INSERT INTO face_groups (id, name) VALUES ('person', 'Maya');
+             INSERT INTO photo_faces (id, entry_id, revision, model, group_id, left, top, right, bottom, embedding, manual)
+               VALUES ('face', 'source', 'rev', 'model', 'person', .1, .1, .4, .4, X'00', 1);
+             ALTER TABLE photo_faces DROP COLUMN thumbnail;
+             ALTER TABLE photo_faces DROP COLUMN source_label;
+             DROP INDEX entries_indexing_rules;
+                 DROP INDEX entries_face_rules;
+                 ALTER TABLE entries DROP COLUMN indexing_disabled;
+                 ALTER TABLE entries DROP COLUMN face_matching_disabled;
+                 PRAGMA user_version=14;"
+        ).unwrap();
+        drop(catalog);
+        let catalog = Catalog::open(&db).unwrap();
+        let faces = faces::list(catalog.connection(), "source", "rev").unwrap();
+        assert_eq!(faces.len(), 1);
+        assert_eq!(faces[0].id, "face");
+        assert_eq!(faces[0].name, "Maya");
+        assert!(faces[0].manual);
+        assert!(faces[0].thumbnail.is_empty());
+        assert!(faces[0].source_label.is_empty());
+        drop(catalog);
+        assert!(Catalog::open(&db).is_ok());
+    }
+
+    #[test]
     fn capture_date_migration_requeues_existing_media_and_leaves_existing_content() {
         let directory = tempfile::tempdir().unwrap();
         let db = directory.path().join("metadata.db");
@@ -1266,8 +1335,14 @@ mod tests {
         catalog
             .connection()
             .execute_batch(
-                "ALTER TABLE search_state DROP COLUMN capture_date;
+                "ALTER TABLE photo_faces DROP COLUMN thumbnail;
+                 ALTER TABLE photo_faces DROP COLUMN source_label;
+                 ALTER TABLE search_state DROP COLUMN capture_date;
                  ALTER TABLE search_state DROP COLUMN size_bytes;
+                 DROP INDEX entries_indexing_rules;
+                 DROP INDEX entries_face_rules;
+                 ALTER TABLE entries DROP COLUMN indexing_disabled;
+                 ALTER TABLE entries DROP COLUMN face_matching_disabled;
                  PRAGMA user_version=11;
                  INSERT INTO entries (id, area, path, identity) VALUES
                      ('existing-image', 0, 'old.jpg', '{}'),

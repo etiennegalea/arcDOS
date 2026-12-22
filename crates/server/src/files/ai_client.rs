@@ -1,5 +1,6 @@
 use std::{env, path::Path, sync::Arc, time::Duration};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Client, Response, Url, header};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
@@ -13,6 +14,7 @@ const MAX_DIMENSIONS: usize = 4096;
 pub(super) const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 pub(super) const FACE_DIMENSIONS: usize = 128;
 pub(super) const MAX_FACES: usize = 16;
+pub(super) const MAX_FACE_THUMBNAIL_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum AiError {
@@ -32,6 +34,7 @@ pub(super) struct AiClient {
     origin: Url,
     embed_slot: Arc<Semaphore>,
     image_slot: Arc<Semaphore>,
+    face_max_file_bytes: u64,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -54,10 +57,14 @@ pub(super) struct Embeddings {
     pub vectors: Vec<Vec<f32>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(super) struct FaceEmbedding {
     pub bounds: [f32; 4],
     pub vector: Vec<f32>,
+    #[serde(default, deserialize_with = "decode_thumbnail")]
+    pub thumbnail: Vec<u8>,
+    #[serde(default)]
+    pub source_label: String,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +89,8 @@ impl AiClient {
     }
 
     pub fn new(origin: &str, token: &str) -> Result<Self, AiError> {
+        let face_max_file_bytes =
+            face_file_limit(env::var("ARCDOS_AI_FACE_MAX_FILE_MB").ok().as_deref())?;
         let origin = Url::parse(origin).map_err(|_| AiError::Configuration)?;
         if origin.scheme() != "http"
             || !matches!(origin.host_str(), Some("127.0.0.1" | "[::1]" | "ai-worker"))
@@ -115,6 +124,7 @@ impl AiClient {
             origin,
             embed_slot: Arc::new(Semaphore::new(1)),
             image_slot: Arc::new(Semaphore::new(1)),
+            face_max_file_bytes,
         })
     }
 
@@ -202,24 +212,36 @@ impl AiClient {
         &self,
         bytes: Vec<u8>,
         model: &str,
+        extension: &str,
     ) -> Result<Vec<FaceEmbedding>, AiError> {
-        if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+        if bytes.is_empty() || bytes.len() as u64 >= self.face_max_file_bytes {
             return Err(AiError::InvalidInput);
         }
         let response = self
-            .post("/v1/embed-faces", "application/octet-stream", bytes)
+            .http
+            .post(self.endpoint("/v1/embed-faces"))
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header("x-arcdos-file-extension", extension)
+            .timeout(Duration::from_secs(90))
+            .body(bytes)
+            .send()
             .await
             .map_err(|_| AiError::Unavailable)?;
         if response.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
             return Ok(Vec::new());
         }
-        let result: FaceEmbeddings = parse(Ok(response), 128 * 1024).await?;
+        let result: FaceEmbeddings = parse(Ok(response), 512 * 1024).await?;
         if result.model != model
             || result.faces.len() > MAX_FACES
             || result.faces.iter().any(|face| {
                 let [left, top, right, bottom] = face.bounds;
                 let norm = face.vector.iter().map(|value| value * value).sum::<f32>();
                 face.vector.len() != FACE_DIMENSIONS
+                    || face.source_label.len() > 128
+                    || face.source_label.chars().any(char::is_control)
+                    || face.thumbnail.len() > MAX_FACE_THUMBNAIL_BYTES
+                    || (!face.thumbnail.is_empty()
+                        && !face.thumbnail.starts_with(&[0xff, 0xd8, 0xff]))
                     || !(0.98..=1.02).contains(&norm)
                     || !(0.0..right).contains(&left)
                     || !(0.0..bottom).contains(&top)
@@ -230,6 +252,10 @@ impl AiClient {
             return Err(AiError::InvalidResponse);
         }
         Ok(result.faces)
+    }
+
+    pub fn face_max_file_bytes(&self) -> u64 {
+        self.face_max_file_bytes
     }
 
     async fn post(
@@ -251,6 +277,27 @@ impl AiClient {
         url.set_path(path);
         url
     }
+}
+
+fn decode_thumbnail<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<u8>, D::Error> {
+    let encoded = String::deserialize(deserializer)?;
+    if encoded.len() > MAX_FACE_THUMBNAIL_BYTES.div_ceil(3) * 4 {
+        return Err(serde::de::Error::custom("face thumbnail too large"));
+    }
+    STANDARD.decode(encoded).map_err(serde::de::Error::custom)
+}
+
+fn face_file_limit(value: Option<&str>) -> Result<u64, AiError> {
+    let megabytes = value
+        .unwrap_or("100")
+        .parse::<u64>()
+        .map_err(|_| AiError::Configuration)?;
+    if !(1..=256).contains(&megabytes) {
+        return Err(AiError::Configuration);
+    }
+    Ok(megabytes * 1_000_000)
 }
 
 fn validate_embeddings(output: Embeddings, count: usize) -> Result<Embeddings, AiError> {
@@ -294,4 +341,19 @@ async fn parse<T: DeserializeOwned>(
         body.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&body).map_err(|_| AiError::InvalidResponse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn face_file_limit_defaults_to_100_decimal_mb_and_rejects_invalid_settings() {
+        assert_eq!(face_file_limit(None).unwrap(), 100_000_000);
+        assert_eq!(face_file_limit(Some("12")).unwrap(), 12_000_000);
+        assert_eq!(face_file_limit(Some("256")).unwrap(), 256_000_000);
+        for value in ["0", "257", "-1", "1.5", "bad", "18446744073709551616"] {
+            assert!(face_file_limit(Some(value)).is_err(), "{value}");
+        }
+    }
 }

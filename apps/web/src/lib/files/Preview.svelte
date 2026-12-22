@@ -8,6 +8,7 @@
   import Icon from './Icon.svelte';
   import PdfPreview from './PdfPreview.svelte';
   import PhotoFaces from './PhotoFaces.svelte';
+  import { supportsFaceFile } from './face-media';
   import { isGif, stillGif, type GifPlayback } from './thumbnail-frame';
 
   interface Props {
@@ -78,7 +79,7 @@
   const entryId = $derived(entry.entryId);
   const entryRevision = $derived(entry.revision);
   const supportsFaces = $derived(!!client && !entry.trashed && entry.kind === EntryKind.FILE
-    && previewMedia(entry.name)?.kind === 'image');
+    && supportsFaceFile(entry.name));
   const facesVisible = $derived(supportsFaces && detailsTab === 'faces' && (!photoFullscreen || windowWidth > 630 || photoDetailsOpen));
   const faceGroups = $derived(groups.map((group, index) => ({ id: group.groupId, label: group.name || `Unnamed group ${index + 1}` })));
   const isModal = $derived(modal || photoFullscreen);
@@ -115,7 +116,7 @@
         faces = result.faces;
         groups = result.groups;
         facesScanned = result.scanComplete;
-        if (!result.scanComplete) timer = setTimeout(() => { void refreshFaces(); }, 3_000);
+        if (!result.scanComplete && !entry.faceMatchingDisabled) timer = setTimeout(() => { void refreshFaces(); }, 3_000);
       } catch (error) {
         if (!controller.signal.aborted) facesError = fileError(error);
       } finally {
@@ -432,7 +433,8 @@
           imageUrl={preview.kind === 'image' ? preview.url : undefined} {imageWidth} {imageHeight} />
       {:else if facesScanned}<p>No faces detected.</p>
       {/if}
-      {#if !facesScanned}<p role="status">Face recognition is pending.</p>{/if}
+      {#if entry.faceMatchingDisabled}<p role="status">Face matching is paused. Existing results are kept.</p>
+      {:else if !facesScanned}<p role="status">Face recognition is pending.</p>{/if}
     {/if}
   </div>
 {/snippet}

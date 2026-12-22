@@ -24,6 +24,7 @@ use super::{
     },
     faces::{self, Correction, Face},
     index::{self, Document, Job, SearchFilter},
+    processing::{self, State as ProcessingState},
     semantic::{Candidate, SearchEmbedding, image_extension},
 };
 
@@ -51,6 +52,7 @@ pub(super) struct Resource {
     pub entry: Entry,
     pub revision: String,
     pub hidden: bool,
+    pub processing: ProcessingState,
     location: Location,
     origin: Option<Origin>,
 }
@@ -201,6 +203,63 @@ impl Store {
         Ok(store)
     }
 
+    fn resource(
+        &self,
+        record: Record,
+        entry: Entry,
+        parent_id: String,
+        hidden: bool,
+    ) -> Result<Resource> {
+        let processing = processing::state(self.catalog.connection(), &record.location)?;
+        Ok(resource(record, entry, parent_id, hidden, processing))
+    }
+
+    pub fn set_processing_options(
+        &self,
+        id: &str,
+        revision: &str,
+        indexing: Option<bool>,
+        faces: Option<bool>,
+    ) -> Result<Resource> {
+        if indexing.is_none() && faces.is_none() {
+            return Err(Error::Invalid(
+                "choose an indexing or face matching setting",
+            ));
+        }
+        let entry = self.get(id)?;
+        if entry.trashed() {
+            return Err(Error::Invalid(
+                "restore the item before changing processing",
+            ));
+        }
+        check_revision(revision, &entry.revision)?;
+        self.check_subtree_visibility(&entry)?;
+        if indexing == Some(false) && entry.processing.indexing_disabled_by_parent {
+            return Err(Error::Conflict("Indexing is disabled by a parent folder"));
+        }
+        if faces == Some(false) && entry.processing.face_matching_disabled_by_parent {
+            return Err(Error::Conflict(
+                "Face matching is disabled by a parent folder",
+            ));
+        }
+        processing::set(
+            self.catalog.connection(),
+            &entry.id,
+            &entry.location,
+            indexing,
+            faces,
+        )?;
+        self.get(&entry.id)
+    }
+
+    pub fn indexing_allowed(&self, job: &Job) -> Result<bool> {
+        let Some(record) = self.catalog.by_id(&job.id)? else {
+            return Ok(false);
+        };
+        Ok(record.location.area == Area::Files
+            && !processing::state(self.catalog.connection(), &record.location)?.indexing_disabled)
+    }
+
     pub fn vault_unlocked(&self) -> bool {
         self.vault_unlocked.get()
     }
@@ -255,12 +314,12 @@ impl Store {
         if id.is_empty() {
             let location = Location::new(Area::Files, "");
             let entry = self.metadata(&location)?;
-            return Ok(resource(
+            return self.resource(
                 self.catalog.register(&location, &entry)?,
                 entry,
                 String::new(),
                 false,
-            ));
+            );
         }
         let id = parse_id(id)?;
         let record = self.catalog.by_id(&id)?.ok_or(Error::NotFound)?;
@@ -275,7 +334,7 @@ impl Store {
             let parent = record.location.parent();
             self.catalog.register(&parent, &self.metadata(&parent)?)?.id
         };
-        Ok(resource(record, entry, parent_id, hidden))
+        self.resource(record, entry, parent_id, hidden)
     }
 
     pub fn get_path(&self, id: &str, path: &[String]) -> Result<Resource> {
@@ -289,7 +348,7 @@ impl Store {
             let hidden = self.check_visibility(&location)?;
             let entry = self.metadata(&location)?;
             let record = self.catalog.register(&location, &entry)?;
-            current = resource(record, entry, current.id, hidden);
+            current = self.resource(record, entry, current.id, hidden)?;
         }
         Ok(current)
     }
@@ -358,7 +417,7 @@ impl Store {
             .zip(page)
             .map(|(record, (_, entry))| {
                 let hidden = self.check_visibility(&record.location)?;
-                Ok(resource(record, entry, parent_id.to_owned(), hidden))
+                self.resource(record, entry, parent_id.to_owned(), hidden)
             })
             .collect::<Result<_>>()?;
         Ok(Page {
@@ -562,8 +621,8 @@ impl Store {
                 } else {
                     Vec::new()
                 };
-                let faces = if photos_only && supports_image_topic {
-                    faces::list(self.catalog.connection(), &entry.id, &entry.revision)?
+                let faces = if photos_only && faces::supports_file(&entry.name, entry.entry.kind) {
+                    faces::list_metadata(self.catalog.connection(), &entry.id, &entry.revision)?
                 } else {
                     Vec::new()
                 };
@@ -663,8 +722,10 @@ impl Store {
 
     pub fn current_face_job(&self, job: &Job) -> Result<bool> {
         self.with_vault_access(false, |store| {
-            let current = store.current_indexed_entry(&job.id, &job.revision, None)?;
-            Ok(current.is_some_and(|entry| entry.location.path == job.path))
+            let current = store.current_search_entry(&job.id, Some(&job.revision))?;
+            Ok(current.is_some_and(|entry| {
+                entry.location.path == job.path && !entry.processing.face_matching_disabled
+            }))
         })
     }
 
@@ -683,8 +744,10 @@ impl Store {
 
     pub fn photo_faces(&self, id: &str, revision: &str) -> Result<faces::PhotoFaces> {
         let entry = self.live_entry(id, revision)?;
-        if !image_extension(&index::file_extension(&entry.name, entry.entry.kind)) {
-            return Err(Error::Invalid("face detection requires a photo"));
+        if !faces::supports_file(&entry.name, entry.entry.kind) {
+            return Err(Error::Invalid(
+                "face detection requires a supported image, document, or video",
+            ));
         }
         let conn = self.catalog.connection();
         let faces = faces::list(conn, &entry.id, &entry.revision)?;
@@ -738,8 +801,10 @@ impl Store {
         change: Correction,
     ) -> Result<Face> {
         let entry = self.live_entry(id, revision)?;
-        if !image_extension(&index::file_extension(&entry.name, entry.entry.kind)) {
-            return Err(Error::Invalid("face corrections require a photo"));
+        if !faces::supports_file(&entry.name, entry.entry.kind) {
+            return Err(Error::Invalid(
+                "face corrections require a supported image, document, or video",
+            ));
         }
         faces::correct(
             self.catalog.connection(),
@@ -828,6 +893,9 @@ impl Store {
         let mut ready = Vec::with_capacity(documents.len());
         let mut retry = Vec::new();
         for (job, document) in documents {
+            if !self.indexing_allowed(&job)? {
+                continue;
+            }
             if let Some(document) = document
                 && self
                     .files
@@ -983,6 +1051,7 @@ impl Store {
             }),
             upload_id: None,
             preserve_hidden: false,
+            preserve_processing: (false, false),
         })
     }
 
@@ -1126,7 +1195,8 @@ impl Store {
                             let location = source.location.child(&child.name);
                             let hidden = self.check_visibility(&location)?;
                             let record = self.catalog.register(&location, &child.entry)?;
-                            let item = resource(record, child.entry, source.id.clone(), hidden);
+                            let item =
+                                self.resource(record, child.entry, source.id.clone(), hidden)?;
                             self.move_or_merge(item, target.child(&child.name), action, approved)?;
                         }
                     }
@@ -1168,6 +1238,7 @@ impl Store {
                 origin: None,
                 upload_id: None,
                 preserve_hidden: false,
+                preserve_processing: (false, false),
             },
             &replace_revision,
         )
@@ -1247,6 +1318,7 @@ impl Store {
                 origin: None,
                 upload_id: None,
                 preserve_hidden: false,
+                preserve_processing: (false, false),
             };
             if !self.catalog.begin_expired_purge(&intent, now)? {
                 continue;
@@ -1363,6 +1435,7 @@ impl Store {
                 origin: None,
                 upload_id: Some(id.to_owned()),
                 preserve_hidden: false,
+                preserve_processing: (false, false),
             },
             replace_revision,
         )
@@ -1425,6 +1498,7 @@ impl Store {
         let identity = Identity::new(&self.metadata(&from)?);
         let current = self.live_entry(&resource.id, expected)?;
         let preserve_hidden = self.catalog.explicitly_hidden(&current.id)?;
+        let preserve_processing = processing::explicit(self.catalog.connection(), &current.id)?;
         self.trash_resource(current)?;
         let result = self.mutate(Intent {
             id,
@@ -1435,6 +1509,7 @@ impl Store {
             origin: None,
             upload_id: None,
             preserve_hidden,
+            preserve_processing,
         });
         if result.is_err() && self.catalog.pending()?.is_some() {
             staged.cleanup = false;
@@ -1491,6 +1566,7 @@ impl Store {
             origin: None,
             upload_id: None,
             preserve_hidden: false,
+            preserve_processing: (false, false),
         };
         self.publish(intent, replace_revision)
     }
@@ -1646,7 +1722,13 @@ pub(super) fn parse_id(id: &str) -> Result<String> {
         .map_err(|_| Error::Invalid("invalid resource ID"))
 }
 
-fn resource(record: Record, entry: Entry, parent_id: String, hidden: bool) -> Resource {
+fn resource(
+    record: Record,
+    entry: Entry,
+    parent_id: String,
+    hidden: bool,
+    processing: ProcessingState,
+) -> Resource {
     let name = record.origin.as_ref().map_or_else(
         || record.location.name().to_owned(),
         |origin| origin.name.clone(),
@@ -1658,6 +1740,7 @@ fn resource(record: Record, entry: Entry, parent_id: String, hidden: bool) -> Re
         name,
         entry,
         hidden,
+        processing,
         location: record.location,
         origin: record.origin,
     }
@@ -1752,6 +1835,10 @@ mod retention_tests;
 mod vault_tests;
 
 #[cfg(test)]
+#[path = "processing_tests.rs"]
+mod processing_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1844,6 +1931,7 @@ mod tests {
             origin: None,
             upload_id: None,
             preserve_hidden: false,
+            preserve_processing: (false, false),
         };
         store.catalog.begin(&intent).unwrap();
         store.files.rename("before", &store.files, "after").unwrap();

@@ -283,3 +283,23 @@ Generate raster previews on demand from the authorized source. Browser decoders 
 Default human face matching to enabled in the AI Compose overlay and worker startup, and include the existing pinned YuNet and SFace artifacts in standard model preparation. Keep an explicit `ARCDOS_AI_FACE_MATCHING=false` opt-out. Existing visible pictures and supported uploads use the existing bounded background scanner without depending on the gallery or details tab being open.
 
 The AI overlay remains a deployment choice. File operations remain independent of inference, hidden photos retain their existing exclusion from new worker requests, and missing face artifacts continue to leave text and image inference available. Upgrades must prepare the face models and recreate the worker; deployments that explicitly disabled matching keep that override. [Deployment](../deployment/local-ai.md#enable-local-face-matching)
+
+## ADR 036 · Scan document images and sampled videos for faces in the background
+
+**Status** Accepted. Extends ADR 029, ADR 033 and ADR 035.
+
+Extend the existing revision-checked background face scanner to supported PDF/Office images and video frames after native indexing. Enforce an exclusive decimal-MB input limit on both sides of the private worker boundary, configured by `ARCDOS_AI_FACE_MAX_FILE_MB` with a default of 100 and a bounded range of 1–256. Include the decoder version and size setting in the scan identity so upgrades and changed limits revisit existing files. Preserve the existing exclusion of hidden inputs and all confined filesystem reads.
+
+Run document parsing and pinned FFmpeg decoding in disposable, resource-limited children with no shared-files mount. Keep scratch files in private temporary storage and remove them after normal completion or timeout. Bound document images, decoded pixels, video samples, processing time and output faces. Avoid duplicate representatives for repeated faces across a file. File operations and native indexing do not wait for inference.
+
+Store bounded JPEG crops and page/image or timestamp labels beside versioned face vectors in private catalog state. Expose crops through existing authorized, revision-checked face RPCs; omit crops from paged gallery metadata. Keep corrections tied to face location and source label across rescans of identical bytes. Add Faces to supported document/video details without drawing unrelated boxes on the document or video viewer. [Worker setup and limits](../deployment/local-ai.md#prepare-and-recreate-the-background-face-worker)
+
+## ADR 037 · Pause processing with persistent file and folder rules
+
+**Status** Accepted. Extends ADR 008, ADR 009 and ADR 029.
+
+Store independent indexing and face-matching pause flags under opaque entry IDs in the private workspace catalog. A paused folder applies recursively to existing and future descendants; children cannot override a paused ancestor. Flags follow moves and renames and survive saved text edits and replacement of an externally edited inode at the same path. Preserve explicit settings in the recoverable text-save intent without copying inherited restrictions. Expose effective and inherited states in entry metadata and an authorized, revision-checked Connect mutation, with controls in file and folder context menus.
+
+Keep existing indexed content, embeddings, detections and user corrections when paused. Continue observing filesystem metadata and enforce the usual live revision and authorization checks when reading cached results. Remove paused native jobs from the queue, exclude paused entries from extraction and embedding selection, and recheck rules before publishing results from work already running. Resuming queues stale or missing native content; background embedding and face scans revisit eligible entries normally.
+
+Select face jobs from current observed metadata independently of content indexing, so users can pause either pipeline without stopping the other. Preserve root confinement and the existing exclusion of hidden inputs from background inference. A locked caller cannot modify processing rules for a folder containing hidden descendants. [File API](../api/files-v1.md#processing-options)

@@ -78,6 +78,18 @@ pub type OwnedSetEntriesHiddenRequestView = ::buffa::view::OwnedView<
 pub type OwnedSetEntriesHiddenResponseView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenResponseView<'static>,
 >;
+///Shorthand for `OwnedView<SetProcessingOptionsRequestView<'static>>`.
+pub type OwnedSetProcessingOptionsRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::SetProcessingOptionsRequestView<
+        'static,
+    >,
+>;
+///Shorthand for `OwnedView<SetProcessingOptionsResponseView<'static>>`.
+pub type OwnedSetProcessingOptionsResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::SetProcessingOptionsResponseView<
+        'static,
+    >,
+>;
 ///Shorthand for `OwnedView<SaveTextRequestView<'static>>`.
 pub type OwnedSaveTextRequestView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::SaveTextRequestView<'static>,
@@ -496,6 +508,48 @@ for crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenResponseView
 impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::SetEntriesHiddenResponse>
 for ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::SetEntriesHiddenResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
+impl ::connectrpc::Encodable<
+    crate::proto::arcdos::files::v1::SetProcessingOptionsResponse,
+>
+for crate::proto::arcdos::files::v1::__buffa::view::SetProcessingOptionsResponseView<
+    '_,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<
+    crate::proto::arcdos::files::v1::SetProcessingOptionsResponse,
+>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::SetProcessingOptionsResponseView<
+        'static,
+    >,
 > {
     fn encode(
         &self,
@@ -972,6 +1026,12 @@ pub const FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC: ::connectrpc::Spec = ::connectrp
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `SetProcessingOptions` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const FILE_SERVICE_SET_PROCESSING_OPTIONS_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.files.v1.FileService/SetProcessingOptions",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `SaveText` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const FILE_SERVICE_SAVE_TEXT_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/arcdos.files.v1.FileService/SaveText",
@@ -1262,6 +1322,29 @@ pub trait FileService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::arcdos::files::v1::SetEntriesHiddenResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the SetProcessingOptions RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn set_processing_options<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::files::v1::SetProcessingOptionsRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::files::v1::SetProcessingOptionsResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -1635,6 +1718,35 @@ impl<S: FileService> FileServiceExt for S {
             .with_spec(FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC)
             .route_view(
                 FILE_SERVICE_SERVICE_NAME,
+                "SetProcessingOptions",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::files::v1::__buffa::view::SetProcessingOptionsRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::files::v1::SetProcessingOptionsRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.set_processing_options(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::files::v1::SetProcessingOptionsResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FILE_SERVICE_SET_PROCESSING_OPTIONS_SPEC)
+            .route_view(
+                FILE_SERVICE_SERVICE_NAME,
                 "SaveText",
                 {
                     let svc = ::std::sync::Arc::clone(&self);
@@ -1803,6 +1915,12 @@ impl<T: FileService> ::connectrpc::Dispatcher for FileServiceServer<T> {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC),
+                )
+            }
+            "SetProcessingOptions" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FILE_SERVICE_SET_PROCESSING_OPTIONS_SPEC),
                 )
             }
             "SaveText" => {
@@ -2049,6 +2167,28 @@ impl<T: FileService> ::connectrpc::Dispatcher for FileServiceServer<T> {
                         .await?
                         .encode::<
                             crate::proto::arcdos::files::v1::SetEntriesHiddenResponse,
+                        >(format)
+                })
+            }
+            "SetProcessingOptions" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::files::v1::SetProcessingOptionsRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::files::v1::__buffa::view::SetProcessingOptionsRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::files::v1::SetProcessingOptionsRequest,
+                    >::from_parts(&req, &body);
+                    svc.set_processing_options(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::files::v1::SetProcessingOptionsResponse,
                         >(format)
                 })
             }
@@ -2668,6 +2808,51 @@ where
                 &self.transport,
                 &self.config,
                 FILE_SERVICE_SET_ENTRIES_HIDDEN_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the SetProcessingOptions RPC. Sends a request to /arcdos.files.v1.FileService/SetProcessingOptions.
+    pub async fn set_processing_options(
+        &self,
+        request: crate::proto::arcdos::files::v1::SetProcessingOptionsRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::SetProcessingOptionsResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.set_processing_options_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the SetProcessingOptions RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn set_processing_options_with_options(
+        &self,
+        request: crate::proto::arcdos::files::v1::SetProcessingOptionsRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::SetProcessingOptionsResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FILE_SERVICE_SET_PROCESSING_OPTIONS_SPEC
                     .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,

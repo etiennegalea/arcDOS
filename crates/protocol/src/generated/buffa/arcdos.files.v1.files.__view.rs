@@ -2222,6 +2222,16 @@ pub struct EntryView<'a> {
     ///
     /// Field 9: `hidden`
     pub hidden: bool,
+    /// Effective settings, including disabled ancestor folders.
+    ///
+    /// Field 10: `indexing_disabled`
+    pub indexing_disabled: bool,
+    /// Field 11: `face_matching_disabled`
+    pub face_matching_disabled: bool,
+    /// Field 12: `indexing_disabled_by_parent`
+    pub indexing_disabled_by_parent: bool,
+    /// Field 13: `face_matching_disabled_by_parent`
+    pub face_matching_disabled_by_parent: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for EntryView<'a> {
@@ -2333,6 +2343,38 @@ impl<'a> ::buffa::MessageView<'a> for EntryView<'a> {
                 )?;
                 view.hidden = ::buffa::types::decode_bool(&mut cur)?;
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.indexing_disabled = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.face_matching_disabled = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.indexing_disabled_by_parent = ::buffa::types::decode_bool(
+                    &mut cur,
+                )?;
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.face_matching_disabled_by_parent = ::buffa::types::decode_bool(
+                    &mut cur,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -2372,6 +2414,10 @@ impl<'a> ::buffa::MessageView<'a> for EntryView<'a> {
             },
             trashed: self.trashed,
             hidden: self.hidden,
+            indexing_disabled: self.indexing_disabled,
+            face_matching_disabled: self.face_matching_disabled,
+            indexing_disabled_by_parent: self.indexing_disabled_by_parent,
+            face_matching_disabled_by_parent: self.face_matching_disabled_by_parent,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -2416,6 +2462,18 @@ impl<'a> ::buffa::ViewEncode<'a> for EntryView<'a> {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
         if self.hidden {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.indexing_disabled {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.face_matching_disabled {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.indexing_disabled_by_parent {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.face_matching_disabled_by_parent {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
@@ -2463,6 +2521,22 @@ impl<'a> ::buffa::ViewEncode<'a> for EntryView<'a> {
         }
         if self.hidden {
             ::buffa::types::put_bool_field(9u32, self.hidden, buf);
+        }
+        if self.indexing_disabled {
+            ::buffa::types::put_bool_field(10u32, self.indexing_disabled, buf);
+        }
+        if self.face_matching_disabled {
+            ::buffa::types::put_bool_field(11u32, self.face_matching_disabled, buf);
+        }
+        if self.indexing_disabled_by_parent {
+            ::buffa::types::put_bool_field(12u32, self.indexing_disabled_by_parent, buf);
+        }
+        if self.face_matching_disabled_by_parent {
+            ::buffa::types::put_bool_field(
+                13u32,
+                self.face_matching_disabled_by_parent,
+                buf,
+            );
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2517,6 +2591,26 @@ impl<'__a> ::serde::Serialize for EntryView<'__a> {
         }
         if self.hidden {
             __map.serialize_entry("hidden", &self.hidden)?;
+        }
+        if self.indexing_disabled {
+            __map.serialize_entry("indexingDisabled", &self.indexing_disabled)?;
+        }
+        if self.face_matching_disabled {
+            __map.serialize_entry("faceMatchingDisabled", &self.face_matching_disabled)?;
+        }
+        if self.indexing_disabled_by_parent {
+            __map
+                .serialize_entry(
+                    "indexingDisabledByParent",
+                    &self.indexing_disabled_by_parent,
+                )?;
+        }
+        if self.face_matching_disabled_by_parent {
+            __map
+                .serialize_entry(
+                    "faceMatchingDisabledByParent",
+                    &self.face_matching_disabled_by_parent,
+                )?;
         }
         __map.end()
     }
@@ -2656,6 +2750,28 @@ impl EntryOwnedView {
     pub fn hidden(&self) -> bool {
         self.0.reborrow().hidden
     }
+    /// Effective settings, including disabled ancestor folders.
+    ///
+    /// Field 10: `indexing_disabled`
+    #[must_use]
+    pub fn indexing_disabled(&self) -> bool {
+        self.0.reborrow().indexing_disabled
+    }
+    /// Field 11: `face_matching_disabled`
+    #[must_use]
+    pub fn face_matching_disabled(&self) -> bool {
+        self.0.reborrow().face_matching_disabled
+    }
+    /// Field 12: `indexing_disabled_by_parent`
+    #[must_use]
+    pub fn indexing_disabled_by_parent(&self) -> bool {
+        self.0.reborrow().indexing_disabled_by_parent
+    }
+    /// Field 13: `face_matching_disabled_by_parent`
+    #[must_use]
+    pub fn face_matching_disabled_by_parent(&self) -> bool {
+        self.0.reborrow().face_matching_disabled_by_parent
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<EntryView<'static>>> for EntryOwnedView {
     fn from(inner: ::buffa::OwnedView<EntryView<'static>>) -> Self {
@@ -2677,6 +2793,637 @@ impl ::buffa::HasMessageView for super::super::Entry {
     type ViewHandle = EntryOwnedView;
 }
 impl ::serde::Serialize for EntryOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct SetProcessingOptionsRequestView<'a> {
+    /// Field 1: `entry_id`
+    pub entry_id: &'a str,
+    /// Field 2: `expected_revision`
+    pub expected_revision: &'a str,
+    /// Omit a setting to leave it unchanged. Folder rules apply to descendants.
+    ///
+    /// Field 3: `indexing_disabled`
+    pub indexing_disabled: ::core::option::Option<bool>,
+    /// Field 4: `face_matching_disabled`
+    pub face_matching_disabled: ::core::option::Option<bool>,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for SetProcessingOptionsRequestView<'a> {
+    type Owned = super::super::SetProcessingOptionsRequest;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.entry_id = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.expected_revision = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.indexing_disabled = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.face_matching_disabled = Some(
+                    ::buffa::types::decode_bool(&mut cur)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::SetProcessingOptionsRequest,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::SetProcessingOptionsRequest,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::SetProcessingOptionsRequest {
+            entry_id: self.entry_id.to_string(),
+            expected_revision: self.expected_revision.to_string(),
+            indexing_disabled: self.indexing_disabled,
+            face_matching_disabled: self.face_matching_disabled,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for SetProcessingOptionsRequestView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.entry_id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.entry_id) as u64;
+        }
+        if !self.expected_revision.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.expected_revision) as u64;
+        }
+        if self.indexing_disabled.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.face_matching_disabled.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.entry_id.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.entry_id, buf);
+        }
+        if !self.expected_revision.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.expected_revision, buf);
+        }
+        if let Some(v) = self.indexing_disabled {
+            ::buffa::types::put_bool_field(3u32, v, buf);
+        }
+        if let Some(v) = self.face_matching_disabled {
+            ::buffa::types::put_bool_field(4u32, v, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for SetProcessingOptionsRequestView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.entry_id) {
+            __map.serialize_entry("entryId", self.entry_id)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.expected_revision) {
+            __map.serialize_entry("expectedRevision", self.expected_revision)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.indexing_disabled {
+            __map.serialize_entry("indexingDisabled", &__v)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.face_matching_disabled {
+            __map.serialize_entry("faceMatchingDisabled", &__v)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for SetProcessingOptionsRequestView<'a> {
+    const PACKAGE: &'static str = "arcdos.files.v1";
+    const NAME: &'static str = "SetProcessingOptionsRequest";
+    const FULL_NAME: &'static str = "arcdos.files.v1.SetProcessingOptionsRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetProcessingOptionsRequest";
+}
+::buffa::impl_default_view_instance!(SetProcessingOptionsRequestView);
+::buffa::impl_view_reborrow!(SetProcessingOptionsRequestView);
+/** Self-contained, `'static` owned view of a `SetProcessingOptionsRequest` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`SetProcessingOptionsRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`SetProcessingOptionsRequestView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct SetProcessingOptionsRequestOwnedView(
+    ::buffa::OwnedView<SetProcessingOptionsRequestView<'static>>,
+);
+impl SetProcessingOptionsRequestOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SetProcessingOptionsRequestOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SetProcessingOptionsRequestOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::SetProcessingOptionsRequest,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SetProcessingOptionsRequestOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`SetProcessingOptionsRequestView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &SetProcessingOptionsRequestView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::SetProcessingOptionsRequest {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `entry_id`
+    #[must_use]
+    pub fn entry_id(&self) -> &'_ str {
+        self.0.reborrow().entry_id
+    }
+    /// Field 2: `expected_revision`
+    #[must_use]
+    pub fn expected_revision(&self) -> &'_ str {
+        self.0.reborrow().expected_revision
+    }
+    /// Omit a setting to leave it unchanged. Folder rules apply to descendants.
+    ///
+    /// Field 3: `indexing_disabled`
+    #[must_use]
+    pub fn indexing_disabled(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().indexing_disabled
+    }
+    /// Field 4: `face_matching_disabled`
+    #[must_use]
+    pub fn face_matching_disabled(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().face_matching_disabled
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<SetProcessingOptionsRequestView<'static>>>
+for SetProcessingOptionsRequestOwnedView {
+    fn from(
+        inner: ::buffa::OwnedView<SetProcessingOptionsRequestView<'static>>,
+    ) -> Self {
+        SetProcessingOptionsRequestOwnedView(inner)
+    }
+}
+impl ::core::convert::From<SetProcessingOptionsRequestOwnedView>
+for ::buffa::OwnedView<SetProcessingOptionsRequestView<'static>> {
+    fn from(wrapper: SetProcessingOptionsRequestOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<SetProcessingOptionsRequestView<'static>>>
+for SetProcessingOptionsRequestOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<SetProcessingOptionsRequestView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::SetProcessingOptionsRequest {
+    type View<'a> = SetProcessingOptionsRequestView<'a>;
+    type ViewHandle = SetProcessingOptionsRequestOwnedView;
+}
+impl ::serde::Serialize for SetProcessingOptionsRequestOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct SetProcessingOptionsResponseView<'a> {
+    /// Field 1: `entry`
+    pub entry: ::buffa::MessageFieldView<super::super::__buffa::view::EntryView<'a>>,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for SetProcessingOptionsResponseView<'a> {
+    type Owned = super::super::SetProcessingOptionsResponse;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.entry.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.entry = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::EntryView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::SetProcessingOptionsResponse,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::SetProcessingOptionsResponse,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::SetProcessingOptionsResponse {
+            entry: match self.entry.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Entry,
+                        ::buffa::Inline<super::super::Entry>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for SetProcessingOptionsResponseView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.entry.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.entry.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.entry.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.entry.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for SetProcessingOptionsResponseView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            if let ::core::option::Option::Some(__v) = self.entry.as_option() {
+                __map.serialize_entry("entry", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for SetProcessingOptionsResponseView<'a> {
+    const PACKAGE: &'static str = "arcdos.files.v1";
+    const NAME: &'static str = "SetProcessingOptionsResponse";
+    const FULL_NAME: &'static str = "arcdos.files.v1.SetProcessingOptionsResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.files.v1.SetProcessingOptionsResponse";
+}
+::buffa::impl_default_view_instance!(SetProcessingOptionsResponseView);
+::buffa::impl_view_reborrow!(SetProcessingOptionsResponseView);
+/** Self-contained, `'static` owned view of a `SetProcessingOptionsResponse` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`SetProcessingOptionsResponseView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`SetProcessingOptionsResponseView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct SetProcessingOptionsResponseOwnedView(
+    ::buffa::OwnedView<SetProcessingOptionsResponseView<'static>>,
+);
+impl SetProcessingOptionsResponseOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SetProcessingOptionsResponseOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SetProcessingOptionsResponseOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::SetProcessingOptionsResponse,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SetProcessingOptionsResponseOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`SetProcessingOptionsResponseView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &SetProcessingOptionsResponseView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::SetProcessingOptionsResponse {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `entry`
+    #[must_use]
+    pub fn entry(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::EntryView<'_>> {
+        &self.0.reborrow().entry
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<SetProcessingOptionsResponseView<'static>>>
+for SetProcessingOptionsResponseOwnedView {
+    fn from(
+        inner: ::buffa::OwnedView<SetProcessingOptionsResponseView<'static>>,
+    ) -> Self {
+        SetProcessingOptionsResponseOwnedView(inner)
+    }
+}
+impl ::core::convert::From<SetProcessingOptionsResponseOwnedView>
+for ::buffa::OwnedView<SetProcessingOptionsResponseView<'static>> {
+    fn from(wrapper: SetProcessingOptionsResponseOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<
+    ::buffa::OwnedView<SetProcessingOptionsResponseView<'static>>,
+> for SetProcessingOptionsResponseOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<SetProcessingOptionsResponseView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::SetProcessingOptionsResponse {
+    type View<'a> = SetProcessingOptionsResponseView<'a>;
+    type ViewHandle = SetProcessingOptionsResponseOwnedView;
+}
+impl ::serde::Serialize for SetProcessingOptionsResponseOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

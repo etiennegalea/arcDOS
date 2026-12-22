@@ -19,6 +19,7 @@ use tokio::{
 
 use super::ai_client::{AiClient, AiError, EmbeddingModel, Embeddings, MAX_IMAGE_BYTES};
 use super::catalog::{HAS_HIDDEN_LIVE_ENTRIES, VISIBLE_ENTRY};
+use super::processing::INDEXING_ALLOWED;
 use super::progress::IndexingProgress;
 use super::store::revision;
 
@@ -767,6 +768,16 @@ pub(super) fn read_image(
     path: &str,
     expected: &str,
 ) -> io::Result<ImageRead> {
+    read_bounded_file(root, id, path, expected, MAX_IMAGE_BYTES)
+}
+
+pub(super) fn read_bounded_file(
+    root: &Root,
+    id: &str,
+    path: &str,
+    expected: &str,
+    limit: u64,
+) -> io::Result<ImageRead> {
     let before = match root.metadata(path) {
         Ok(entry) => entry,
         Err(error) if arcdos_filesystem::omitted_entry(&error) => return Ok(ImageRead::Stale),
@@ -775,7 +786,7 @@ pub(super) fn read_image(
     if before.kind != Kind::File || revision(id, &before) != expected {
         return Ok(ImageRead::Stale);
     }
-    if !(1..=MAX_IMAGE_BYTES).contains(&before.size) {
+    if !(1..=limit).contains(&before.size) {
         return Ok(ImageRead::Unsupported);
     }
     let file = match root.open_file(path) {
@@ -790,7 +801,7 @@ pub(super) fn read_image(
         return Ok(ImageRead::Stale);
     }
     let mut bytes = Vec::new();
-    (&file).take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
+    (&file).take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 != before.size || Entry::from_file(&file)? != before {
         return Ok(ImageRead::Stale);
     }
@@ -856,7 +867,7 @@ impl IndexDb {
         let sql = format!(
             "SELECT s.entry_id, s.revision,
                     (e.area=0 AND e.path=s.indexed_path AND s.indexed_revision=s.revision
-                     AND ({VISIBLE_ENTRY})) IS TRUE,
+                     AND ({VISIBLE_ENTRY}) AND ({INDEXING_ALLOWED})) IS TRUE,
                     s.content_sha256, e.path, s.extension
              FROM search_state s JOIN entries e ON e.id=s.entry_id
              WHERE s.entry_id>?1 ORDER BY s.entry_id LIMIT ?2"
@@ -943,7 +954,7 @@ impl IndexDb {
                SELECT 1 FROM search_state s JOIN entries e ON e.id=s.entry_id
                WHERE s.entry_id=?1 AND e.area=0 AND e.path=s.indexed_path AND e.path=?4
                  AND s.revision=?2 AND s.indexed_revision=?2 AND s.content_sha256 IS ?3
-                 AND ({VISIBLE_ENTRY})
+                 AND ({VISIBLE_ENTRY}) AND ({INDEXING_ALLOWED})
              )"
         );
         Ok(self.catalog.prepare_cached(&sql)?.query_row(
@@ -1145,6 +1156,59 @@ mod tests {
         assert!(db.next().unwrap().0.is_none());
         store.set_entries_hidden(&[folder.id], false).unwrap();
         assert_eq!(db.next().unwrap().0.unwrap().texts, ["orchard"]);
+    }
+
+    #[test]
+    fn paused_indexing_discards_inflight_embeddings_and_keeps_cached_vectors() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::open(data.path()).unwrap();
+        fs::write(data.path().join("files/note.txt"), "orchard").unwrap();
+        store.observe_path("note.txt").unwrap();
+        let job = store.index_jobs(1).unwrap().pop().unwrap();
+        let id = job.id.clone();
+        let revision = job.revision.clone();
+        let document = Document::read(&store.files_root(), &job, None).unwrap();
+        store.write_index_batch(vec![(job, document)]).unwrap();
+        let mut db = IndexDb::open(
+            &data.path().join("state"),
+            "test-model".into(),
+            2,
+            EmbeddingKind::Text,
+        )
+        .unwrap();
+        let selected = db.next().unwrap().0.unwrap();
+        store
+            .set_processing_options(&id, &revision, Some(true), None)
+            .unwrap();
+        assert!(!db.is_current(&selected).unwrap());
+        assert!(!db.save(selected, vec![vec![1.0, 0.0]]).unwrap());
+        db.after.clear();
+        assert!(db.next().unwrap().0.is_none());
+        store
+            .set_processing_options(&id, &revision, Some(false), None)
+            .unwrap();
+        db.after.clear();
+        let selected = db.next().unwrap().0.unwrap();
+        assert!(db.save(selected, vec![vec![1.0, 0.0]]).unwrap());
+        store
+            .set_processing_options(&id, &revision, Some(true), None)
+            .unwrap();
+        db.after.clear();
+        assert!(db.next().unwrap().0.is_none());
+        assert!(
+            db.embeddings
+                .file_revision(&db.model, &id)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            store
+                .search("orchard", &super::super::index::SearchFilter::default(), 10)
+                .unwrap()
+                .0
+                .len(),
+            1
+        );
     }
 
     #[test]

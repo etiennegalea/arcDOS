@@ -43,6 +43,7 @@ fn photo_face_details_recheck_visibility_revisions_and_group_representatives() {
                 vec![FaceEmbedding {
                     bounds: [0.1, 0.1, 0.3, 0.4],
                     vector,
+                    ..Default::default()
                 }],
             )
             .unwrap();
@@ -78,6 +79,33 @@ fn photo_face_details_recheck_visibility_revisions_and_group_representatives() {
         1,
         "stale groups must not be exposed even while unlocked"
     );
+}
+
+#[test]
+fn face_input_reads_enforce_the_configured_limit_before_reading_contents() {
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path()).unwrap();
+    fs::write(data.path().join("files/limit.mp4"), b"0123456789").unwrap();
+    let entry = lookup(&store, "limit.mp4");
+    use super::super::semantic::{ImageRead, read_bounded_file};
+    assert!(matches!(
+        read_bounded_file(
+            &store.files_root(),
+            &entry.id,
+            "limit.mp4",
+            &entry.revision,
+            9
+        )
+        .unwrap(),
+        ImageRead::Unsupported
+    ));
+    assert!(
+        matches!(read_bounded_file(&store.files_root(), &entry.id, "limit.mp4", &entry.revision, 10).unwrap(), ImageRead::Ready(bytes, _) if bytes.len() == 10)
+    );
+    assert!(matches!(
+        read_bounded_file(&store.files_root(), &entry.id, "limit.mp4", "stale", 100).unwrap(),
+        ImageRead::Stale
+    ));
 }
 
 #[test]

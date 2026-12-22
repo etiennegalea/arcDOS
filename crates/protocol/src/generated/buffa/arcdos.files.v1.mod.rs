@@ -30,6 +30,8 @@ pub mod __buffa {
         reg.register_json_any(super::__LOCK_WORKSPACE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__LOCK_WORKSPACE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__ENTRY_JSON_ANY);
+        reg.register_json_any(super::__SET_PROCESSING_OPTIONS_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SET_PROCESSING_OPTIONS_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__SET_ENTRIES_HIDDEN_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SET_ENTRIES_HIDDEN_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_ENTRY_REQUEST_JSON_ANY);
@@ -106,6 +108,14 @@ pub use self::__buffa::view::LockWorkspaceResponseOwnedView;
 pub use self::__buffa::view::EntryView;
 #[doc(inline)]
 pub use self::__buffa::view::EntryOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SetProcessingOptionsRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::SetProcessingOptionsRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SetProcessingOptionsResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::SetProcessingOptionsResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::SetEntriesHiddenRequestView;
 #[doc(inline)]

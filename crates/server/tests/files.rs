@@ -732,3 +732,56 @@ async fn active_transfers_are_shared_between_clients_until_the_upload_or_stream_
     let remote: Value = serde_json::from_slice(&send(&app, list(observer)).await.2).unwrap();
     assert!(remote.get("transfers").is_none());
 }
+
+#[tokio::test]
+async fn processing_options_are_authenticated_revision_checked_and_inherited() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    fs::create_dir(fixture.data.join("files/folder")).unwrap();
+    fs::write(
+        fixture.data.join("files/folder/child.txt"),
+        b"synthetic child",
+    )
+    .unwrap();
+    let folder = file(&app, "GetEntry", json!({"path":["folder"]})).await["entry"].clone();
+    let payload = json!({"entryId":folder["entryId"],"expectedRevision":folder["revision"],"indexingDisabled":true});
+    let path = "/arcdos.files.v1.FileService/SetProcessingOptions";
+    let unauthenticated = Request::post(path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("connect-protocol-version", "1")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    assert_eq!(
+        send(&app, unauthenticated).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut stale = payload.clone();
+    stale["expectedRevision"] = json!("stale");
+    assert_eq!(
+        rpc(&app, "FileService", "SetProcessingOptions", stale)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let updated = file(&app, "SetProcessingOptions", payload).await;
+    assert_eq!(updated["entry"]["indexingDisabled"], true);
+    assert_ne!(updated["entry"]["faceMatchingDisabled"], true);
+    let child =
+        file(&app, "GetEntry", json!({"path":["folder","child.txt"]})).await["entry"].clone();
+    assert_eq!(child["indexingDisabledByParent"], true);
+    let (status, _) = rpc(
+        &app,
+        "FileService",
+        "SetProcessingOptions",
+        json!({
+            "entryId":child["entryId"],"expectedRevision":child["revision"],"indexingDisabled":false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let changed = file(&app, "SetProcessingOptions", json!({
+        "entryId":child["entryId"],"expectedRevision":child["revision"],"faceMatchingDisabled":true
+    })).await;
+    assert_eq!(changed["entry"]["faceMatchingDisabled"], true);
+    assert_eq!(changed["entry"]["indexingDisabled"], true);
+}

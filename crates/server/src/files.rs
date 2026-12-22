@@ -7,6 +7,7 @@ mod http;
 mod index;
 mod live_transfers;
 mod observer;
+mod processing;
 mod progress;
 mod rpc;
 mod semantic;

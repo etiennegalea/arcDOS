@@ -93,9 +93,43 @@ For an existing deployment, run the helper once to prepare the face models, remo
 
 To opt out, set `ARCDOS_AI_FACE_MATCHING=false` in `.env` and recreate the worker. Pass `sudo env ARCDOS_AI_FACE_MATCHING=false bash scripts/prepare-semantic-search.sh` when preparing a deployment that should omit face artifacts; the helper does not read `.env` automatically.
 
-The optional worker processes visible raster photos in configured workspaces that use the AI overlay. Vault-hidden photos are skipped for new scans. Initial indexing runs in the background and can take time on a large library. Use **Refresh photos** in the Photos view to pick up completed scans.
+The worker processes visible supported images, document images, and sampled video frames in configured workspaces that use the AI overlay. Vault-hidden files are skipped for new scans. The scanner runs independently of the browser and continuously discovers newly indexed files, including files copied into storage outside ArcDOS. Initial indexing runs in the background and can take time on a large library. Use **Refresh photos** in the Photos view to pick up completed scans.
 
-Once enabled, face recognition automatically scans supported new uploads and existing pictures; opening Photos or a picture is not required to schedule it. Use the **Face group** filter to browse matches. Open a picture from Files or Photos and choose **Faces** in its details pane to see face borders and a grid of detected faces. Select a face to name or rename its group, move it to an existing group, start a new group, or hide and restore it. Unnamed detections remain visible in the grid. Switching to **Details**, closing the mobile details pane, or navigating to another picture removes the borders. Named groups are also searchable from Photos and appear under **People and pets**. Pet names use the manual photo labels.
+Set `ARCDOS_AI_FACE_MAX_FILE_MB=100` in the root `.env` file to scan files smaller than 100 decimal MB (100,000,000 bytes). This is the default; accepted settings are integers from 1 to 256. Compose passes the same setting to the server and worker, and each enforces it before processing file contents. Changing it and recreating both services makes previously size-limited files eligible for another scan. This limit applies to face processing; text extraction and CLIP image search retain their separate limits.
+
+Supported face inputs are JPEG, PNG, WebP, GIF, BMP, TIFF and AVIF; embedded raster images in PDF, DOCX, XLSX, PPTX, ODT, ODS and ODP documents; and MP4/M4V/MOV, WebM/MKV, AVI, OGV, MPEG/MPG and TS video. Text-only documents have no faces to detect. Legacy binary Office files and unsupported or encrypted documents do not produce detections.
+
+Document decoding examines at most 32 embedded images, with PDF traversal limited to 256 pages. Video processing takes up to 16 frames distributed through clips of at most 24 hours, targeting one sample per ten seconds for short clips. Faces visible only between samples can be missed. Repeated matches within a file share one representative. Each file returns at most 16 detections and small JPEG crops for the Faces tab. Video crops include timestamps; document crops include page/image labels. Image and video dimensions remain bounded to 16 million pixels. Decoder children have memory, CPU and wall-clock limits; decoding and inference do not block file operations.
+
+### Prepare and recreate the background face worker
+
+From an updated **source checkout** on the VM, set these values in `.env`:
+
+```dotenv
+ARCDOS_AI_FACE_MATCHING=true
+ARCDOS_AI_FACE_MAX_FILE_MB=100
+```
+
+Use the same Compose project and overlays as the running stack. For the documented tunnel, AI and document-extraction setup:
+
+```sh
+arcdos() {
+  sudo docker compose --env-file .env \
+    -f deploy/compose.tunnel.yml -f deploy/compose.ai.yml \
+    -f deploy/compose.extract.yml "$@"
+}
+arcdos config --quiet
+sudo bash scripts/prepare-semantic-search.sh
+arcdos up --build --force-recreate --detach --wait --wait-timeout 180 server ai-worker
+arcdos ps server ai-worker
+arcdos logs --tail 50 ai-worker
+```
+
+Keep any existing Keycloak or workspace overlays in the function. If `.env` uses custom model/token paths, pass the same `ARCDOS_AI_MODEL_DIR` and `ARCDOS_AI_TOKEN_PATH` values explicitly to the preparation helper. Release deployments must first use images containing document/video face support, then use their normal `pull` and image-only `up --no-build` commands. A published older image does not gain these features just by setting the new variable.
+
+The detached worker runs in the background with `restart: unless-stopped`. The server starts its scanner automatically and rechecks file revisions before publishing faces. No open browser, manual indexing button, separate cron job or model download at worker startup is required. After a container restart, unprocessed indexed files are rediscovered from catalog state.
+
+Face recognition automatically scans supported new uploads and existing files; opening Photos or a file is not required to schedule it. Use the **Face group** filter to browse photo/video matches. Open a supported file from Files or Photos and choose **Faces** in its details pane to see detected face crops. Pictures show borders only while Faces is open. Select a face to name or rename its group, move it to an existing group, start a new group, or hide and restore it. Unnamed detections remain visible in the grid. Switching to **Details**, closing the mobile details pane, or navigating to another file removes the borders. Named groups are also searchable from Photos and appear under **People and pets**. Pet names use the manual photo labels.
 
 The pilot compares cosine scores with up to 4,096 current group representatives. Its initial threshold is 0.50 with a minimum 0.08 gap over the runner-up. It starts a separate group when the match is ambiguous. Evaluate group precision, missed faces, backfill time and memory on the target VM before indexing a larger collection. The private workspace catalog stores boxes and vectors. Turning off face matching pauses inference. Permanently removing a photo removes its stored detections. [OpenCV YuNet and SFace guide](https://docs.opencv.org/4.13.0/d0/dd4/tutorial_dnn_face.html)
 
@@ -159,7 +193,7 @@ docker build -f deploy/Dockerfile.ai-worker -t arcdos-ai:local .
 docker network create --internal arcdos-ai
 docker run -d --name arcdos-ai-worker --network arcdos-ai --network-alias ai-worker \
   --read-only --cap-drop=ALL --security-opt=no-new-privileges --restart unless-stopped \
-  --cpus 2 --memory 768m --pids-limit 64 \
+  --cpus 2 --memory 1536m --pids-limit 64 \
   --mount type=bind,source=/srv/arcdos/models/minilm,target=/models,readonly \
   --mount type=bind,source=/etc/arcdos/ai-token,target=/run/arcdos-ai-token,readonly \
   -e ARCDOS_AI_BIND_HOST=0.0.0.0 \

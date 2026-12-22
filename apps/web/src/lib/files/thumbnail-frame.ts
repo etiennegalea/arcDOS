@@ -159,30 +159,33 @@ async function pdfFrame(blob: Blob, signal: AbortSignal, resolution: number) {
   }
 }
 
-async function videoFrame(entry: Entry, type: string, load: ContentLoader, signal: AbortSignal, resolution: number) {
-  const video = document.createElement('video');
+export async function boundedVideoSource(entry: Entry, type: string, load: ContentLoader, video: HTMLVideoElement, signal: AbortSignal) {
   // A QuickTime file can carry the same video as MP4 even when the browser rejects its MIME type.
   const playbackType = type === 'video/quicktime' && !video.canPlayType(type) ? 'video/mp4' : type;
+  const large = entry.sizeBytes > BigInt(videoBudget);
+  const boundedLoad = withinVideoBudget(load, large);
+  if (large) return openMediaStream(entry.entryId, playbackType, boundedLoad, signal);
+
+  const preview = await loadPreview(entry, boundedLoad, signal);
+  signal.throwIfAborted();
+  if (preview.kind !== 'video') return null;
+  const blob = preview.blob.type === playbackType
+    ? preview.blob : preview.blob.slice(0, preview.blob.size, playbackType);
+  const url = URL.createObjectURL(blob);
+  signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
+  return url;
+}
+
+async function videoFrame(entry: Entry, type: string, load: ContentLoader, signal: AbortSignal, resolution: number) {
+  const video = document.createElement('video');
   video.preload = 'auto';
   video.muted = true;
   video.playsInline = true;
 
   const stream = new AbortController();
-  const large = entry.sizeBytes > BigInt(videoBudget);
-  const boundedLoad = withinVideoBudget(load, large);
-  let objectUrl: string | undefined;
   try {
-    // Let the browser request the ranges it needs for larger movies.
-    let url = large
-      ? await openMediaStream(entry.entryId, playbackType, boundedLoad, AbortSignal.any([signal, stream.signal]))
-      : null;
+    const url = await boundedVideoSource(entry, type, load, video, AbortSignal.any([signal, stream.signal]));
     signal.throwIfAborted();
-    if (!url && !large) {
-      const preview = await loadPreview(entry, boundedLoad, signal);
-      if (preview.kind !== 'video') return null;
-      url = objectUrl = URL.createObjectURL(preview.blob.type === playbackType
-        ? preview.blob : preview.blob.slice(0, preview.blob.size, playbackType));
-    }
     if (!url) return null;
 
     const listeners = new AbortController();
@@ -219,14 +222,13 @@ async function videoFrame(entry: Entry, type: string, load: ContentLoader, signa
     stream.abort();
     video.removeAttribute('src');
     video.load();
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
 }
 
 function withinVideoBudget(load: ContentLoader, large: boolean): ContentLoader {
   let remaining = videoBudget;
   return async (id, options) => {
-    if (remaining <= 0) throw new Error('Movie thumbnail byte limit reached.');
+    if (remaining <= 0) throw new Error('Video preview byte limit reached.');
     if (large) {
       const headers = new Headers(options?.headers);
       const range = /^bytes=(\d+)-(\d*)$/i.exec(headers.get('Range') ?? 'bytes=0-');
@@ -243,7 +245,7 @@ function withinVideoBudget(load: ContentLoader, large: boolean): ContentLoader {
       transform(chunk, controller) {
         remaining -= chunk.byteLength;
         if (remaining >= 0) controller.enqueue(chunk);
-        else controller.error(new Error('Movie thumbnail byte limit reached.'));
+        else controller.error(new Error('Video preview byte limit reached.'));
       }
     }));
     return new Response(body, response);

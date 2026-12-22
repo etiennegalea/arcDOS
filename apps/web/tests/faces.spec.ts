@@ -163,3 +163,35 @@ test('hides mobile face borders when the details pane closes and reports save co
   await preview.getByRole('button', { name: 'Show details', exact: true }).click();
   await expect(preview.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true');
 });
+
+for (const name of ['meeting.docx', 'meeting.mp4']) {
+  test(`shows saved face crops and source details for ${name}`, async ({ page }) => {
+    await fixture(page);
+    const thumbnail = Buffer.from(await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 64;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = 'orange';
+      context.fillRect(0, 0, 64, 64);
+      return canvas.toDataURL('image/jpeg').split(',')[1];
+    }), 'base64');
+    await page.route('**/arcdos.files.v1.FileService/GetEntry', route => {
+      const request = fromBinary(GetEntryRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
+      const entry = request.entryId === photo.entryId || request.path.at(-1) === name ? { ...photo, name } : root;
+      return route.fulfill(wire(GetEntryResponseSchema, { entry }));
+    });
+    const sourceLabel = name.endsWith('.mp4') ? 'Video 00:00:07' : 'Image 1';
+    await page.route('**/arcdos.search.v1.SearchService/GetPhotoFaces', route => route.fulfill(wire(GetPhotoFacesResponseSchema, {
+      scanComplete: true, faces: [{ faceId: 'document-face', groupId: 'unassigned', left: .1, top: .1, right: .5, bottom: .5, thumbnail, sourceLabel }]
+    })));
+    await page.goto(`/files/${name}`);
+    const preview = page.getByRole('dialog', { name });
+    await preview.getByRole('tab', { name: 'Faces', exact: true }).click();
+    const crop = preview.getByRole('button', { name: 'Face 1, ungrouped', exact: true });
+    await expect(crop.locator('img')).toHaveJSProperty('naturalWidth', 64);
+    await expect(preview.locator('.face-box')).toHaveCount(0);
+    await expect(preview.getByRole('form', { name: 'Face corrections' })).toHaveCount(0);
+    await crop.click();
+    await expect(preview.getByRole('form', { name: 'Face corrections' }).getByText(sourceLabel, { exact: true })).toBeVisible();
+  });
+}

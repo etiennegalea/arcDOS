@@ -4291,6 +4291,25 @@ pub struct PhotoFace {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub manual: bool,
+    /// Bounded JPEG face crop, including faces from documents and video frames.
+    ///
+    /// Field 10: `thumbnail`
+    #[serde(
+        rename = "thumbnail",
+        with = "::buffa::json_helpers::bytes",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_bytes"
+    )]
+    pub thumbnail: ::buffa::alloc::vec::Vec<u8>,
+    /// Page/image or video timestamp label. Empty for a standalone picture.
+    ///
+    /// Field 11: `source_label`
+    #[serde(
+        rename = "sourceLabel",
+        alias = "source_label",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub source_label: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -4307,6 +4326,8 @@ impl ::core::fmt::Debug for PhotoFace {
             .field("bottom", &self.bottom)
             .field("hidden", &self.hidden)
             .field("manual", &self.manual)
+            .field("thumbnail", &self.thumbnail)
+            .field("source_label", &self.source_label)
             .finish()
     }
 }
@@ -4364,6 +4385,12 @@ impl ::buffa::Message for PhotoFace {
         if self.manual {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if !self.thumbnail.is_empty() {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(&self.thumbnail) as u64;
+        }
+        if !self.source_label.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.source_label) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4400,6 +4427,12 @@ impl ::buffa::Message for PhotoFace {
         }
         if self.manual {
             ::buffa::types::put_bool_field(9u32, self.manual, buf);
+        }
+        if !self.thumbnail.is_empty() {
+            ::buffa::types::put_shared_bytes_field(10u32, &self.thumbnail, buf);
+        }
+        if !self.source_label.is_empty() {
+            ::buffa::types::put_string_field(11u32, &self.source_label, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4477,6 +4510,20 @@ impl ::buffa::Message for PhotoFace {
                 )?;
                 self.manual = ::buffa::types::decode_bool(buf)?;
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(&mut self.thumbnail, buf)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.source_label, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -4494,6 +4541,8 @@ impl ::buffa::Message for PhotoFace {
         self.bottom = 0f32;
         self.hidden = false;
         self.manual = false;
+        self.thumbnail.clear();
+        self.source_label.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

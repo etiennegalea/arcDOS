@@ -2,7 +2,7 @@
 
 ## Current focus
 
-Keycloak is the web and Android migration path. Cloudflare Access remains available for existing deployments and rollback. Keycloak deployment acceptance is pending. The local text semantic-search worker is running on the Proxmox VM. Bounded PDF, DOCX, and XLSX extraction and optional visual image search are implemented. Their deployment acceptance is pending. OCR, video indexing, document chat, and AI-proposed changes remain deferred.
+Keycloak is the web and Android migration path. Cloudflare Access remains available for existing deployments and rollback. Keycloak deployment acceptance is pending. The local text semantic-search worker is running on the Proxmox VM. Bounded PDF, DOCX, and XLSX extraction and optional visual image search are implemented. Their deployment acceptance is pending. OCR, general video search, document chat, and AI-proposed changes remain deferred.
 
 The status notes below distinguish implementation from deployment acceptance. Each deployment still needs its own authentication, resource, and recovery checks.
 
@@ -98,7 +98,7 @@ Exit when a user can ask questions about their indexed documents, open supportin
 ### M6.4 · Confirmed changes and later media work (deferred)
 
 - Represent AI-proposed file changes as data. Require explicit user confirmation before server-side validation, execution, and auditing.
-- Add OCR, video indexing, and a separate face subsystem in later increments with their own acceptance checks.
+- Add OCR and general video search in later increments with their own acceptance checks. Bounded document/video face processing is implemented in M6.5.
 
 ### M6.5 · Image search and result relationships
 
@@ -107,7 +107,8 @@ Exit when a user can ask questions about their indexed documents, open supportin
 - [x] Group images by inferred subject in the File map and expose full-vector visual neighbors for a selected image.
 - [x] Assign, clear, or restore automatic image topics for individual images and batches. Preserve manual decisions across search rebuilds.
 - [x] Browse images across an active workspace with search, category and format filters, and editable names for people and pets.
-- [x] Enable local human face grouping by default with the AI worker, including automatic upload scans, group names, and per-face corrections for mistaken matches. An explicit setting can disable it.
+- [x] Enable local human face grouping by default with the AI worker, including automatic scans after indexing, document images, sampled video frames, group names, and per-face corrections. A shared file-size setting defaults to 100 decimal MB; an explicit setting can disable face matching.
+- [x] Pause indexing and face matching independently from file and folder context menus, with recursive persistent rules that keep existing results and resume eligible work when enabled.
 - [ ] Evaluate face grouping precision and throughput on the target VM. Add group-wide merge and undo, and evaluate individual pet matching separately.
 - [ ] Evaluate topic coverage and visual-neighbor precision on representative images from the target deployment.
 - [ ] Enable the pinned CLIP models on the target VM and record retrieval quality, CPU and RAM usage, and keyword fallback during worker outages.

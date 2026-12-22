@@ -271,6 +271,8 @@ class ReleaseBundleTests(unittest.TestCase):
                     self.assertEqual(service["image"], f"{NAMESPACE}/{name}:{VERSION}")
                     mounts = {mount["target"]: mount for mount in service.get("volumes", [])}
                     if name == "server":
+                        if "ai" in overlays:
+                            self.assertEqual(service["environment"]["ARCDOS_AI_FACE_MAX_FILE_MB"], "100")
                         self.assertEqual(mounts["/data"]["source"], "/srv/synthetic/custom-data")
                         self.assertTrue(service["read_only"])
                         self.assertIn(
@@ -303,6 +305,7 @@ class ReleaseBundleTests(unittest.TestCase):
                     if name == "ai-worker":
                         self.assertEqual(mounts["/models"]["source"], "/srv/synthetic/custom-models")
                         self.assertEqual(service["environment"]["ARCDOS_AI_FACE_MATCHING"], "true")
+                        self.assertEqual(service["environment"]["ARCDOS_AI_FACE_MAX_FILE_MB"], "100")
 
     def test_face_matching_can_be_explicitly_disabled_in_release_compose(self):
         output, _ = self.package()
@@ -317,6 +320,21 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         worker = json.loads(result.stdout)["services"]["ai-worker"]
         self.assertEqual(worker["environment"]["ARCDOS_AI_FACE_MATCHING"], "false")
+
+    def test_face_file_limit_propagates_to_both_server_and_worker(self):
+        output, _ = self.package()
+        bundle = self.unpack(output)
+        (bundle / ".env").write_bytes((bundle / ".env.example").read_bytes())
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", ".env", "-f", "deploy/compose.tunnel.yml",
+             "-f", "deploy/compose.ai.yml", "config", "--format", "json"],
+            cwd=bundle, env=dict(self.environment, ARCDOS_AI_FACE_MAX_FILE_MB="25"),
+            text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        services = json.loads(result.stdout)["services"]
+        for service in ("server", "ai-worker"):
+            self.assertEqual(services[service]["environment"]["ARCDOS_AI_FACE_MAX_FILE_MB"], "25")
 
 
 unittest.main(argv=[sys.argv[0]], verbosity=2)

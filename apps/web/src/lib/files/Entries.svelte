@@ -6,6 +6,7 @@
   import { searchableFileTypes } from './file-types';
   import Icon from './Icon.svelte';
   import GifTile from './GifTile.svelte';
+  import VideoHoverPreview from './VideoHoverPreview.svelte';
   import type { ContentLoader } from './preview';
   import PhotoDateScrollbar from './PhotoDateScrollbar.svelte';
   import { formatPhotoDate, layoutPhotos, photoRowAt, type PhotoDay } from './photo-layout';
@@ -41,12 +42,13 @@
     loadThumbnail?: ThumbnailLoader;
     loadContent?: ContentLoader;
     gifPlayback?: GifPlayback;
+    videoHoverPreview?: boolean;
   };
 
   let {
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
-    readOnly = false, autoLoad = true, loadThumbnail, loadContent, gifPlayback = 'off', openWithOneClick = false,
+    readOnly = false, autoLoad = true, loadThumbnail, loadContent, gifPlayback = 'off', videoHoverPreview = false, openWithOneClick = false,
     onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
     listLabel = 'Files and folders', photoDays, canSelectDays = false, orderedThumbnails = true, selectionMode = false
   }: Props = $props();
@@ -56,10 +58,10 @@
   const GRID_ROW = 146;
   const GRID_COLUMN = 170;
   const DRAG_FORMAT = 'application/x-arcdos-entry-ids';
-  const MAX_THUMBNAILS = 24;
-  const MAX_PHOTO_THUMBNAILS = 48;
+  const MAX_BUFFER_THUMBNAILS_PER_SIDE = 64;
+  const MAX_CACHED_THUMBNAILS = 256;
   const PHOTO_PREFETCH = 12;
-  const MAX_THUMBNAIL_BYTES = 24 * 1024 * 1024;
+  const MAX_THUMBNAIL_BYTES = 48 * 1024 * 1024;
   const THUMBNAIL_TIMEOUT_MS = 15_000;
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
   const sizes = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
@@ -72,6 +74,7 @@
   let viewportHeight = $state(0);
   let scrollTop = $state(0);
   let dropId = $state<string | null>(null);
+  let hoveredVideo = $state<string>();
   let draggedIds: string[] = [];
   let autoRequestedLength = -1;
   type Rectangle = { left: number; top: number; width: number; height: number };
@@ -110,6 +113,13 @@
   let firstRow = $derived(Math.max(0, firstVisibleRow - OVERSCAN));
   let firstIndex = $derived(indexAtRow(firstRow));
   let rendered = $derived(entries.slice(firstIndex, indexAtRow(afterVisibleRow + OVERSCAN)));
+  const firstThumbnailBufferRow = $derived(rowAtOffset(Math.max(0, scrollTop - viewportHeight)));
+  const lastThumbnailBufferRow = $derived(rowAtOffset(scrollTop + 2 * viewportHeight));
+  const nearPhotoFrontier = $derived(scrollTop + 3 * viewportHeight >= totalHeight);
+
+  function rowAtOffset(offset: number) {
+    return grouped ? photoRowAt(photoLayout.rows, offset) : Math.floor(offset / rowHeight);
+  }
 
   function indexAtRow(row: number) {
     return grouped ? photoLayout.rows[row]?.start ?? photoLayout.tiles.length : row * columns;
@@ -149,9 +159,14 @@
     if (viewport) viewport.scrollTop = 0;
     scrollTop = 0;
     dropId = null;
+    hoveredVideo = undefined;
     autoRequestedLength = -1;
     stopSelection();
     return stopSelection;
+  });
+
+  $effect(() => {
+    if (!videoHoverPreview || selectionMode) hoveredVideo = undefined;
   });
 
   $effect(() => {
@@ -440,6 +455,7 @@
 
   type Thumbnail = { url: string; bytes: number };
   const thumbnails = new SvelteMap<string, Thumbnail | null>();
+  const thumbnailRecency = new SvelteSet<string>();
   const thumbnailRequests = new SvelteMap<string, AbortController>();
   let thumbnailBytes = 0;
   let desiredThumbnails = new SvelteMap<string, Entry>();
@@ -457,6 +473,20 @@
       thumbnailBytes -= thumbnail.bytes;
     }
     thumbnails.delete(key);
+    thumbnailRecency.delete(key);
+  }
+
+  function touchThumbnail(key: string) {
+    thumbnailRecency.delete(key);
+    thumbnailRecency.add(key);
+  }
+
+  function trimThumbnails() {
+    // Keep the viewport and its buffer intact, even when a large viewport exceeds the idle cache budget.
+    for (const key of thumbnailRecency) {
+      if (thumbnails.size <= MAX_CACHED_THUMBNAILS && thumbnailBytes <= MAX_THUMBNAIL_BYTES) break;
+      if (!desiredThumbnails.has(key)) forgetThumbnail(key);
+    }
   }
 
   async function rememberThumbnail(key: string, entry: Entry, image: ThumbnailImage | null,
@@ -489,19 +519,10 @@
         photoAspectVersion += 1;
       });
     }
-    const bytes = thumbnail?.bytes ?? 0;
-    const limit = mosaic ? MAX_PHOTO_THUMBNAILS : MAX_THUMBNAILS;
-    for (const cached of thumbnails.keys()) {
-      if (thumbnails.size < limit && thumbnailBytes + bytes <= MAX_THUMBNAIL_BYTES) break;
-      if (!desiredThumbnails.has(cached)) forgetThumbnail(cached);
-    }
-    if (thumbnails.size < limit && thumbnail && thumbnailBytes + bytes <= MAX_THUMBNAIL_BYTES) {
-      thumbnails.set(key, thumbnail);
-      thumbnailBytes += bytes;
-    } else {
-      if (thumbnail) URL.revokeObjectURL(thumbnail.url);
-      if (thumbnails.size < limit) thumbnails.set(key, null);
-    }
+    thumbnails.set(key, thumbnail);
+    thumbnailBytes += thumbnail?.bytes ?? 0;
+    touchThumbnail(key);
+    trimThumbnails();
   }
 
   function scheduleThumbnails() {
@@ -532,26 +553,33 @@
   $effect(() => {
     const loader = loadThumbnail;
     const inOrder = orderedThumbnails;
-    const galleryGrid = mosaic;
-    const visible = view === 'grid' && viewportHeight > 0
-      ? entries.slice(indexAtRow(firstVisibleRow), indexAtRow(afterVisibleRow))
-      : [];
+    const loadingGrid = view === 'grid' && viewportHeight > 0;
+    const galleryGrid = loadingGrid && mosaic;
+    const first = loadingGrid ? indexAtRow(firstVisibleRow) : 0;
+    const end = loadingGrid ? indexAtRow(afterVisibleRow) : 0;
+    const visible = loadingGrid ? entries.slice(first, end).filter(thumbnailMedia) : [];
+    const ahead = loadingGrid ? entries.slice(end, indexAtRow(lastThumbnailBufferRow + 1))
+      .filter(thumbnailMedia).slice(0, MAX_BUFFER_THUMBNAILS_PER_SIDE) : [];
+    const behind = loadingGrid ? entries.slice(indexAtRow(firstThumbnailBufferRow), first)
+      .filter(thumbnailMedia).slice(-MAX_BUFFER_THUMBNAILS_PER_SIDE).reverse() : [];
     const nextIndex = galleryGrid ? photoLayout.nextIndex : entries.length;
-    const prefetch = galleryGrid && viewportHeight > 0 && scrollTop + 3 * viewportHeight >= totalHeight
+    const prefetch = galleryGrid && nearPhotoFrontier
       ? entries.slice(nextIndex, nextIndex + PHOTO_PREFETCH)
       : [];
     untrack(() => {
       if (activeLoader !== loader) clearThumbnails();
       activeLoader = loader;
       thumbnailConcurrency = inOrder ? 1 : 3;
-      const limit = galleryGrid ? MAX_PHOTO_THUMBNAILS : MAX_THUMBNAILS;
-      const desired = [...visible.filter(thumbnailMedia).slice(0, limit - prefetch.length), ...prefetch.filter(thumbnailMedia)]
-        .map((entry) => [thumbnailKey(entry), entry] as const);
-      desiredThumbnails = new SvelteMap(desired);
-      const next = inOrder ? desired.find(([key]) => !thumbnails.has(key))?.[0] : undefined;
-      for (const [key, controller] of thumbnailRequests) {
-        if (!desiredThumbnails.has(key) || (inOrder && key !== next)) controller.abort();
+      desiredThumbnails = new SvelteMap([...visible, ...prefetch.filter(thumbnailMedia), ...ahead, ...behind]
+        .map((entry) => [thumbnailKey(entry), entry] as const));
+      for (const entry of visible) {
+        const key = thumbnailKey(entry);
+        if (thumbnails.has(key)) touchThumbnail(key);
       }
+      for (const [key, controller] of thumbnailRequests) {
+        if (!desiredThumbnails.has(key)) controller.abort();
+      }
+      trimThumbnails();
       scheduleThumbnails();
     });
   });
@@ -624,7 +652,9 @@
           {@const icon = entryIcon(entry)}
           {@const thumbnailKeyForEntry = thumbnailKey(entry)}
           {@const thumbnail = view === 'grid' ? thumbnails.get(thumbnailKeyForEntry) : null}
-          {@const waitingForThumbnail = thumbnail === undefined && Boolean(loadThumbnail && thumbnailMedia(entry))}
+          {@const media = view === 'grid' ? thumbnailMedia(entry) : undefined}
+          {@const waitingForThumbnail = thumbnail === undefined && Boolean(loadThumbnail && media)}
+          {@const hoverVideoType = videoHoverPreview && !selectionMode && media?.kind === 'video' ? media.type : undefined}
           {@const tile = grouped ? photoLayout.tiles[index] : undefined}
           {@const photoRow = tile ? photoLayout.rows[tile.row] : undefined}
           {@const movie = mosaic && isMovie(entry)}
@@ -667,11 +697,18 @@
               draggable={!selectionMode && !readOnly && !entry.trashed}
               ondragstart={(event) => beginDrag(entry, event)}
               ondragend={endDrag}
-              onclick={(event) => openOrSelect(entry, event)}
+              onpointerenter={hoverVideoType ? (event) => {
+                if (event.pointerType !== 'touch' && !event.buttons) hoveredVideo = thumbnailKeyForEntry;
+              } : undefined}
+              onpointerleave={hoverVideoType ? () => {
+                if (hoveredVideo === thumbnailKeyForEntry) hoveredVideo = undefined;
+              } : undefined}
+              onpointerdown={hoverVideoType ? () => { hoveredVideo = undefined; } : undefined}
+              onclick={(event) => { hoveredVideo = undefined; openOrSelect(entry, event); }}
               ondblclick={openWithOneClick || selectionMode ? undefined : (event) => {
                 if (!event.ctrlKey && !event.metaKey && !event.shiftKey) onOpen(entry);
               }}
-              onkeydown={(event) => { void navigateKey(index, entry, event); }}
+              onkeydown={(event) => { hoveredVideo = undefined; void navigateKey(index, entry, event); }}
             >
               <span class="entry-icon" class:folder-icon={icon === 'folder'} class:image-icon={icon === 'image'}
                 class:pdf-thumbnail={icon === 'pdf' && !!thumbnail}
@@ -682,6 +719,9 @@
                   <img src={thumbnail.url} alt="" draggable="false" decoding="async" />
                 {:else if !waitingForThumbnail && !movie}
                   <Icon name={icon} size={view === 'grid' ? 33 : 18} />
+                {/if}
+                {#if hoverVideoType && loadContent && !waitingForThumbnail && hoveredVideo === thumbnailKeyForEntry}
+                  <VideoHoverPreview {entry} type={hoverVideoType} load={loadContent} contain={mosaic} />
                 {/if}
               </span>
               {#if movie && !waitingForThumbnail}<span class="entry-play" aria-hidden="true"></span>{/if}
@@ -947,7 +987,7 @@
     padding: 1.3rem 0.65rem 0.6rem;
     line-height: 1.2;
   }
-  .grid-view .media-tile .entry-title-line {
+  .grid-view :is(.media-tile, .entry-item:has(:global(.video-hover-preview.playing))) .entry-title-line {
     background: linear-gradient(transparent, rgb(9 15 18 / 88%));
     color: #fff;
   }
@@ -1045,6 +1085,7 @@
     background: currentColor;
     clip-path: polygon(0 0, 100% 50%, 0 100%);
   }
+  .entry-name:has(:global(.video-hover-preview.playing)) .entry-play { visibility: hidden; }
 
   .entry-pagination {
     display: flex;

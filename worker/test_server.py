@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from .image_embeddings import UnsupportedImage
 from .server import (
-    CONNECTION_LIMIT, DEFAULT_FACE_MODEL, MAX_BATCH, MAX_BODY_BYTES, MAX_IMAGE_BYTES, WorkerServer, load_token, main,
+    CONNECTION_LIMIT, DEFAULT_FACE_MODEL, FACE_PIPELINE_VERSION, MAX_BATCH, MAX_BODY_BYTES, MAX_IMAGE_BYTES, WorkerServer, load_token, main,
 )
 
 
@@ -152,7 +152,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "/healthz")[1]["face_embedding"], {"model": "faces:v1", "dimensions": 128})
         self.assertEqual(self.request("POST", path, b"photo fixture", token=None, headers=binary)[0], 401)
         self.assertEqual(self.request("POST", path, b"invalid raster", headers=binary)[0], 422)
-        self.assertEqual(self.request("POST", path, b"", headers={**binary, "Content-Length": str(MAX_IMAGE_BYTES + 1)})[0], 413)
+        self.assertEqual(self.request("POST", path, b"", headers={**binary, "Content-Length": str(self.server.face_max_file_bytes)})[0], 413)
         with self.server.face_inference:
             self.assertEqual(self.request("POST", path, b"photo fixture", headers=binary)[0], 429)
         status, response = self.request("POST", path, b"photo fixture", headers=binary)
@@ -160,6 +160,22 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(response["model"], "faces:v1")
         self.assertEqual(response["faces"][0]["bounds"], [0.1, 0.2, 0.4, 0.6])
         self.assertEqual(len(response["faces"][0]["vector"]), 128)
+
+    def test_face_size_limit_is_exclusive_and_document_jobs_use_the_decoder(self):
+        class FakeFaces:
+            dimensions = 128
+            def embed_faces(self, data):
+                return []
+
+        self.server.faces = ("faces:v1", FakeFaces())
+        self.server.face_max_file_bytes = 12
+        binary = {"Content-Type": "application/octet-stream", "x-arcdos-file-extension": "pdf"}
+        with patch("worker.server.embed_media", return_value=[]) as decode:
+            self.assertEqual(self.request("POST", "/v1/embed-faces", b"x" * 11, headers=binary)[0], 200)
+            decode.assert_called_once()
+            self.assertEqual(self.request("POST", "/v1/embed-faces", b"x" * 12, headers=binary)[0], 413)
+            self.assertEqual(decode.call_count, 1)
+        self.assertFalse(self.server.face_inference.locked())
 
 
 class WorkerStartupTest(unittest.TestCase):
@@ -189,7 +205,7 @@ class WorkerStartupTest(unittest.TestCase):
                     expected = None
                 else:
                     faces.assert_called_once_with(root / "faces", 2)
-                    expected = (DEFAULT_FACE_MODEL, faces.return_value)
+                    expected = (f"{DEFAULT_FACE_MODEL}:{FACE_PIPELINE_VERSION}", faces.return_value)
                 server.assert_called_once_with(
                     ("127.0.0.1", 8081), TOKEN, MODEL, text.return_value, None, expected,
                 )
