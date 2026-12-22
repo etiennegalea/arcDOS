@@ -26,7 +26,6 @@
   const connectionWorkerThreshold = 1000;
   const sidebarMinimum = 200;
   const topicBatchLimit = 32;
-  const canvasPreference = 'arcdos.file-map-canvas';
   const pathOrder = new Intl.Collator(undefined, { numeric: true });
   let dialog: HTMLDialogElement;
   let plot: ReturnType<typeof VectorPlot>;
@@ -106,20 +105,24 @@
   $effect(() => { busy = loading || calculating || savingTopic; });
 
   onMount(() => {
-    try { lightCanvas = localStorage.getItem(canvasPreference) === 'light'; }
-    catch { /* The canvas still works without saved preferences. */ }
+    const root = document.documentElement;
+    const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+    function syncTheme() {
+      const theme = root.dataset.theme;
+      lightCanvas = theme === 'light' || (theme !== 'dark' && !systemDark.matches);
+    }
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    systemDark.addEventListener('change', syncTheme);
     dialog.showModal();
     return () => {
+      observer.disconnect();
+      systemDark.removeEventListener('change', syncTheme);
       topicRequest?.abort();
       dialog.close();
     };
   });
-
-  function toggleCanvasTheme() {
-    lightCanvas = !lightCanvas;
-    try { localStorage.setItem(canvasPreference, lightCanvas ? 'light' : 'dark'); }
-    catch { /* Keep the choice for the current dialog. */ }
-  }
 
   $effect(() => {
     void attempt;
@@ -351,10 +354,6 @@
         <button class="icon-button" type="button" aria-label="Auto-rotate" title="Auto-rotate" aria-pressed={autoRotate}
           disabled={!plotReady || !visible.length}
           onclick={() => { autoRotate = !autoRotate; }}><Icon name="auto-rotate" size={17} /></button>
-        <button class="icon-button" type="button" aria-label="Light canvas" aria-pressed={lightCanvas}
-          title={lightCanvas ? 'Use dark canvas' : 'Use light canvas'} onclick={toggleCanvasTheme}>
-          <Icon name={lightCanvas ? 'moon' : 'sun'} size={17} />
-        </button>
       </div>
     </div>
     <div class="map-body" bind:clientWidth={bodyWidth}
@@ -498,7 +497,8 @@
   dialog {
     box-sizing: border-box;
     width: min(78rem, calc(100vw - 1.5rem));
-    height: min(51rem, calc(100dvh - 1.5rem));
+    height: 100dvh;
+    margin-block: 0;
     max-width: none;
     max-height: none;
     padding: 0;

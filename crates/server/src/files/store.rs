@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::{
     Error, Result,
-    ai_client::FaceEmbedding,
+    ai_client::FaceScan,
     catalog::{
         Action, Area, Catalog, Change, Identity, Intent, Location, Origin, Record, VISIBLE_ENTRY,
     },
@@ -84,6 +84,7 @@ pub(super) struct VectorFile {
     pub image_topic_override: Option<String>,
     pub photo_people: Vec<String>,
     pub faces: Vec<Face>,
+    pub animal_types: Vec<String>,
     pub capture_date: String,
 }
 
@@ -627,6 +628,12 @@ impl Store {
                     Vec::new()
                 };
                 let indexed = indexed_revision.as_deref() == Some(entry.revision.as_str());
+                let animal_types =
+                    if photos_only && faces::supports_file(&entry.name, entry.entry.kind) {
+                        faces::animal_types(self.catalog.connection(), &entry.id, &entry.revision)?
+                    } else {
+                        Vec::new()
+                    };
                 files.push(VectorFile {
                     indexed,
                     content_hash,
@@ -634,6 +641,7 @@ impl Store {
                     image_topic_override: override_topic.filter(|_| supports_image_topic),
                     photo_people,
                     faces,
+                    animal_types,
                     capture_date: capture_date.filter(|_| indexed).unwrap_or_default(),
                     hit: self.search_hit(entry)?,
                 });
@@ -720,6 +728,18 @@ impl Store {
         faces::next_job(self.catalog.connection(), after, model)
     }
 
+    pub fn face_progress(
+        &self,
+        model: &str,
+        max_file_bytes: u64,
+    ) -> Result<super::progress::FaceCounts> {
+        faces::progress(self.catalog.connection(), model, max_file_bytes)
+    }
+
+    pub fn fail_face_scan(&self, job: &Job, model: &str) -> Result<()> {
+        faces::fail(self.catalog.connection(), job, model)
+    }
+
     pub fn current_face_job(&self, job: &Job) -> Result<bool> {
         self.with_vault_access(false, |store| {
             let current = store.current_search_entry(&job.id, Some(&job.revision))?;
@@ -734,7 +754,7 @@ impl Store {
         job: &Job,
         model: &str,
         digest: Option<&[u8; 32]>,
-        detections: Vec<FaceEmbedding>,
+        detections: impl Into<FaceScan>,
     ) -> Result<()> {
         if self.current_face_job(job)? {
             faces::save(self.catalog.connection(), job, model, digest, detections)?;
@@ -742,7 +762,12 @@ impl Store {
         Ok(())
     }
 
-    pub fn photo_faces(&self, id: &str, revision: &str) -> Result<faces::PhotoFaces> {
+    pub fn photo_faces(
+        &self,
+        id: &str,
+        revision: &str,
+        omit_groups: bool,
+    ) -> Result<faces::PhotoFaces> {
         let entry = self.live_entry(id, revision)?;
         if !faces::supports_file(&entry.name, entry.entry.kind) {
             return Err(Error::Invalid(
@@ -756,6 +781,9 @@ impl Store {
             rusqlite::params![entry.id, entry.revision],
             |row| row.get(0),
         )?;
+        if omit_groups {
+            return Ok((faces, Vec::new(), scanned));
+        }
         let sql = format!(
             "SELECT g.id, g.name, f.entry_id, f.revision FROM face_groups g
              JOIN photo_faces f ON f.group_id=g.id
@@ -1837,6 +1865,10 @@ mod vault_tests;
 #[cfg(test)]
 #[path = "processing_tests.rs"]
 mod processing_tests;
+
+#[cfg(test)]
+#[path = "face_progress_tests.rs"]
+mod face_progress_tests;
 
 #[cfg(test)]
 mod tests {

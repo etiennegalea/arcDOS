@@ -2,6 +2,34 @@ use std::sync::{Arc, Mutex};
 
 use super::semantic::EmbeddingKind;
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(super) struct FaceCounts {
+    pub processed: u64,
+    pub pending: u64,
+    pub failed: u64,
+    pub detected: u64,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(super) enum FaceWorkerStatus {
+    #[default]
+    NotConfigured,
+    Checking,
+    Ready,
+    Unavailable,
+    ModelsUnavailable,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct FaceSnapshot {
+    pub counts: FaceCounts,
+    pub counts_ready: bool,
+    pub worker: FaceWorkerStatus,
+    pub active: bool,
+    pub model: Option<String>,
+    pub max_file_bytes: u64,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Snapshot {
     pub scanning: bool,
@@ -22,6 +50,7 @@ struct State {
     backfill_failed: bool,
     document_generation: u64,
     semantic: [Option<SemanticProgress>; 2],
+    faces: FaceSnapshot,
 }
 
 #[derive(Default)]
@@ -37,6 +66,55 @@ struct SemanticProgress {
 pub(super) struct IndexingProgress(Arc<Mutex<State>>);
 
 impl IndexingProgress {
+    pub fn face_snapshot(&self) -> FaceSnapshot {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .faces
+            .clone()
+    }
+
+    pub fn face_worker(&self, worker: FaceWorkerStatus) {
+        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        state.faces.worker = worker;
+        state.faces.active = false;
+        if matches!(
+            worker,
+            FaceWorkerStatus::NotConfigured | FaceWorkerStatus::ModelsUnavailable
+        ) {
+            state.faces.model = None;
+            state.faces.counts = FaceCounts::default();
+            state.faces.counts_ready = false;
+        }
+    }
+
+    pub fn face_model(&self, model: String, max_file_bytes: u64) {
+        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if state.faces.model.as_ref() != Some(&model) {
+            state.faces.counts = FaceCounts::default();
+            state.faces.counts_ready = false;
+        }
+        state.faces.model = Some(model);
+        state.faces.max_file_bytes = max_file_bytes;
+        state.faces.worker = FaceWorkerStatus::Ready;
+    }
+
+    pub fn face_active(&self, active: bool) {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .faces
+            .active = active;
+    }
+
+    pub fn face_counts(&self, counts: Option<FaceCounts>) {
+        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        state.faces.counts_ready = counts.is_some();
+        if let Some(counts) = counts {
+            state.faces.counts = counts;
+        }
+    }
+
     pub fn new() -> Self {
         Self(Arc::new(Mutex::new(State {
             snapshot: Snapshot {
@@ -160,6 +238,35 @@ impl IndexingProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn face_snapshot_preserves_counts_during_outages_and_resets_for_a_new_model() {
+        let progress = IndexingProgress::new();
+        assert_eq!(
+            progress.face_snapshot().worker,
+            FaceWorkerStatus::NotConfigured
+        );
+        progress.face_worker(FaceWorkerStatus::Checking);
+        progress.face_model("faces-v1".into(), 1000);
+        let counts = FaceCounts {
+            processed: 4,
+            pending: 2,
+            failed: 1,
+            detected: 7,
+        };
+        progress.face_counts(Some(counts));
+        progress.face_active(true);
+        progress.face_worker(FaceWorkerStatus::Unavailable);
+        let unavailable = progress.face_snapshot();
+        assert_eq!(unavailable.counts, counts);
+        assert!(unavailable.counts_ready);
+        assert!(!unavailable.active);
+        progress.face_model("faces-v2".into(), 1000);
+        assert!(!progress.face_snapshot().counts_ready);
+        assert_eq!(progress.face_snapshot().counts, FaceCounts::default());
+        progress.face_worker(FaceWorkerStatus::ModelsUnavailable);
+        assert!(progress.face_snapshot().model.is_none());
+    }
 
     #[test]
     fn idle_verification_stays_idle_but_an_old_pass_cannot_acknowledge_new_documents() {

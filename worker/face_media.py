@@ -194,13 +194,17 @@ def _run_child(data, command, timeout, temporary):
     return decoded
 
 
-def embed_media(data, kind, encoder):
+def embed_media(data, kind, encoder, detect_animals=None):
     output = []
     frames = run_frames(data, kind)
     deadline = time.monotonic() + 30
     for image, label in frames:
         if time.monotonic() >= deadline:
             break
+        if detect_animals is not None:
+            detect_animals(image)
+        if len(output) == 16:
+            continue
         previous_frames = output.copy()
         for face in encoder.embed_faces(image):
             # Keep one representative when the same person recurs across pages/frames.
@@ -209,7 +213,9 @@ def embed_media(data, kind, encoder):
             face["source_label"] = label
             output.append(face)
             if len(output) == 16:
-                return output
+                if detect_animals is None:
+                    return output
+                break
     return output
 
 

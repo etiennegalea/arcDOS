@@ -232,7 +232,7 @@ test.describe('file manager against synthetic storage', () => {
     const note = page.getByRole('button', { name: 'note.txt', exact: true });
     const viewer = page.getByRole('dialog', { name: 'note.txt', exact: true });
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-    const setting = settings.getByRole('button', { name: 'Open with one click', exact: true });
+    const setting = settings.getByRole('switch', { name: 'Open files and folders with one click', exact: true });
     const showSettings = () => page.getByRole('button', { name: 'Settings', exact: true }).click();
     const closeSettings = () => settings.getByRole('button', { name: 'Done', exact: true }).click();
 
@@ -246,14 +246,14 @@ test.describe('file manager against synthetic storage', () => {
     });
     await expect(note).toBeVisible();
     await showSettings();
-    await expect(setting).toHaveAttribute('aria-pressed', 'false');
+    await expect(setting).toHaveAttribute('aria-checked', 'false');
     await setting.click();
-    await expect(setting).toHaveAttribute('aria-pressed', 'true');
+    await expect(setting).toHaveAttribute('aria-checked', 'true');
     await closeSettings();
 
     await connect(page);
     await showSettings();
-    await expect(setting).toHaveAttribute('aria-pressed', 'true');
+    await expect(setting).toHaveAttribute('aria-checked', 'true');
     await closeSettings();
     await folder.click({ modifiers: ['Shift'] });
     await expect(folder).toHaveAttribute('aria-pressed', 'true');
@@ -268,7 +268,7 @@ test.describe('file manager against synthetic storage', () => {
 
     await showSettings();
     await setting.click();
-    await expect(setting).toHaveAttribute('aria-pressed', 'false');
+    await expect(setting).toHaveAttribute('aria-checked', 'false');
     await closeSettings();
     await note.click();
     const preview = page.getByRole('complementary', { name: 'note.txt', exact: true });

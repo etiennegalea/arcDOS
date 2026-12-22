@@ -143,6 +143,8 @@
 }
 .drive-sidebar-label { margin: 1.1rem 0 0.1rem 0.55rem; }
 .drive-sidebar nav { display: grid; gap: 0.25rem; }
+.drive-photo-submenu { display: grid; gap: .15rem; margin-inline-start: .85rem; }
+.drive-condensed .drive-photo-submenu { margin-inline-start: 0; }
 .drive-sidebar nav button {
   display: flex;
   align-items: center;
@@ -483,10 +485,11 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-theme='dark'] .drive-search-dialog[open] { animation: drive-search-sweep 10s linear infinite; }
+  .drive-search-dialog.searching { --drive-search-duration: 3s; }
+  :root[data-theme='dark'] .drive-search-dialog[open] { animation: drive-search-sweep var(--drive-search-duration, 10s) linear infinite; }
 
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme]) .drive-search-dialog[open] { animation: drive-search-sweep 10s linear infinite; }
+    :root:not([data-theme]) .drive-search-dialog[open] { animation: drive-search-sweep var(--drive-search-duration, 10s) linear infinite; }
   }
 }
 

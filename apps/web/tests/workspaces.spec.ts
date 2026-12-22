@@ -151,6 +151,14 @@ test('accepts eight lowercase letters as a new vault password', async ({ page })
   await expect(vaultButton(page)).toBeVisible();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
+  const general = settings.getByRole('tab', { name: 'General', exact: true });
+  const privacy = settings.getByRole('tab', { name: 'Privacy', exact: true });
+  await expect(general).toHaveAttribute('aria-selected', 'true');
+  await expect(settings.getByLabel('Current password', { exact: true })).toBeHidden();
+  await general.press('ArrowRight');
+  await expect(privacy).toBeFocused();
+  await expect(settings.getByRole('tabpanel', { name: 'Privacy', exact: true })).toBeVisible();
+  await expect(settings.getByRole('switch')).toHaveCount(0);
   await settings.getByLabel('Current password', { exact: true }).fill(password);
   await settings.getByLabel('New password', { exact: true }).fill(replacement);
   await settings.getByLabel('Repeat new password', { exact: true }).fill(replacement);

@@ -3,12 +3,11 @@
   import { onMount, tick, untrack } from 'svelte';
   import { SvelteDate } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
-  import type { SearchFiltersSchema, SearchHit, SearchLink } from '../gen/arcdos/search/v1/search_pb';
+  import type { SearchFiltersSchema, SearchHit } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
   import EntryMenu, { type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
   import Icon from './Icon.svelte';
   import MobileOptions from './MobileOptions.svelte';
-  import SearchGraph from './SearchGraph.svelte';
   import { searchableFileTypes } from './file-types';
 
   let { client, folderId, semanticEnabled = $bindable(true), busy = $bindable(false), openWithOneClick,
@@ -47,9 +46,6 @@
   let modifiedThrough = $state('');
   let searchVersion = $state(0);
   let hits = $state.raw<SearchHit[]>([]);
-  let links = $state.raw<SearchLink[]>([]);
-  let hoveredId = $state('');
-  let focusedId = $state('');
   let hasMore = $state(false);
   let searching = $state(false);
   let error = $state('');
@@ -64,8 +60,6 @@
   $effect(() => { busy = searching || saving; });
 
   const term = $derived(query.trim());
-  const activeId = $derived(hoveredId || focusedId);
-  const hasGraph = $derived(hits.some((hit) => hit.position));
   const tags = $derived(tagLines(exactTags));
   const requestedExtensions = $derived(category.id === 'folders' ? [] : [...new Set(
     customExtensions.toLowerCase().split(/[\s,]+/).filter(Boolean).map((value) => value.replace(/^\./, ''))
@@ -83,7 +77,8 @@
     return '';
   });
   const filtered = $derived(Boolean(withinFolder || category.id !== 'all' || tags.length || requestedExtensions.length || modifiedFrom || modifiedThrough));
-  const customFilterCount = $derived(Number(tags.length > 0) + Number(requestedExtensions.length > 0) + Number(Boolean(modifiedFrom || modifiedThrough)));
+  const filtersId = $props.id();
+  const matchFormat = new Intl.NumberFormat(undefined, { style: 'percent' });
 
   onMount(() => {
     modal.showModal();
@@ -106,8 +101,6 @@
     } : undefined;
     const ready = Boolean((activeQuery || activeFilters) && !filterError);
     hits = [];
-    links = [];
-    hoveredId = focusedId = '';
     hasMore = false;
     searching = ready;
     error = '';
@@ -172,19 +165,6 @@
     modal.close();
   }
 
-  function revealMatch(id: string) {
-    if (!results || !id) return;
-    const row = Array.from(results.children).find((element) => element.getAttribute('data-entry-id') === id);
-    if (!row) return;
-    const listBounds = results.getBoundingClientRect();
-    const rowBounds = row.getBoundingClientRect();
-    if (rowBounds.top < listBounds.top || rowBounds.height > results.clientHeight) {
-      results.scrollTop += rowBounds.top - listBounds.top;
-    } else if (rowBounds.bottom > listBounds.bottom) {
-      results.scrollTop += rowBounds.bottom - listBounds.bottom;
-    }
-  }
-
   function isBackdrop(event: MouseEvent) {
     if (event.target !== modal) return false;
     const bounds = modal.getBoundingClientRect();
@@ -216,7 +196,6 @@
       const response = await activeClient.search.searchFiles({ query: term, semanticEnabled: useSemantic, filters }, rpcOptions(signal));
       if (signal.aborted) return;
       hits = response.hits.filter((hit) => hit.entry?.entryId && !hit.entry.trashed);
-      links = response.links;
       hasMore = response.hasMore;
     } catch (failure) {
       if (!signal.aborted) error = fileError(failure);
@@ -274,7 +253,7 @@
   }
 </script>
 
-<dialog class="drive-search-dialog" bind:this={modal} aria-labelledby="search-title" closedby="any" onclose={onClose}
+<dialog class="drive-search-dialog" class:searching bind:this={modal} aria-labelledby="search-title" closedby="any" onclose={onClose}
   onpointerdown={(event) => { pressedBackdrop = !('closedBy' in HTMLDialogElement.prototype) && isBackdrop(event); }}
   onclick={(event) => { if (pressedBackdrop && isBackdrop(event)) closeSearch(); }}
   onkeydown={navigateResults}>
@@ -289,10 +268,21 @@
           <button class="search-close" type="button" aria-label="Close search" onclick={closeSearch}><Icon name="close" /></button>
         </div>
       </div>
-      <div class="search-query">
-        <Icon name="search" size={19} />
-        <input type="search" bind:this={searchInput} bind:value={query} aria-label="Search files"
-          placeholder="Search files and folders" maxlength="256" />
+      <div class="search-toolbar">
+        <div class="search-query">
+          <Icon name="search" size={19} />
+          <input type="search" bind:this={searchInput} bind:value={query} aria-label="Search files"
+            placeholder="Search files and folders" maxlength="256" />
+          {#if filtered || query}
+            <button class="search-clear" type="button" aria-label="Clear search" title="Clear search" onclick={clearSearch}>
+              <Icon name="close" size={16} />
+            </button>
+          {/if}
+        </div>
+        <button class="search-map filter-toggle" class:filter-active={filtered} type="button"
+          aria-label="Search filters" popovertarget={filtersId}>
+          <Icon name="filter" size={16} /> Filters
+        </button>
         <button type="button" class="drive-semantic-toggle" aria-label="Semantic search"
           aria-pressed={semanticEnabled}
           title={semanticEnabled ? 'Semantic search on. Switch to keyword-only search.' : 'Semantic search off. Include related concepts.'}
@@ -300,46 +290,37 @@
           <Icon name="sparkles" size={17} />
         </button>
       </div>
-      <MobileOptions label="Search filters" active={filtered}>
-      {#if folderId}
-        <div class="search-options" role="group" aria-label="Search scope">
-          <button type="button" aria-pressed={!withinFolder} onclick={() => { withinFolder = false; }}>Everywhere</button>
-          <button type="button" aria-pressed={withinFolder} onclick={() => { withinFolder = true; }}>This folder</button>
-        </div>
-      {/if}
-      <div class="search-options" role="group" aria-label="File type">
-        {#each categories as option (option.id)}
-          <button class="type-{option.id}" type="button" aria-pressed={category.id === option.id}
-            onclick={() => { category = option; }}>{option.label}</button>
-        {/each}
-      </div>
-      <div class="search-filter-row">
-        <details>
-          <summary><Icon name="filter" size={14} /> Filters{customFilterCount ? ` (${customFilterCount})` : ''}</summary>
-          <div class="search-custom">
-            <label>
-              <span>Exact tags <small>(one per line)</small></span>
-              <textarea rows="2" maxlength="1200" bind:value={exactTags}></textarea>
-            </label>
-            {#if category.id !== 'folders'}
-              <label>
-                File extensions
-                <input type="text" placeholder="pdf, docx" maxlength="300" bind:value={customExtensions} />
-              </label>
-            {/if}
-            <label>Modified from <input type="date" bind:value={modifiedFrom} /></label>
-            <label>Modified through <input type="date" bind:value={modifiedThrough} /></label>
+      <MobileOptions id={filtersId} label="Search filters" always showTrigger={false}>
+        {#if folderId}
+          <div class="search-options" role="group" aria-label="Search scope">
+            <button type="button" aria-pressed={!withinFolder} onclick={() => { withinFolder = false; }}>Everywhere</button>
+            <button type="button" aria-pressed={withinFolder} onclick={() => { withinFolder = true; }}>This folder</button>
           </div>
-        </details>
-        {#if filtered || term}
-          <button class="search-clear" type="button" onclick={clearSearch}>Clear search</button>
         {/if}
-      </div>
+        <div class="search-options" role="group" aria-label="File type">
+          {#each categories as option (option.id)}
+            <button class="type-{option.id}" type="button" aria-pressed={category.id === option.id}
+              onclick={() => { category = option; }}>{option.label}</button>
+          {/each}
+        </div>
+        <div class="search-custom">
+          <label>
+            <span>Exact tags <small>(one per line)</small></span>
+            <textarea rows="2" maxlength="1200" bind:value={exactTags}></textarea>
+          </label>
+          {#if category.id !== 'folders'}
+            <label>
+              File extensions
+              <input type="text" placeholder="pdf, docx" maxlength="300" bind:value={customExtensions} />
+            </label>
+          {/if}
+          <label>Modified from <input type="date" bind:value={modifiedFrom} /></label>
+          <label>Modified through <input type="date" bind:value={modifiedThrough} /></label>
+        </div>
       </MobileOptions>
     </header>
 
     <div class="search-body" aria-busy={searching}>
-      <h3>Search results</h3>
       {#if filterError}
         <p class="drive-gate-error" role="alert">{filterError}</p>
       {:else if searching}
@@ -351,17 +332,13 @@
       {:else if !hits.length}
         <p role="status">No matching files or folders.</p>
       {:else}
-        <p role="status">{hits.length} {hits.length === 1 ? 'match' : 'matches'}{hasMore ? ' shown. Refine your search to find more.' : ''}</p>
         <div class="search-matches">
           <ol aria-label="Search matches" bind:this={results}>
             {#each hits as hit (hit.entry?.entryId)}
               {#if hit.entry}
                 {@const entry = hit.entry}
                 {@const singleClick = openWithOneClick ?? (entry.kind !== EntryKind.DIRECTORY)}
-                <li data-entry-id={entry.entryId} class:highlighted={activeId === entry.entryId}
-                  onpointerenter={() => { hoveredId = entry.entryId; }} onpointerleave={() => { hoveredId = ''; }}
-                  onfocusin={() => { focusedId = entry.entryId; }} onfocusout={() => { focusedId = ''; }}
-                  oncontextmenu={(event) => contextMenu(entry, event)}>
+                <li oncontextmenu={(event) => contextMenu(entry, event)}>
                   <div class="hit">
                     <button class="hit-open" type="button" aria-haspopup="menu"
                       onclick={(event) => { if (event.detail === 0 || (singleClick && event.detail === 1)) openHit(entry); }}
@@ -370,6 +347,9 @@
                       <Icon name={entry.kind === EntryKind.DIRECTORY ? 'folder' : 'file'} size={18} />
                       <strong>{entry.name}</strong>
                     </button>
+                    {#if semanticEnabled && hit.semanticDistance !== undefined && Number.isFinite(hit.semanticDistance)}
+                      <span class="hit-score" title="Semantic similarity">{matchFormat.format(Math.max(0, Math.min(1, 1 - hit.semanticDistance)))} match</span>
+                    {/if}
                     <span class="hit-path">{hit.path}</span>
                     {#if hit.tags.length}<span class="hit-tags"><strong>Tags</strong> {hit.tags.join(' · ')}</span>{/if}
                     <button class="hit-edit" type="button" aria-label={`Edit tags for ${entry.name}`}
@@ -393,10 +373,6 @@
               {/if}
             {/each}
           </ol>
-          {#if hasGraph}
-            <SearchGraph {hits} {links} {activeId} thumbnailClient={client} onOpen={openHit}
-              onHover={(id) => { hoveredId = id; revealMatch(id); }} />
-          {/if}
         </div>
       {/if}
     </div>
@@ -404,6 +380,9 @@
       <span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span>
       <span><kbd>Enter</kbd> Open</span>
       <span><kbd>Esc</kbd> Close</span>
+      {#if !searching && !error && !filterError && (term || filtered)}
+        <span class="match-count" role="status">{hits.length.toLocaleString()} {hits.length === 1 ? 'match' : 'matches'}{hasMore ? ' shown' : ''}</span>
+      {/if}
     </footer>
   </div>
   {#if entryMenu}
@@ -416,9 +395,12 @@
 
 <style>
   .search-shell { display: flex; flex-direction: column; min-height: 100%; max-height: 100%; }
-  .search-controls { display: grid; flex: none; max-height: 53%; gap: 0.62rem; padding: 1rem 1rem 0.65rem; overflow: auto; border-bottom: 1px solid var(--drive-border); }
-  .search-heading, .search-query { display: flex; align-items: center; gap: 0.65rem; }
+  .search-controls { display: grid; grid-template-columns: minmax(0, 1fr); flex: none; max-height: 53%; gap: 0.62rem; padding: 1rem 1rem 0.65rem; overflow: auto; border-bottom: 1px solid var(--drive-border); }
+  .search-heading, .search-toolbar, .search-query { display: flex; align-items: center; gap: 0.65rem; }
   .search-heading { justify-content: space-between; }
+  .search-toolbar { gap: 0.4rem; }
+  .filter-toggle { height: 2rem; }
+  .filter-toggle.filter-active { border-color: var(--drive-accent); background: var(--drive-selected); }
   .search-heading-actions, .search-map { display: flex; flex: none; align-items: center; gap: 0.35rem; }
   .search-map { min-height: 2rem; padding: 0.25rem 0.45rem; border: 1px solid var(--drive-border); border-radius: 0.4rem; background: var(--drive-surface); color: var(--drive-text); font-size: 0.8rem; }
   .search-map:hover { background: var(--drive-hover); }
@@ -431,8 +413,10 @@
     color: var(--drive-muted);
   }
   .search-close { display: grid; min-width: 2rem; min-height: 2rem; place-items: center; }
-  .search-close:hover, .search-clear:hover, summary:hover { background: var(--drive-hover); color: var(--drive-text); }
+  .search-close:hover, .search-clear:hover { background: var(--drive-hover); color: var(--drive-text); }
   .search-query {
+    flex: 1;
+    min-width: 0;
     padding: 0.38rem 0.48rem 0.38rem 0.68rem;
     border: 1px solid var(--drive-border);
     border-radius: 0.55rem;
@@ -440,9 +424,11 @@
     color: var(--drive-accent);
   }
   .search-query:has(input:focus-visible) { outline: 1px solid var(--drive-accent); }
+  .search-query > :global(svg) { flex: none; }
   .search-query input {
     min-width: 0;
     flex: 1;
+    min-width: 0;
     padding-block: 0.28rem;
     border: 0;
     outline: none;
@@ -453,6 +439,8 @@
     font-size: 1rem;
   }
   .search-query input:focus-visible { outline: none; }
+  .search-query input::-webkit-search-cancel-button { display: none; }
+  .search-clear { display: grid; flex: none; place-items: center; padding: 0.25rem; }
   .search-options { display: flex; flex-wrap: wrap; gap: 0.32rem; }
   .search-options button {
     display: inline-flex;
@@ -486,23 +474,17 @@
   .type-audio { --type-color: light-dark(#7356ad, #bba8f8); }
   .type-video { --type-color: var(--drive-error); }
   .type-code { --type-color: var(--drive-accent); }
-  .search-filter-row { position: relative; }
-  .search-clear { position: absolute; inset: 0 0 auto auto; font-size: 0.78rem; }
-  summary { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.28rem 0.45rem; border-radius: 0.35rem; cursor: pointer; }
   .search-custom { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; padding: 0.4rem 0.15rem; }
   .search-custom label { display: grid; align-content: start; gap: 0.24rem; min-width: 0; font-size: 0.78rem; }
   .search-custom small { color: var(--drive-muted); }
   .search-custom :is(input, textarea) { box-sizing: border-box; width: 100%; min-width: 0; }
   .search-body { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0.65rem 0.65rem 0.85rem; }
-  .search-body h3 { margin: 0.1rem 0.4rem 0; color: var(--drive-muted); font-size: 0.74rem; font-weight: 650; }
   .search-body > p { margin: 0.38rem 0.4rem 0.65rem; color: var(--drive-muted); }
   .search-body > .drive-gate-error { color: var(--drive-error); }
   .search-matches { display: grid; flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-  .search-matches:has(> :global(figure)) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0.85rem; }
   ol { min-height: 0; margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; list-style: none; }
   li { padding: 0.42rem 0.4rem; border: 1px solid transparent; border-radius: 0.5rem; }
   li:hover, li:focus-within { border-color: var(--drive-border); background: var(--drive-hover); }
-  li.highlighted { border-color: var(--drive-accent); background: var(--drive-selected); }
   .hit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 0.6rem; align-items: start; }
   .hit-open, .hit-edit {
     display: flex;
@@ -544,12 +526,11 @@
     color: var(--drive-muted);
     font-size: 0.72rem;
   }
+  .match-count { margin-inline-start: auto; }
+  .hit-score { grid-column: 2; justify-self: end; color: var(--drive-muted); font-size: 0.78rem; }
   .search-footer kbd { padding: 0.04rem 0.25rem; border: 1px solid var(--drive-border); border-radius: 0.2rem; }
 
   @media (max-width: 630px) {
-    .search-controls { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-    .search-heading { grid-column: 1 / -1; }
-    .search-matches:has(> :global(figure)) { grid-template: minmax(0, 1fr) minmax(0, 54%) / minmax(0, 1fr); gap: 0.55rem; }
-    .search-footer { display: none; }
+    .search-footer > :not(.match-count) { display: none; }
   }
 </style>

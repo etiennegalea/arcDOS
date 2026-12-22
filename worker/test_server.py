@@ -7,7 +7,7 @@ import threading
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from .image_embeddings import UnsupportedImage
 from .server import (
@@ -160,6 +160,13 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(response["model"], "faces:v1")
         self.assertEqual(response["faces"][0]["bounds"], [0.1, 0.2, 0.4, 0.6])
         self.assertEqual(len(response["faces"][0]["vector"]), 128)
+        self.assertNotIn("animal_types", response)
+        self.server.animals = Mock()
+        self.server.animals.detect.return_value = {"dog", "cat"}
+        status, response = self.request("POST", path, b"photo fixture", headers=binary)
+        self.assertEqual(status, 200)
+        self.assertEqual(response["animal_types"], ["cat", "dog"])
+        self.server.animals.detect.assert_called_once_with(b"photo fixture")
 
     def test_face_size_limit_is_exclusive_and_document_jobs_use_the_decoder(self):
         class FakeFaces:
@@ -195,6 +202,7 @@ class WorkerStartupTest(unittest.TestCase):
                     patch.dict(os.environ, env, clear=True),
                     patch("worker.server.OnnxEmbedder", return_value=FakeEmbedder()) as text,
                     patch("worker.server.FaceEmbedder") as faces,
+                    patch("worker.server.AnimalDetector") as animals,
                     patch("worker.server.WorkerServer") as server,
                     patch("worker.server.signal.signal"),
                     redirect_stdout(io.StringIO()),
@@ -202,12 +210,15 @@ class WorkerStartupTest(unittest.TestCase):
                     main()
                 if enabled == "false":
                     faces.assert_not_called()
+                    animals.assert_not_called()
                     expected = None
                 else:
                     faces.assert_called_once_with(root / "faces", 2)
-                    expected = (f"{DEFAULT_FACE_MODEL}:{FACE_PIPELINE_VERSION}", faces.return_value)
+                    animals.assert_called_once_with(root / "faces/object_detection_nanodet_2022nov.onnx")
+                    expected = (f"{DEFAULT_FACE_MODEL}:{FACE_PIPELINE_VERSION}:animals-nanodet-v1", faces.return_value)
                 server.assert_called_once_with(
                     ("127.0.0.1", 8081), TOKEN, MODEL, text.return_value, None, expected,
+                    animals.return_value if expected else None,
                 )
 
     def test_bad_face_artifact_leaves_text_and_image_models_available(self):
@@ -247,7 +258,7 @@ class WorkerStartupTest(unittest.TestCase):
                 ):
                     main()
                 server.assert_called_once_with(
-                    ("127.0.0.1", 8081), TOKEN, MODEL, text.return_value, ("pixels:v1", image.return_value), None,
+                    ("127.0.0.1", 8081), TOKEN, MODEL, text.return_value, ("pixels:v1", image.return_value), None, None,
                 )
                 server.return_value.__enter__.return_value.serve_forever.assert_called_once_with()
                 self.assertIn(f"{path / bad_model}", stderr.getvalue())

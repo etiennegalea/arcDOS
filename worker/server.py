@@ -15,6 +15,7 @@ from typing import Protocol
 
 from .embeddings import OnnxEmbedder
 from .face_embeddings import FaceEmbedder, FaceModelError
+from .animal_detection import AnimalDetector, MODEL_FILE as ANIMAL_MODEL_FILE, MODEL_VERSION as ANIMAL_MODEL_VERSION
 from .face_media import DOCUMENT_FORMATS, VIDEO_FORMATS, embed_media, file_limit
 from .image_embeddings import ClipEmbedder, UnsupportedImage
 
@@ -57,6 +58,7 @@ class WorkerServer(ThreadingHTTPServer):
         self, address: tuple[str, int], token: str, model: str, embedder: Embedder,
         image: tuple[str, ImageEmbedder] | None = None,
         faces: tuple[str, FaceEncoder] | None = None,
+        animals: AnimalDetector | None = None,
     ):
         self.authorization = f"Bearer {token}".encode("ascii")
         self.model = model
@@ -65,6 +67,7 @@ class WorkerServer(ThreadingHTTPServer):
         self.image = image
         self.image_inference = threading.Lock()
         self.faces = faces
+        self.animals = animals
         self.face_inference = threading.Lock()
         self.face_max_file_bytes = file_limit()
         self.connections = threading.BoundedSemaphore(CONNECTION_LIMIT)
@@ -181,8 +184,21 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 raise RequestError(HTTPStatus.BAD_REQUEST, "expected file bytes")
             model, encoder = self.server.faces
             kind = self.headers.get("x-arcdos-file-extension", "jpg")
-            faces = embed_media(data, kind, encoder) if kind in DOCUMENT_FORMATS or kind in VIDEO_FORMATS else encoder.embed_faces(data)
-            self.respond(HTTPStatus.OK, {"model": model, "faces": faces})
+            result = {"model": model}
+            animals = set()
+            detect_animals = None
+            if self.server.animals is not None:
+                def detect_animals(image):
+                    animals.update(self.server.animals.detect(image))
+            if kind in DOCUMENT_FORMATS or kind in VIDEO_FORMATS:
+                result["faces"] = embed_media(data, kind, encoder, detect_animals)
+            else:
+                result["faces"] = encoder.embed_faces(data)
+                if detect_animals is not None:
+                    detect_animals(data)
+            if detect_animals is not None:
+                result["animal_types"] = sorted(animals)
+            self.respond(HTTPStatus.OK, result)
         except RequestError as error:
             self.respond(error.status, {"error": str(error)})
         except UnsupportedImage:
@@ -312,6 +328,7 @@ def main():
     embedder = OnnxEmbedder(model_path, tokenizer_path, threads)
     image = None
     faces = None
+    animals = None
     if os.environ.get("ARCDOS_AI_IMAGE_SEARCH", "false") == "true":
         image_model = os.environ["ARCDOS_AI_IMAGE_MODEL"]
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", image_model):
@@ -323,7 +340,14 @@ def main():
             raise ValueError("invalid face model identity")
         try:
             face_path = Path(os.environ.get("ARCDOS_AI_FACE_MODEL_DIR", model_path.parent.parent / "faces"))
-            faces = (face_model, FaceEmbedder(face_path, threads))
+            encoder = FaceEmbedder(face_path, threads)
+            try:
+                animals = AnimalDetector(face_path / ANIMAL_MODEL_FILE)
+            except Exception:
+                print("Animal detection unavailable. Prepare the NanoDet model on the Docker host.", file=sys.stderr, flush=True)
+            if animals is not None:
+                face_model = f"{face_model}:{ANIMAL_MODEL_VERSION}"
+            faces = (face_model, encoder)
         except FaceModelError as error:
             print(
                 f"Face matching unavailable: {error}. On the Docker host, run "
@@ -332,7 +356,7 @@ def main():
                 file=sys.stderr, flush=True,
             )
     signal.signal(signal.SIGTERM, stop)
-    with WorkerServer((host, port), token, model, embedder, image, faces) as server:
+    with WorkerServer((host, port), token, model, embedder, image, faces, animals) as server:
         print(f"ArcDOS embedding worker listening on {host}:{port}", flush=True)
         try:
             server.serve_forever()

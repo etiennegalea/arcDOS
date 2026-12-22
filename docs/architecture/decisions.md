@@ -313,3 +313,21 @@ Keep the browser revision cache and add a disposable raster-thumbnail LRU in eac
 Keep generation outside the catalog lock and limited to two workers. Wait at most two seconds for a worker and report HTTP 429 when busy. Browser retries use cancellable bounded backoff; exhausted busy or server-error responses do not trigger downloads of original images.
 
 Always load up to four grid thumbnails concurrently and remove the ordering preference. Use provisional photo aspect ratios to lay out placeholders immediately, refining dimensions as thumbnails finish. One slow file must not hide later photos or stop their requests. Retain viewport-based scheduling, bounded browser caches and cancellation when files leave the loading window.
+
+## ADR 039 · Report background face scanning progress
+
+**Status** Accepted. Extends ADR 009, ADR 029 and ADR 037.
+
+Extend the existing Connect indexing snapshot with independent face progress: processed, pending and failed eligible files, detected faces, worker capability/availability, active inference and whether counts are known. Maintain the snapshot in the background, including while long document/video inference requests run. UI polling reads cached state without starting file discovery or inference; locked callers recheck visible catalog counts when hidden entries exist so a cached count cannot disclose a newly hidden file.
+
+Count observed supported nonempty files strictly below the configured size limit, excluding hidden files and inherited face-processing pauses. Match completed scans and failures to the current source revision and model/limit identity. Count successful zero-face scans as processed. Keep failed files separate from pending and persist the last failure's revision/model in private catalog state, clearing it with a successful scan in the same transaction. Source changes and model upgrades naturally make old failures inapplicable. Treat worker outages as unavailable service state with pending files; decoder/input or response-validation failures belong to the individual file.
+
+Show a compact wrapping summary and a separate face progress bar in the existing footer. Keep polling while work or retries remain, return to idle polling after completion, and refresh gallery metadata as completed results change. Discovery can grow the total, so no ETA is presented. [Progress API](../api/search-v1.md)
+
+## ADR 040 · Browse detected people and animal types in Photos
+
+**Status** Accepted. Extends ADR 029 and ADR 036.
+
+Use the current authorized Photos pages to group face results by opaque group ID. Sort named groups first, then by the number of distinct matching files. Fetch representative face crops on demand through the existing revision-checked RPC and skip its workspace-wide group list for those requests. Selecting a card filters the gallery to files containing that group.
+
+Run the pinned OpenCV Zoo NanoDet detector in the private worker on the same bounded inputs as human detection. Retain distinct animal types per source revision and apply the existing face scan visibility, pause and size rules. Including the detector version in the worker's scan identity schedules a backfill of eligible files. Photos groups these results by animal type. Face processing continues when the animal model is unavailable. Reuse the pinned artifact preparation helper with the upstream checksum and download no models at runtime. [OpenCV NanoDet model card](https://huggingface.co/opencv/object_detection_nanodet)

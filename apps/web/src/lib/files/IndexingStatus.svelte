@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { GetIndexingStatusResponse } from '../gen/arcdos/search/v1/search_pb';
+  import { FaceWorkerStatus, type GetIndexingStatusResponse } from '../gen/arcdos/search/v1/search_pb';
   import { rpcOptions, type FileClient } from './client';
 
   const activePollMs = 2_000;
@@ -31,7 +31,25 @@
     return { text: 'Index up to date', active: false, value: undefined };
   });
 
-  $effect(() => { busy = snapshot !== null && display.active; });
+  const faces = $derived(unavailable ? undefined : snapshot?.faceScanning);
+  const faceActive = $derived(!!faces && (faces.active || faces.pendingFiles > 0n || faces.failedFiles > 0n
+    || faces.workerStatus === FaceWorkerStatus.CHECKING || faces.workerStatus === FaceWorkerStatus.UNAVAILABLE
+    || (faces.workerStatus === FaceWorkerStatus.READY && !faces.countsReady)));
+  const faceWorker = $derived.by(() => {
+    switch (faces?.workerStatus) {
+      case FaceWorkerStatus.NOT_CONFIGURED: return 'Not configured';
+      case FaceWorkerStatus.CHECKING: return 'Connecting…';
+      case FaceWorkerStatus.READY: return faces.active ? 'Scanning' : 'Ready';
+      case FaceWorkerStatus.UNAVAILABLE: return 'Unavailable · retrying';
+      case FaceWorkerStatus.MODELS_UNAVAILABLE: return 'Models unavailable or disabled';
+      default: return 'Unknown';
+    }
+  });
+  const faceTotal = $derived(faces ? faces.processedFiles + faces.pendingFiles + faces.failedFiles : 0n);
+  const pollingActive = $derived(display.active || faceActive);
+  const nativeText = $derived(faces && display.text === 'Index up to date' ? 'Content index up to date' : display.text);
+
+  $effect(() => { busy = snapshot !== null && pollingActive; });
 
   $effect(() => {
     const activeClient = client;
@@ -51,16 +69,19 @@
         const previous = snapshot;
         snapshot = response;
         unavailable = false;
-        if (previous && !response.scanning && !response.retrying && response.pendingItems === 0n &&
+        const faceChanged = previous?.faceScanning?.countsReady && response.faceScanning?.countsReady
+          && (previous.faceScanning.processedFiles !== response.faceScanning.processedFiles
+            || previous.faceScanning.detectedFaces !== response.faceScanning.detectedFaces);
+        if (faceChanged || (previous && !response.scanning && !response.retrying && response.pendingItems === 0n &&
             (previous.scanning || previous.retrying || previous.pendingItems > 0n ||
-             previous.completedItems !== response.completedItems)) onSettled?.();
+             previous.completedItems !== response.completedItems))) onSettled?.();
       } catch {
         if (!stopped && !request.signal.aborted) unavailable = true;
       } finally {
         if (currentRequest === request) {
           currentRequest = undefined;
           if (!stopped && !document.hidden) {
-            const delay = display.active ? activePollMs : idlePollMs;
+            const delay = pollingActive ? activePollMs : idlePollMs;
             timer = window.setTimeout(() => { void refresh(); }, delay);
           }
         }
@@ -85,7 +106,7 @@
 </script>
 
 <div class="indexing-status" role="status" aria-live="polite" aria-atomic="true">
-  <span title={display.text}>{display.text}</span>
+  <span class="native-status" title={nativeText}>{nativeText}</span>
   {#if display.active}
     {#if display.value !== undefined}
       <progress aria-label="Indexing progress" max="100" value={display.value}></progress>
@@ -93,10 +114,31 @@
       <progress aria-label="Indexing progress" max="100"></progress>
     {/if}
   {/if}
+  {#if faces}
+    <span class="face-worker">Face worker: {faceWorker}</span>
+    {#if faces.countsReady}
+      <div class="face-counts" aria-label="Face scanning counts">
+        <span>{faces.processedFiles.toLocaleString()} processed</span>
+        <span>{faces.pendingFiles.toLocaleString()} pending</span>
+        <span class:failed={faces.failedFiles > 0n}>{faces.failedFiles.toLocaleString()} failed</span>
+        <span>{faces.detectedFaces.toLocaleString()} faces</span>
+      </div>
+      {#if faceTotal > 0n && (faces.pendingFiles > 0n || faces.failedFiles > 0n)}
+        <progress aria-label="Face scanning progress" max="100"
+          value={Number(faces.processedFiles * 10000n / faceTotal) / 100}></progress>
+      {/if}
+    {:else if faces.workerStatus === FaceWorkerStatus.READY || faces.workerStatus === FaceWorkerStatus.CHECKING}
+      <span>Checking face counts…</span>
+    {/if}
+  {/if}
 </div>
 
 <style>
   .indexing-status { display: grid; gap: 0.18rem; width: 17rem; max-width: 100%; min-width: 0; }
-  span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .native-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .face-worker { overflow-wrap: anywhere; }
+  .face-counts { display: flex; flex-wrap: wrap; column-gap: 0.6rem; row-gap: 0.15rem; font-variant-numeric: tabular-nums; }
+  .face-counts span { white-space: nowrap; }
+  .failed { color: var(--drive-error); }
   progress { display: block; width: 100%; height: 0.3rem; accent-color: var(--drive-accent); }
 </style>

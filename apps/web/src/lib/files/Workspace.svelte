@@ -17,7 +17,7 @@
   import MobileOptions from './MobileOptions.svelte';
   import PaneResize from './PaneResize.svelte';
   import { photoDays, type PhotoEntry } from './photo-layout';
-  import PhotosGallery, { type PhotoGalleryView, type PhotoVisibility } from './PhotosGallery.svelte';
+  import PhotosGallery, { type PhotoGalleryView, type PhotoSection, type PhotoVisibility } from './PhotosGallery.svelte';
   import Preview from './Preview.svelte';
   import { isTxtFile } from './preview';
   import SearchDialog from './SearchDialog.svelte';
@@ -70,6 +70,11 @@
   let sort = $state<Sort>('default');
   let photoSort = $state<Sort>('default');
   let photoVisibility = $state<PhotoVisibility>('all');
+  const photoSections = [
+    { id: 'people', label: 'People', icon: 'person' },
+    { id: 'pets', label: 'Pets', icon: 'paw' }
+  ] as const;
+  const photoSection = $derived(photoSections.find((item) => item.id === page.url.searchParams.get('photos')));
   let selected = $state.raw<ReadonlySet<string>>(new Set());
   let selectionAnchor = '';
   let clipboard = $state.raw<Clipboard | null>(null);
@@ -128,7 +133,7 @@
   const account = $derived(drive.session && 'user' in drive.session ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
     ? drive.folder?.name || activeWorkspace?.name || 'My files'
-    : sections.find((item) => item.id === section)?.label ?? 'My files');
+    : (section === 'photos' ? photoSection?.label : undefined) ?? sections.find((item) => item.id === section)?.label ?? 'My files');
   const favorites = $derived(new Set(drive.favorites));
   const listing = $derived(section === 'photos' ? photoEntries.map(({ entry }) => entry) : drive.entries);
   const photoDates = $derived(new Map(photoEntries.map(({ entry, date }) => [entry.entryId, date])));
@@ -380,16 +385,24 @@
     void drive.signOut(vaultEnabled, () => vaultChannel?.postMessage(null));
   }
 
-  async function navigateToPath(destination: Section, names: string[], replaceState = false) {
+  async function navigateToPath(destination: Section, names: string[], replaceState = false, photoView?: PhotoSection) {
     const path = names.length
       ? resolve('/files/[...path]', { path: names.map(encodeURIComponent).join('/') })
       : resolve('files/');
     const url = new URL(path, window.location.origin);
     if (destination !== 'files') url.searchParams.set('view', destination);
+    if (destination === 'photos' && photoView) url.searchParams.set('photos', photoView);
     if (activeWorkspace && !activeWorkspace.defaultWorkspace) url.searchParams.set('workspace', activeWorkspace.workspaceId);
     // Both path branches use resolve() above; only query parameters change here.
     // eslint-disable-next-line svelte/no-navigation-without-resolve
     if (url.pathname !== page.url.pathname || url.search !== page.url.search) await goto(url, { replaceState });
+  }
+
+  function navigatePhotos(view: PhotoSection) {
+    closeSidebar();
+    closePreview();
+    clearSelection();
+    void navigateToPath('photos', [], false, view).catch((error) => notify(fileError(error), true));
   }
 
   async function navigate(destination: Section, entry?: Entry, replaceState = false) {
@@ -435,7 +448,7 @@
   }
 
   function launchSearch() {
-    if (section === 'photos') photosGallery?.focusSearch();
+    if (section === 'photos' && !photoSection) photosGallery?.focusSearch();
     else {
       entryMenu = undefined;
       searchOpen = true;
@@ -955,12 +968,24 @@
       <span class="drive-eyebrow drive-sidebar-label">Workspace</span>
       <nav aria-label="Workspace">
         {#each sections as item (item.id)}
-          <button type="button" class:drive-current={section === item.id} aria-current={section === item.id ? 'page' : undefined}
+          <button type="button" class:drive-current={section === item.id && (item.id !== 'photos' || !photoSection)}
+            aria-current={section === item.id && (item.id !== 'photos' || !photoSection) ? 'page' : undefined}
             aria-label={item.label} title={condensed ? item.label : undefined}
             onclick={() => navigate(item.id)}>
             <Icon name={item.icon} size={17} />
             <span>{item.label}</span>
           </button>
+          {#if item.id === 'photos' && section === 'photos'}
+            <div class="drive-photo-submenu" role="group" aria-label="Photos submenu">
+              {#each photoSections as view (view.id)}
+                <button type="button" class:drive-current={photoSection?.id === view.id}
+                  aria-current={photoSection?.id === view.id ? 'page' : undefined}
+                  aria-label={view.label} title={condensed ? view.label : undefined} onclick={() => navigatePhotos(view.id)}>
+                  <Icon name={view.icon} size={16} /><span>{view.label}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
         {/each}
       </nav>
       <div id="drive-sidebar-details" class="drive-sidebar-details" hidden={condensed}>
@@ -1177,7 +1202,8 @@
       {/snippet}
       {#if section === 'photos'}
         {#key drive.client}
-          <PhotosGallery client={drive.client} bind:items={photoEntries} bind:this={photosGallery} bind:busy={photosBusy}
+          <PhotosGallery client={drive.client} subjectSection={photoSection?.id} onSubjectChange={() => { closePreview(); clearSelection(); }}
+            bind:items={photoEntries} bind:this={photosGallery} bind:busy={photosBusy}
             previewEntry={preview} bind:visibility={photoVisibility} {vaultUnlocked} {gifPlayback} previous={drawerNavigation.previous} next={drawerNavigation.next} onClose={closePreview} onDownload={download} onOpenFolder={openContainingFolder}>
             {#snippet children(photos)}
               {@render workspaceBody(drive.client!, photos)}

@@ -7,7 +7,7 @@ RUN apt-get update \
 COPY worker/requirements.lock ./worker/requirements.lock
 RUN pip install --no-cache-dir --only-binary=:all: -r worker/requirements.lock \
     && python -B -c "import cv2"
-COPY worker/embeddings.py worker/image_embeddings.py worker/face_embeddings.py worker/face_media.py worker/server.py ./worker/
+COPY worker/embeddings.py worker/image_embeddings.py worker/face_embeddings.py worker/animal_detection.py worker/face_media.py worker/server.py ./worker/
 COPY LICENSE ./LICENSE
 USER 10001:10001
 ENTRYPOINT ["python", "-B", "-m", "worker.server"]

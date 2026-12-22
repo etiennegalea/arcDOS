@@ -1,3 +1,4 @@
+use super::super::ai_client::FaceEmbedding;
 use super::*;
 
 fn lookup(store: &Store, path: &str) -> Resource {
@@ -30,7 +31,9 @@ fn photo_face_details_recheck_visibility_revisions_and_group_representatives() {
     store.write_index_batch(documents).unwrap();
     let public = lookup(&store, "public.png");
     let private = lookup(&store, "private.png");
-    let (_, _, scanned) = store.photo_faces(&public.id, &public.revision).unwrap();
+    let (_, _, scanned) = store
+        .photo_faces(&public.id, &public.revision, false)
+        .unwrap();
     assert!(!scanned);
     for (index, job) in jobs.iter().enumerate() {
         let mut vector = vec![0.0; super::super::ai_client::FACE_DIMENSIONS];
@@ -48,12 +51,14 @@ fn photo_face_details_recheck_visibility_revisions_and_group_representatives() {
             )
             .unwrap();
     }
-    let (faces, groups, scanned) = store.photo_faces(&public.id, &public.revision).unwrap();
+    let (faces, groups, scanned) = store
+        .photo_faces(&public.id, &public.revision, false)
+        .unwrap();
     assert!(scanned);
     assert_eq!(faces.len(), 1);
     assert_eq!(groups.len(), 2);
     assert!(matches!(
-        store.photo_faces(&public.id, "stale"),
+        store.photo_faces(&public.id, "stale", false),
         Err(Error::Stale)
     ));
     store
@@ -61,10 +66,12 @@ fn photo_face_details_recheck_visibility_revisions_and_group_representatives() {
         .unwrap();
     store.with_vault_access(false, |store| {
         assert!(matches!(
-            store.photo_faces(&private.id, &private.revision),
+            store.photo_faces(&private.id, &private.revision, false),
             Err(Error::NotFound)
         ));
-        let (_, groups, _) = store.photo_faces(&public.id, &public.revision).unwrap();
+        let (_, groups, _) = store
+            .photo_faces(&public.id, &public.revision, false)
+            .unwrap();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].0, faces[0].group_id);
     });
@@ -73,7 +80,9 @@ fn photo_face_details_recheck_visibility_revisions_and_group_representatives() {
         b"changed image bytes",
     )
     .unwrap();
-    let (_, groups, _) = store.photo_faces(&public.id, &public.revision).unwrap();
+    let (_, groups, _) = store
+        .photo_faces(&public.id, &public.revision, false)
+        .unwrap();
     assert_eq!(
         groups.len(),
         1,

@@ -300,9 +300,9 @@ fn build_workspace(
         indexing.clone(),
     )?;
     let api = Arc::new(FileApi {
-        _faces: worker
-            .clone()
-            .map(|worker| faces::FaceScanner::start(files.clone(), store.clone(), worker)),
+        _faces: worker.clone().map(|worker| {
+            faces::FaceScanner::start(files.clone(), store.clone(), worker, indexing.clone())
+        }),
         store,
         uploads,
         thumbnail_workers: Arc::new(tokio::sync::Semaphore::new(2)),

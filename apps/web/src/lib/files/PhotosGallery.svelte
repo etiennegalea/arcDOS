@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte';
 
   export type PhotoVisibility = 'all' | 'open' | 'vaulted';
+  export type PhotoSection = 'people' | 'pets';
 
   export type PhotoGalleryView = {
     controls: Snippet;
@@ -24,12 +25,15 @@
   import LoadingSpinner from './LoadingSpinner.svelte';
   import MobileOptions from './MobileOptions.svelte';
   import { photoDate, type PhotoEntry } from './photo-layout';
+  import PhotoSubjectCover from './PhotoSubjectCover.svelte';
   import Preview from './Preview.svelte';
   import type { GifPlayback } from './thumbnail-frame';
 
   type Photo = VectorFile & PhotoEntry;
-  let { client, items = $bindable<PhotoEntry[]>([]), busy = $bindable(false), previewEntry, vaultUnlocked, gifPlayback, visibility = $bindable<PhotoVisibility>('all'), previous, next, onClose, onDownload, onOpenFolder, children }: {
+  let { client, subjectSection, onSubjectChange, items = $bindable<PhotoEntry[]>([]), busy = $bindable(false), previewEntry, vaultUnlocked, gifPlayback, visibility = $bindable<PhotoVisibility>('all'), previous, next, onClose, onDownload, onOpenFolder, children }: {
     client: FileClient;
+    subjectSection?: PhotoSection;
+    onSubjectChange: () => void;
     items?: PhotoEntry[];
     busy?: boolean;
     previewEntry: Entry | null;
@@ -50,7 +54,7 @@
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const noSelection = new Set<string>();
 
-  let field: HTMLInputElement;
+  let field = $state<HTMLInputElement>();
   let photos = $state.raw<Photo[]>([]);
   let pending = $state(true);
   let loadError = $state('');
@@ -60,6 +64,8 @@
   let person = $state('');
   let faceGroup = $state('');
   let format = $state('');
+  let subjectId = $state('');
+  let subjectLimit = $state(24);
   let mediaType = $state('');
   let includeVisual = $state(true);
   let searchError = $state(false);
@@ -80,12 +86,21 @@
   const terms = $derived(fold(query).match(/[\p{L}\p{N}]+/gu) ?? []);
   const categories = $derived(unique(photos.map((photo) => photo.imageTopic)));
   const people = $derived(unique(photos.flatMap(photoNames)));
-  const faceGroups = $derived(summarizeFaces(photos));
+  const visiblePhotos = $derived(photos.filter(({ entry }) => visibility === 'all' ||
+    (visibility === 'open' ? !entry.hidden : vaultUnlocked && entry.hidden)));
+  const faceGroups = $derived(summarizeFaces(visiblePhotos));
+  const animalGroups = $derived(subjectSection === 'pets' ? summarizeAnimals(visiblePhotos) : []);
+  const subjects = $derived(subjectSection === 'pets' ? animalGroups : faceGroups);
+  const subject = $derived(subjectSection ? subjects.find((group) => group.id === subjectId) : undefined);
   const formats = $derived(unique(photos.map((photo) => extension(photo.entry.name))));
   const filtered = $derived.by(() => {
-    return photos.filter((photo) => {
-      if (visibility === 'open' && photo.entry.hidden) return false;
-      if (visibility === 'vaulted' && (!vaultUnlocked || !photo.entry.hidden)) return false;
+    return visiblePhotos.filter((photo) => {
+      if (subjectSection) {
+        if (!subject) return false;
+        return subjectSection === 'people'
+          ? photo.faces.some((face) => !face.hidden && face.groupId === subject.id)
+          : photo.animalTypes.includes(subject.id);
+      }
       if (category === 'unclassified' ? photo.imageTopic : category && category !== `topic:${fold(photo.imageTopic)}`) return false;
       const visibleFaces = photo.faces.filter((face) => !face.hidden);
       if (faceGroup === 'any' ? !visibleFaces.length : faceGroup && !visibleFaces.some((face) => face.groupId === faceGroup)) return false;
@@ -100,10 +115,11 @@
     }).map(({ entry, date }) => ({ entry, date }));
   });
   const mediaCount = $derived(filtered.some(({ entry }) => videoExtensions.includes(extension(entry.name))) ? 'media item' : 'photo');
-  const resetKey = $derived(JSON.stringify([query, category, person, faceGroup, format, mediaType, visibility, includeVisual, refreshCount]));
+  const resetKey = $derived(JSON.stringify([query, category, person, faceGroup, format, mediaType, visibility, includeVisual, refreshCount, subjectSection, subjectId]));
 
   $effect(() => { items = filtered; });
   $effect(() => { void previewEntry?.entryId; untrack(resetPreview); });
+  $effect(() => { void subjectSection; subjectId = ''; subjectLimit = 24; });
 
   function fold(value: string) {
     return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -123,20 +139,40 @@
     return [...photo.photoPeople, ...photo.faces.flatMap((face) => !face.hidden && face.groupName ? [face.groupName] : [])];
   }
 
-  function summarizeFaces(items: Photo[]) {
-    const groups = new SvelteMap<string, { name: string; photos: number }>();
+  type SubjectGroup = { id: string; label: string; photos: number; entry: Entry; faceId?: string; named?: boolean };
+
+  function summarizeFaces(items: Photo[]): SubjectGroup[] {
+    const groups = new SvelteMap<string, { name: string; photos: number; entry: Entry; faceId: string }>();
     for (const photo of items) {
       const alreadyCounted = new SvelteSet<string>();
       for (const face of photo.faces) {
-        if (face.hidden || alreadyCounted.has(face.groupId)) continue;
+        if (!face.groupId || face.hidden || alreadyCounted.has(face.groupId)) continue;
         alreadyCounted.add(face.groupId);
         const group = groups.get(face.groupId);
-        groups.set(face.groupId, { name: face.groupName, photos: (group?.photos ?? 0) + 1 });
+        if (group) group.photos += 1;
+        else groups.set(face.groupId, { name: face.groupName, photos: 1, entry: photo.entry, faceId: face.faceId });
       }
     }
     return [...groups].sort(([first], [second]) => first.localeCompare(second))
-      .map(([id, group], index) => ({ id, label: group.name || `Person ${index + 1}`, photos: group.photos, named: !!group.name }))
-      .sort((a, b) => Number(b.named) - Number(a.named) || collator.compare(a.label, b.label));
+      .map(([id, group], index) => ({ ...group, id, label: group.name || `Unnamed person ${index + 1}`, named: !!group.name }))
+      .sort((a, b) => Number(b.named) - Number(a.named) || b.photos - a.photos || collator.compare(a.label, b.label));
+  }
+
+  function summarizeAnimals(items: Photo[]): SubjectGroup[] {
+    const groups = new SvelteMap<string, SubjectGroup>();
+    for (const photo of items) {
+      for (const type of new Set(photo.animalTypes)) {
+        const group = groups.get(type);
+        if (group) group.photos += 1;
+        else groups.set(type, { id: type, label: type[0].toUpperCase() + type.slice(1), photos: 1, entry: photo.entry });
+      }
+    }
+    return [...groups.values()].sort((a, b) => b.photos - a.photos || collator.compare(a.label, b.label));
+  }
+
+  function selectSubject(id: string) {
+    subjectId = id;
+    onSubjectChange();
   }
 
   export function refresh() { refreshCount += 1; }
@@ -157,7 +193,7 @@
     visualIds = noSelection;
     searching = false;
     searchError = false;
-    if (!enabled || !text || !terms.length) return;
+    if (subjectSection || !enabled || !text || !terms.length) return;
     const request = new AbortController();
     searching = true;
     const timer = setTimeout(async () => {
@@ -237,17 +273,20 @@
     metadataRequest?.abort();
     const request = new AbortController();
     metadataRequest = request;
-    const updates = new SvelteMap<string, { revision: string; captureDate: string; date: Date | null }>();
+    const updates = new SvelteMap<string, Photo>();
     void readPhotoPages(client, request.signal, (batch) => {
-      for (const { entry, captureDate, date } of batch) updates.set(entry.entryId, { revision: entry.revision, captureDate, date });
+      for (const photo of batch) updates.set(photo.entry.entryId, photo);
     }).then(() => {
       if (request.signal.aborted) return;
       let changed = false;
       const refreshed = photos.map((photo) => {
         const update = updates.get(photo.entry.entryId);
-        if (!update || update.revision !== photo.entry.revision || update.captureDate === photo.captureDate) return photo;
+        if (!update || update.entry.revision !== photo.entry.revision) return photo;
+        if (update.captureDate === photo.captureDate
+          && update.animalTypes.join() === photo.animalTypes.join()
+          && JSON.stringify(update.faces) === JSON.stringify(photo.faces)) return photo;
         changed = true;
-        return { ...photo, captureDate: update.captureDate, date: update.date };
+        return { ...photo, captureDate: update.captureDate, date: update.date, faces: update.faces, animalTypes: update.animalTypes };
       });
       if (changed) photos = refreshed;
     }).catch(() => {
@@ -294,6 +333,7 @@
   }
 
   function updateFace(updated: PhotoFace, renamed: boolean) {
+    metadataRequest?.abort();
     photos = photos.map((photo) => {
       if (!photo.faces.some((face) => face.faceId === updated.faceId || (renamed && face.groupId === updated.groupId))) return photo;
       const faces = photo.faces.map((face) => face.faceId === updated.faceId ? updated
@@ -309,6 +349,14 @@
 </script>
 
 {#snippet controls()}
+  {#if subjectSection}
+    {#if subject}
+      <button class="subject-back" type="button" onclick={() => selectSubject('')}>
+        <Icon name="back" size={16} />{subjectSection === 'people' ? 'All people' : 'All pets'}
+      </button>
+    {/if}
+    {@render visibilityControl()}
+  {:else}
     <label class="photo-search">
       <Icon name="search" size={17} />
       <input type="search" bind:this={field} bind:value={query} maxlength="256" aria-label="Search photos" placeholder="Search" />
@@ -351,15 +399,7 @@
         {#each formats as item (item)}<option value={item}>{item.toUpperCase()}</option>{/each}
       </select>
     </label>
-    <label class="filter">
-      Visibility
-      <select bind:value={visibility}>
-        <option value="all">All</option>
-        <option value="open">Open</option>
-        <option value="vaulted">Vaulted</option>
-      </select>
-    </label>
-    {#if visibility === 'vaulted' && !vaultUnlocked}<p class="gallery-error" role="status">Unlock the vault to view vaulted media.</p>{/if}
+    {@render visibilityControl()}
     <label class="filter">
       Media type
       <select bind:value={mediaType}>
@@ -370,6 +410,19 @@
     </label>
   </div>
   </MobileOptions>
+  {/if}
+{/snippet}
+
+{#snippet visibilityControl()}
+  <label class="filter">
+    Visibility
+    <select bind:value={visibility}>
+      <option value="all">All</option>
+      <option value="open">Open</option>
+      <option value="vaulted">Vaulted</option>
+    </select>
+  </label>
+  {#if visibility === 'vaulted' && !vaultUnlocked}<p class="gallery-error" role="status">Unlock the vault to view vaulted media.</p>{/if}
 {/snippet}
 
 {#snippet footer(selected: number)}
@@ -377,6 +430,9 @@
     {#if searchError}<span role="status">Content search is unavailable. Showing metadata matches.</span>{/if}
     {#if pending || searching}
       <LoadingSpinner label={pending ? 'Discovering photos' : 'Searching photos'} />
+    {:else if subjectSection && !subject}
+      <span role="status">{subjects.length.toLocaleString()} {subjectSection === 'people'
+        ? (subjects.length === 1 ? 'person' : 'people') : (subjects.length === 1 ? 'animal type' : 'animal types')}</span>
     {:else}
       <span role="status">{filtered.length.toLocaleString()} {mediaCount}{filtered.length === 1 ? '' : 's'}{selected ? ` (${selected} selected)` : ''}</span>
     {/if}
@@ -388,10 +444,34 @@
   {#if loadError}
     <p class="gallery-error" role="alert">{loadError} <button type="button" onclick={refresh}>Try again</button></p>
   {/if}
-  {#if !filtered.length && !pending && !searching && !loadError}
-    <p class="drive-placeholder">{photos.length ? 'No photos match these filters.' : 'No photos have been discovered in this workspace.'}</p>
+  {#if subjectSection && !subject}
+    {#if !pending && !subjects.length && !loadError}
+      <p class="drive-placeholder">{subjectSection === 'people' ? 'No people detected in this view.' : 'No animals detected in this view.'}</p>
+    {:else}
+      <div class="subject-gallery" aria-label={subjectSection === 'people' ? 'Detected people' : 'Detected animals'}>
+        <ul class="subject-grid">
+          {#each subjects.slice(0, subjectLimit) as group (group.id)}
+            <li>
+              <button type="button" onclick={() => selectSubject(group.id)}>
+                <PhotoSubjectCover {client} entry={group.entry} faceId={group.faceId} />
+                <span class="subject-label" title={group.label}>{group.label}</span>
+                <span class="subject-count">{group.photos.toLocaleString()} {group.photos === 1 ? 'file' : 'files'}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+        {#if subjects.length > subjectLimit}
+          <button class="subject-back" type="button" onclick={() => { subjectLimit += 24; }}>Show more</button>
+        {/if}
+      </div>
+    {/if}
+  {:else}
+    {#if subject}<h2 class="subject-title">{subject.label}</h2>{/if}
+    {#if !filtered.length && !pending && !searching && !loadError}
+      <p class="drive-placeholder">{photos.length ? 'No photos match these filters.' : 'No photos have been discovered in this workspace.'}</p>
+    {/if}
+    {@render canvas()}
   {/if}
-  {@render canvas()}
 </section>
 {/snippet}
 
@@ -428,10 +508,21 @@
 {/if}
 {/snippet}
 
-{@render children({ controls, gallery, preview: mediaPreview, footer, key: resetKey, canSelectDays: !pending && !loadError })}
+{@render children({ controls, gallery, preview: mediaPreview, footer, key: resetKey, canSelectDays: !pending && !loadError && (!subjectSection || !!subject) })}
 
 <style>
   .gallery { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+  .subject-gallery { overflow: auto; padding: 1rem .25rem; }
+  .subject-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: .75rem; list-style: none; padding: 0; margin: 0 0 .75rem; }
+  .subject-grid li { min-width: 0; }
+  .subject-grid button { display: grid; width: 100%; padding: 0 0 .55rem; gap: .2rem; text-align: left; background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .55rem; overflow: hidden; cursor: pointer; }
+  .subject-grid button:hover { background: var(--drive-hover); }
+  .subject-grid button:focus-visible { outline: 2px solid var(--drive-accent); outline-offset: 2px; }
+  .subject-label, .subject-count { padding-inline: .5rem; }
+  .subject-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+  .subject-count { color: var(--drive-muted); font-size: .75rem; }
+  .subject-back { display: inline-flex; gap: .35rem; align-items: center; padding: .4rem .55rem; background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; cursor: pointer; }
+  .subject-title { margin: .5rem .25rem; font-size: 1rem; }
   .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; align-items: end; }
   .photo-search {
     box-sizing: border-box;

@@ -208,7 +208,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 16 {
+        if version > 18 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -325,6 +325,26 @@ impl Catalog {
                  CREATE INDEX entries_indexing_rules ON entries(area,path) WHERE indexing_disabled=1;
                  CREATE INDEX entries_face_rules ON entries(area,path) WHERE face_matching_disabled=1;
                  PRAGMA user_version=16;
+                 COMMIT;",
+            )?;
+        }
+        if version < 17 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE face_scan_failures (
+                   entry_id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+                   revision TEXT NOT NULL,
+                   model TEXT NOT NULL
+                 ) WITHOUT ROWID;
+                 PRAGMA user_version=17;
+                 COMMIT;",
+            )?;
+        }
+        if version < 18 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE face_scans ADD COLUMN animal_types TEXT NOT NULL DEFAULT '[]';
+                 PRAGMA user_version=18;
                  COMMIT;",
             )?;
         }
@@ -1252,7 +1272,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            16
+            18
         );
     }
 
@@ -1271,7 +1291,9 @@ mod tests {
              INSERT INTO entries (id, area, path, identity) VALUES ('fixture', 0, 'old.jpg', '{}');
              INSERT INTO search_state (entry_id, revision, entry_kind, extension, size_bytes)
                 VALUES ('fixture', 'rev', 1, 'jpg', 256);
-             DROP INDEX entries_indexing_rules;
+             ALTER TABLE face_scans DROP COLUMN animal_types;
+             DROP TABLE face_scan_failures;
+                 DROP INDEX entries_indexing_rules;
                  DROP INDEX entries_face_rules;
                  ALTER TABLE entries DROP COLUMN indexing_disabled;
                  ALTER TABLE entries DROP COLUMN face_matching_disabled;
@@ -1308,7 +1330,9 @@ mod tests {
                VALUES ('face', 'source', 'rev', 'model', 'person', .1, .1, .4, .4, X'00', 1);
              ALTER TABLE photo_faces DROP COLUMN thumbnail;
              ALTER TABLE photo_faces DROP COLUMN source_label;
-             DROP INDEX entries_indexing_rules;
+             ALTER TABLE face_scans DROP COLUMN animal_types;
+             DROP TABLE face_scan_failures;
+                 DROP INDEX entries_indexing_rules;
                  DROP INDEX entries_face_rules;
                  ALTER TABLE entries DROP COLUMN indexing_disabled;
                  ALTER TABLE entries DROP COLUMN face_matching_disabled;
@@ -1328,6 +1352,49 @@ mod tests {
     }
 
     #[test]
+    fn face_failure_migration_preserves_completed_scans_and_processing_rules() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("catalog.db");
+        let catalog = Catalog::open(&path).unwrap();
+        catalog
+            .connection()
+            .execute_batch(
+                "INSERT INTO entries (id, area, path, identity, face_matching_disabled)
+               VALUES ('fixture', 0, 'photo.jpg', '{}', 1);
+             INSERT INTO face_scans (entry_id, revision, model, digest) VALUES ('fixture', 'revision', 'model', X'01');
+             ALTER TABLE face_scans DROP COLUMN animal_types;
+             DROP TABLE face_scan_failures;
+             PRAGMA user_version=16;",
+            )
+            .unwrap();
+        drop(catalog);
+        let catalog = Catalog::open(&path).unwrap();
+        assert_eq!(
+            catalog
+                .connection()
+                .query_row("SELECT count(*) FROM face_scans", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            catalog
+                .connection()
+                .query_row("SELECT count(*) FROM face_scan_failures", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert!(
+            super::super::processing::explicit(catalog.connection(), "fixture")
+                .unwrap()
+                .1
+        );
+        drop(catalog);
+        assert!(Catalog::open(&path).is_ok());
+    }
+
+    #[test]
     fn capture_date_migration_requeues_existing_media_and_leaves_existing_content() {
         let directory = tempfile::tempdir().unwrap();
         let db = directory.path().join("metadata.db");
@@ -1339,6 +1406,8 @@ mod tests {
                  ALTER TABLE photo_faces DROP COLUMN source_label;
                  ALTER TABLE search_state DROP COLUMN capture_date;
                  ALTER TABLE search_state DROP COLUMN size_bytes;
+                 ALTER TABLE face_scans DROP COLUMN animal_types;
+             DROP TABLE face_scan_failures;
                  DROP INDEX entries_indexing_rules;
                  DROP INDEX entries_face_rules;
                  ALTER TABLE entries DROP COLUMN indexing_disabled;

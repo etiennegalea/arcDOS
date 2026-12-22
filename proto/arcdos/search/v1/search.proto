@@ -91,6 +91,30 @@ message GetIndexingStatusResponse {
   bool semantic_active = 5;
   // True when indexing is waiting to retry after a failure.
   bool retrying = 6;
+  // Background face scanning is independent of native and semantic indexing.
+  FaceScanningProgress face_scanning = 7;
+}
+
+enum FaceWorkerStatus {
+  FACE_WORKER_STATUS_UNSPECIFIED = 0;
+  FACE_WORKER_STATUS_NOT_CONFIGURED = 1;
+  FACE_WORKER_STATUS_CHECKING = 2;
+  FACE_WORKER_STATUS_READY = 3;
+  FACE_WORKER_STATUS_UNAVAILABLE = 4;
+  FACE_WORKER_STATUS_MODELS_UNAVAILABLE = 5;
+}
+
+// Counts cover observed, visible, supported files below the configured size
+// limit with face matching enabled. Failed files retry and are not also pending.
+message FaceScanningProgress {
+  uint64 processed_files = 1;
+  uint64 pending_files = 2;
+  uint64 failed_files = 3;
+  uint64 detected_faces = 4;
+  FaceWorkerStatus worker_status = 5;
+  bool active = 6;
+  // False until the current model's counters have been read successfully.
+  bool counts_ready = 7;
 }
 
 message SetTagsRequest {
@@ -152,6 +176,8 @@ message VectorFile {
   // Capture calendar date from media metadata as YYYY-MM-DD. Empty when unknown.
   // Returned only in the Photos listing.
   string capture_date = 11;
+  // Distinct animal types detected in this revision by the background scanner.
+  repeated string animal_types = 12;
 }
 
 message ListVectorFilesResponse {
@@ -226,6 +252,8 @@ message PhotoFace {
 message GetPhotoFacesRequest {
   string entry_id = 1;
   string expected_revision = 2;
+  // Skip the workspace-wide group list when only face crops are needed.
+  bool omit_groups = 3;
 }
 
 message PhotoFaceGroup {

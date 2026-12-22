@@ -39,6 +39,7 @@ pub mod __buffa {
         reg.register_json_any(super::__SEARCH_FILES_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_INDEXING_STATUS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_INDEXING_STATUS_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__FACE_SCANNING_PROGRESS_JSON_ANY);
         reg.register_json_any(super::__SET_TAGS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SET_TAGS_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__LIST_VECTOR_FILES_REQUEST_JSON_ANY);
@@ -89,6 +90,10 @@ pub use self::__buffa::view::GetIndexingStatusRequestOwnedView;
 pub use self::__buffa::view::GetIndexingStatusResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::GetIndexingStatusResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::FaceScanningProgressView;
+#[doc(inline)]
+pub use self::__buffa::view::FaceScanningProgressOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::SetTagsRequestView;
 #[doc(inline)]

@@ -37,6 +37,139 @@ const IMAGE_NEIGHBORS: &str = "/arcdos.search.v1.SearchService/GetImageNeighbors
 const UPDATE_FACE: &str = "/arcdos.search.v1.SearchService/UpdatePhotoFace";
 const GET_FACES: &str = "/arcdos.search.v1.SearchService/GetPhotoFaces";
 
+async fn wait_for_face_progress(
+    app: &Router,
+    check: impl Fn(&arcdos_protocol::proto::arcdos::search::v1::FaceScanningProgress) -> bool,
+) -> arcdos_protocol::proto::arcdos::search::v1::FaceScanningProgress {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let snapshot = indexing_snapshot(app).await;
+            if snapshot.face_scanning.is_set() && check(&snapshot.face_scanning) {
+                return snapshot.face_scanning.into_option().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("face progress should catch up")
+}
+
+#[tokio::test]
+async fn face_progress_tracks_existing_files_new_uploads_failure_recovery_and_worker_outages() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let worker = AiClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        AI_TOKEN,
+    )
+    .unwrap();
+    let invalid = Arc::new(AtomicBool::new(true));
+    let offline = Arc::new(AtomicBool::new(false));
+    let invalid_request = invalid.clone();
+    let offline_request = offline.clone();
+    let offline_health = offline.clone();
+    let fake = Router::new()
+        .route("/healthz", get(move || {
+            let offline = offline_health.clone();
+            async move {
+                if offline.load(Ordering::Acquire) {
+                    return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({})));
+                }
+                (StatusCode::OK, Json(json!({"ready":true,"embedding":{"model":"words","dimensions":2},
+                    "face_embedding":{"model":"faces@1","dimensions":128}})))
+            }
+        }))
+        .route("/v1/embed-faces", post(move |data: Bytes| {
+            let invalid = invalid_request.clone();
+            let offline = offline_request.clone();
+            async move {
+                if offline.load(Ordering::Acquire) {
+                    return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({})));
+                }
+                if data.as_ref() == b"invalid" && invalid.load(Ordering::Acquire) {
+                    return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":"unsupported"})));
+                }
+                let mut vector = vec![0.0; 128];
+                vector[0] = 1.0;
+                (StatusCode::OK, Json(json!({"model":"faces@1","faces":[{"bounds":[0.1,0.2,0.3,0.5],"vector":vector}]})))
+            }
+        }));
+    let service = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let fixture = tempdir().unwrap();
+    let data = fixture.path().join("data");
+    let files = data.join("files");
+    let web = fixture.path().join("web");
+    let token_file = fixture.path().join("token");
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("existing.jpg"), "person").unwrap();
+    fs::write(files.join("broken.pdf"), "invalid").unwrap();
+    fs::write(&token_file, FILE_TOKEN).unwrap();
+    let access = Access::development(&web, &data, &token_file).unwrap();
+    let app = router(
+        router_with_worker(&web, &data, Some(worker)).unwrap(),
+        access,
+    );
+    wait_for_face_progress(&app, |p| {
+        p.counts_ready && p.processed_files == 1 && p.failed_files == 1 && p.detected_faces == 1
+    })
+    .await;
+    // Metadata registration mirrors an upload commit; status polling cannot schedule it.
+    fs::write(files.join("new.mp4"), "person").unwrap();
+    let (status, _) = search_rpc_json(
+        &app,
+        "/arcdos.files.v1.FileService/GetEntry",
+        json!({"path":["new.mp4"]}),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    wait_for_face_progress(&app, |p| {
+        p.processed_files == 2 && p.failed_files == 1 && p.detected_faces == 2
+    })
+    .await;
+    invalid.store(false, Ordering::Release);
+    wait_for_face_progress(&app, |p| {
+        p.processed_files == 3
+            && p.failed_files == 0
+            && p.pending_files == 0
+            && p.detected_faces == 3
+    })
+    .await;
+    // An unavailable worker leaves new files pending instead of blaming each file.
+    offline.store(true, Ordering::Release);
+    fs::write(files.join("outage.jpg"), "person").unwrap();
+    search_rpc_json(
+        &app,
+        "/arcdos.files.v1.FileService/GetEntry",
+        json!({"path":["outage.jpg"]}),
+        true,
+    )
+    .await;
+    wait_for_face_progress(&app, |p| {
+        p.worker_status.to_i32() == 4 && p.pending_files == 1 && p.failed_files == 0
+    })
+    .await;
+    offline.store(false, Ordering::Release);
+    wait_for_face_progress(&app, |p| {
+        p.worker_status.to_i32() == 3
+            && p.processed_files == 4
+            && p.pending_files == 0
+            && p.detected_faces == 4
+    })
+    .await;
+    // A locked caller must not see a cached count from before a visibility change.
+    let catalog = rusqlite::Connection::open(data.join("state/metadata.db")).unwrap();
+    catalog
+        .execute(
+            "UPDATE entries SET hidden=1 WHERE area=0 AND path='existing.jpg'",
+            [],
+        )
+        .unwrap();
+    let locked = indexing_snapshot(&app).await;
+    assert_eq!(locked.face_scanning.processed_files, 3);
+    assert_eq!(locked.face_scanning.detected_faces, 3);
+    service.abort();
+}
+
 async fn indexing_status(app: &Router, token: Option<&str>) -> (StatusCode, Vec<u8>) {
     let mut request = Request::post(INDEXING_STATUS)
         .header(header::CONTENT_TYPE, "application/proto")
@@ -111,6 +244,8 @@ async fn indexing_status_is_authenticated_read_only_and_tracks_background_update
     assert!(initial.completed_items <= initial.total_items);
     assert!(initial.pending_items <= initial.total_items);
     assert!(!initial.semantic_active);
+    assert_eq!(initial.face_scanning.worker_status.to_i32(), 1);
+    assert!(!initial.face_scanning.counts_ready);
     let completed = wait_for_indexed_items(&app, 2).await;
 
     let response = app

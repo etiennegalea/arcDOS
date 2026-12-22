@@ -13,7 +13,8 @@ import {
   MoveEntryRequestSchema, MoveEntryResponseSchema, TrashEntryRequestSchema, TrashEntryResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import {
-  GetImageNeighborsRequestSchema, GetImageNeighborsResponseSchema, GetIndexingStatusResponseSchema,
+  FaceWorkerStatus, GetImageNeighborsRequestSchema, GetImageNeighborsResponseSchema, GetIndexingStatusResponseSchema,
+  GetPhotoFacesRequestSchema, GetPhotoFacesResponseSchema,
   ListVectorFilesRequestSchema, ListVectorFilesResponseSchema,
   SearchFilesRequestSchema, SearchFilesResponseSchema, SetTagsRequestSchema, SetTagsResponseSchema,
   SetImageTopicsRequestSchema, SetImageTopicsResponseSchema, SetPhotoPeopleRequestSchema,
@@ -477,10 +478,10 @@ test('plays muted video previews on hover and remembers when they are disabled',
 
   const settings = page.getByRole('button', { name: 'Settings', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Settings' });
-  const toggle = dialog.getByRole('checkbox', { name: 'Play video previews on hover' });
+  const toggle = dialog.getByRole('switch', { name: 'Play video previews on hover' });
   await settings.click();
   await expect(toggle).toBeChecked();
-  await toggle.uncheck();
+  await toggle.click();
   await dialog.getByRole('button', { name: 'Done' }).click();
   await page.goto('/files/?view=photos');
   await expect(photoTile.locator('img')).toHaveJSProperty('naturalWidth', 32);
@@ -867,7 +868,8 @@ test.describe('workspace file map', () => {
 
   test('loads all pages, renders an orbitable graph, colors files, and opens a selection', async ({ page, baseURL }) => {
     if (!baseURL) throw new Error('The Playwright base URL is required.');
-    await page.emulateMedia({ reducedMotion: 'reduce' });
+    // The strand highlight check measures bright pixels against the dark canvas.
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
     await mockWorkspace(page, baseURL);
     const text = { entry: file, path: `${folder.name}/${file.name}`, tags: ['review', '2026'],
       position: { space: VectorSpace.TEXT, modelId: 'text', x: -0.5, y: 0.6, z: 0.3 } };
@@ -1103,7 +1105,7 @@ test('builds large File map connections in a worker and keeps the full legend sc
   await expect(rows).toHaveCount(2);
 });
 
-test('shows picture and movie thumbnails in the file grid and both vector graphs', async ({ page, baseURL }) => {
+test('shows picture and movie thumbnails in the file grid and File map', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await mockWorkspace(page, baseURL);
@@ -1124,7 +1126,7 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
     path: 'graph-movie.webm', position: { space: VectorSpace.IMAGE, modelId: 'media', x: 1 } };
   // Use the short clip to exercise both the bounded preview and the range-stream path.
   const streamedMovie = { ...movie, entry: { ...movie.entry, sizeBytes: 32n * 1024n * 1024n } };
-  const document = { entry: file, path: file.name, position: { space: VectorSpace.IMAGE, modelId: 'media', x: 0 } };
+  const textFile = { entry: file, path: file.name, position: { space: VectorSpace.IMAGE, modelId: 'media', x: 0 } };
   await page.route('**/api/files/v1/graph-photo/content', (route) => route.fulfill({ contentType: 'image/png', body: photo }));
   await page.route('**/api/files/v1/graph-movie/content', (route) => {
     const range = route.request().headers().range;
@@ -1132,7 +1134,7 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
       headers: { 'Accept-Ranges': 'bytes', ...(range ? { 'Content-Range': `bytes 0-${clip.length - 1}/${clip.length}` } : {}) } });
   });
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
-    route.fulfill(wire(ListVectorFilesResponseSchema, { files: [picture, streamedMovie, document] })));
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files: [picture, streamedMovie, textFile] })));
   await page.route(searchRpc, (route) => route.fulfill(wire(SearchFilesResponseSchema, { hits: [picture, movie] })));
   await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
     route.fulfill(wire(ListEntriesResponseSchema, {
@@ -1192,14 +1194,21 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
   await search.getByRole('button', { name: 'File map' }).click();
   const map = page.getByRole('dialog', { name: 'File map' });
   const mapCanvas = map.getByLabel('Interactive three-dimensional file embedding graph');
-  const lightCanvas = map.getByRole('button', { name: 'Light canvas', exact: true });
-  await expect(lightCanvas).toHaveAttribute('aria-pressed', 'false');
-  await lightCanvas.click();
-  await expect(map.locator('.map-viewport')).toHaveClass(/light-canvas/);
+  await expect(map).toHaveCSS('height', `${page.viewportSize()!.height}px`);
+  const mapViewport = map.locator('.map-viewport');
+  await expect(map.getByRole('button', { name: 'Light canvas', exact: true })).toHaveCount(0);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(mapViewport).not.toHaveClass(/light-canvas/);
+  await page.evaluate(() => { globalThis.document.documentElement.dataset.theme = 'light'; });
+  await expect(mapViewport).toHaveClass(/light-canvas/);
   await expect(map.getByRole('list', { name: 'Color legend' })).toHaveCSS('color', 'rgb(27, 42, 65)');
-  await expect(lightCanvas).toHaveAttribute('aria-pressed', 'true');
-  await lightCanvas.click();
-  await expect(map.locator('.map-viewport')).not.toHaveClass(/light-canvas/);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.evaluate(() => { globalThis.document.documentElement.dataset.theme = 'dark'; });
+  await expect(mapViewport).not.toHaveClass(/light-canvas/);
+  await page.evaluate(() => { delete globalThis.document.documentElement.dataset.theme; });
+  await expect(mapViewport).toHaveClass(/light-canvas/);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(mapViewport).not.toHaveClass(/light-canvas/);
   const thumbnails = map.getByRole('button', { name: 'Thumbnails', exact: true });
   await expect(thumbnails).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => mediaPixels(mapCanvas), { timeout: 10_000 }).toBeGreaterThan(400);
@@ -1215,123 +1224,45 @@ test('shows picture and movie thumbnails in the file grid and both vector graphs
 
   await openSearch(page);
   await search.getByRole('searchbox').fill('graph');
-  const searchCanvas = search.getByLabel('Interactive three-dimensional search result graph');
-  await expect.poll(() => mediaPixels(searchCanvas)).toBeGreaterThan(400);
+  await expect(search.getByRole('list', { name: 'Search matches' }).getByRole('listitem')).toHaveCount(2);
+  await expect(search.locator('canvas')).toHaveCount(0);
 });
 
-test('shows an interactive 3D search graph and syncs it with scrollable results', async ({ page, baseURL }) => {
+test('keeps search matches scrollable and opens results on mobile', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
   await mockWorkspace(page, baseURL);
-  const image = { ...file, entryId: 'image-fixture', name: 'sailboat.webp' };
-  const otherImage = { ...file, entryId: 'new-image-fixture', name: 'harbor.png' };
-  const report = { entry: file, path: `${folder.name}/${file.name}`, semanticDistance: 0.1,
-    position: { space: VectorSpace.TEXT, modelId: 'text', x: -0.5, y: 0.6, z: 0.3 } };
-  const otherHits = Array.from({ length: 20 }, (_, index) => {
+  const hits = Array.from({ length: 30 }, (_, index) => {
     const name = `fixture-${index}.txt`;
     return { entry: { ...file, entryId: `file-${index}`, name }, path: `${folder.name}/${name}` };
   });
-  const related = { ...otherHits[0], position: { ...report.position, x: 0.6, y: -0.2 } };
-  const imagePosition = { space: VectorSpace.IMAGE, modelId: 'b' };
+  const report = { entry: file, path: `${folder.name}/${file.name}`,
+    position: { space: VectorSpace.TEXT, modelId: 'text', x: -0.5, y: 0.6, z: 0.3 } };
   await page.route(searchRpc, (route) => {
-    const request = fromBinary(SearchFilesRequestSchema, route.request().postDataBuffer() ?? Buffer.alloc(0));
-    const hits = request.semanticEnabled ? [
-      report,
-      related,
-      ...otherHits.slice(1),
-      { entry: image, path: image.name, position: { space: VectorSpace.IMAGE, modelId: 'a', x: 1, y: 0, z: 0 } },
-      { entry: otherImage, path: otherImage.name, position: { ...report.position, ...imagePosition } },
-      { entry: { ...otherImage, entryId: 'extra-image', name: 'shore.png' }, path: 'shore.png',
-        position: { ...related.position, ...imagePosition } },
-      { entry: folder, path: folder.name }
-    ] : [{ entry: folder, path: folder.name }];
-    return route.fulfill(wire(SearchFilesResponseSchema, {
-      hits: request.query === 'report' ? [report] : hits,
-      links: request.query === 'harbor' && request.semanticEnabled ? [
-        { sourceId: file.entryId, targetId: related.entry.entryId, similarity: 0.8 }
-      ] : []
-    }));
+    const request = fromBinary(SearchFilesRequestSchema, route.request().postDataBuffer()!);
+    return route.fulfill(wire(SearchFilesResponseSchema, { hits: request.query === 'report' ? [report] : [report, ...hits] }));
   });
 
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/files/');
   const dialog = await openSearch(page);
-  await dialog.getByRole('searchbox').fill('harbor');
-  const graph = dialog.getByRole('figure', { name: 'Embedding graph' });
-  const canvas = graph.getByLabel('Interactive three-dimensional search result graph');
+  const query = dialog.getByRole('searchbox');
+  await query.fill('files');
   const matches = dialog.getByRole('list', { name: 'Search matches' });
-  const fileRow = matches.getByRole('listitem').filter({ has: page.getByRole('button', { name: file.name, exact: true }) });
-  const imageRow = matches.getByRole('listitem').filter({ has: page.getByRole('button', { name: image.name, exact: true }) });
-  const legend = graph.getByRole('list', { name: 'Color legend' });
-  await expect(legend.getByText('.webp', { exact: true })).toBeVisible();
-  await expect(legend.getByText('.txt', { exact: true })).toBeVisible();
-  await expect(canvas).toHaveCSS('opacity', '1');
-  const rotation = graph.getByRole('button', { name: 'Auto-rotate' });
-  await expect(rotation).toHaveText('');
-  await expect(rotation).toHaveAttribute('aria-pressed', 'true');
-  await rotation.click();
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await graph.getByRole('button', { name: 'Hide legend' }).click();
-  await expect(legend).toBeHidden();
-  await graph.getByLabel('Color by').selectOption({ label: 'File type' });
-  await graph.getByRole('button', { name: 'Show legend' }).click();
-  await expect(legend.getByText('Documents', { exact: true })).toBeVisible();
-  await expect(legend.getByText('Images', { exact: true })).toBeVisible();
-  await graph.getByLabel('Color by').selectOption({ label: 'File extension' });
-  await expect(legend.getByText('.webp', { exact: true })).toBeVisible();
-  await graph.getByLabel('Color by').hover();
-  const snapshot = async () => createHash('sha256').update(await canvas.screenshot()).digest('hex');
-  const initial = await snapshot();
-  const connections = graph.getByRole('button', { name: 'Connections' });
-  await connections.click();
-  await expect.poll(snapshot).not.toBe(initial);
-  await connections.click();
-  await expect.poll(snapshot).toBe(initial);
-  await rotation.click();
-  await expect.poll(snapshot).not.toBe(initial);
-  await rotation.click();
-  await graph.getByRole('button', { name: 'Reset view' }).click();
-  await expect.poll(snapshot).toBe(initial);
-
-  const graphBounds = (await graph.boundingBox())!;
-  const listBounds = (await matches.boundingBox())!;
-  expect(graphBounds.x).toBeGreaterThan(listBounds.x + listBounds.width);
-  expect((await dialog.boundingBox())!.width).toBeGreaterThan(1000);
-  await fileRow.hover();
-  await expect(graph.getByText(file.name, { exact: true })).toBeVisible();
-  await expect.poll(snapshot).not.toBe(initial);
-
+  await expect(matches.getByRole('listitem')).toHaveCount(31);
+  await expect(dialog.getByRole('heading', { name: 'Search results' })).toHaveCount(0);
+  await expect(dialog.locator('footer').getByRole('status')).toHaveText('31 matches');
+  await matches.hover();
   await page.mouse.wheel(0, 360);
   await expect.poll(() => matches.evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
-  await expect(imageRow).not.toBeInViewport();
-  const canvasBounds = (await canvas.boundingBox())!;
-  await canvas.hover({ position: { x: canvasBounds.width / 2, y: canvasBounds.height / 2 } });
-  await expect(imageRow).toHaveClass(/highlighted/);
-  await expect(imageRow).toBeInViewport();
-  expect(await graph.boundingBox()).toEqual(graphBounds);
-  await page.mouse.wheel(0, 300);
-  await expect(graph).toBeInViewport();
-  expect(await graph.boundingBox()).toEqual(graphBounds);
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(graph).toBeInViewport();
-  expect((await graph.boundingBox())!.y).toBeGreaterThan((await matches.boundingBox())!.y);
   const typeFilters = dialog.getByRole('group', { name: 'File type' });
   await expect(typeFilters).toBeHidden();
   await dialog.getByRole('button', { name: 'Search filters', exact: true }).click();
   await expect(typeFilters).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(typeFilters).toBeHidden();
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: 'Semantic search' }).click();
-  await expect(graph).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: folder.name, exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Semantic search' }).click();
-  await dialog.getByRole('searchbox').fill('report');
-  await expect(canvas).toHaveCSS('opacity', '1');
+  await query.fill('report');
   await expect(matches.getByRole('listitem')).toHaveCount(1);
-  const singleBounds = (await canvas.boundingBox())!;
-  await canvas.click({ position: { x: singleBounds.width / 2, y: singleBounds.height / 2 } });
+  await matches.getByRole('button', { name: file.name, exact: true }).click();
   await expect(page).toHaveURL(fileUrl);
   await expect(page.getByRole('dialog', { name: file.name })).toBeVisible();
 });
@@ -1524,8 +1455,8 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
   await page.keyboard.press('Control+k');
   await expect(search).toBeFocused();
   await search.fill(' field ');
-  await expect(page.getByRole('heading', { name: 'Search results' })).toBeVisible();
-  await expect(page.getByText('2 matches shown. Refine your search to find more.')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Search workspace' })).toBeVisible();
+  await expect(page.getByText('2 matches shown', { exact: true })).toBeVisible();
   await expect(page.getByText('Field notes/report.txt', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'report.txt', exact: true }).click();
   const preview = page.getByRole('dialog', { name: 'report.txt' });
@@ -1622,7 +1553,7 @@ test('shows indexing phases and polls less often when idle', async ({ page, base
 
   await openSearch(page);
   await page.getByRole('searchbox', { name: 'Search files' }).fill('orchard');
-  await expect(page.getByRole('heading', { name: 'Search results' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Search workspace' })).toBeVisible();
   await expect(progress).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(progress).toBeInViewport();
@@ -1709,7 +1640,7 @@ test('switches semantic search on and off for the current query and keeps the ch
     requests.push({ query: request.query, enabled: request.semanticEnabled });
     await route.fulfill(wire(SearchFilesResponseSchema, {
       hits: request.semanticEnabled
-        ? [{ entry: file, path: 'semantic/report.txt' }]
+        ? [{ entry: file, path: 'semantic/report.txt', semanticDistance: 0.18 }]
         : [{ entry: folder, path: 'keyword/Field notes' }]
     }));
   });
@@ -1722,6 +1653,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await expect(toggle).toHaveAttribute('title', /Semantic search on/);
   await search.fill('orchard');
   await expect(page.getByText('semantic/report.txt', { exact: true })).toBeVisible();
+  await expect(page.getByText('82% match', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'orchard', enabled: true });
 
   await toggle.click();
@@ -1729,6 +1661,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await expect(toggle).toHaveAttribute('title', /Semantic search off/);
   await expect(page.getByText('keyword/Field notes', { exact: true })).toBeVisible();
   await expect(page.getByText('semantic/report.txt', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('82% match', { exact: true })).toHaveCount(0);
   await expect(search).toHaveValue('orchard');
   expect(requests.at(-1)).toEqual({ query: 'orchard', enabled: false });
 
@@ -1736,6 +1669,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await toggle.press('Space');
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('semantic/report.txt', { exact: true })).toBeVisible();
+  await expect(page.getByText('82% match', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'orchard', enabled: true });
 
   await toggle.press('Enter');
@@ -1874,9 +1808,9 @@ test('combines modal filters without a query and navigates to a result with the 
 
   await page.goto('/files/Field%20notes');
   const modal = await openSearch(page);
+  await modal.getByRole('button', { name: 'Search filters', exact: true }).click();
   await modal.getByRole('button', { name: 'This folder', exact: true }).click();
   await modal.getByRole('button', { name: 'Docs', exact: true }).click();
-  await modal.getByText('Filters', { exact: true }).click();
   await modal.getByLabel('Exact tags').fill('review\n2026, Q4');
   await modal.getByLabel('File extensions').fill('.TXT');
   await modal.getByLabel('Modified from').fill('2026-02-01');
@@ -1892,6 +1826,7 @@ test('combines modal filters without a query and navigates to a result with the 
 
   const result = modal.getByRole('button', { name: 'report.txt', exact: true });
   await expect(result).toBeVisible();
+  await modal.getByRole('button', { name: 'Close search filters', exact: true }).click();
   await modal.getByRole('searchbox', { name: 'Search files' }).press('ArrowDown');
   await expect(result).toBeFocused();
   await result.press('Enter');
@@ -1913,6 +1848,19 @@ test('follows the system theme, remembers an override, and holds the colorful ri
   const modal = await openSearch(page);
   await expect(modal).toHaveCSS('color', 'rgb(240, 239, 247)');
   await expect(modal).toHaveCSS('animation-name', 'drive-search-sweep');
+  await expect(modal).toHaveCSS('animation-duration', '10s');
+  const response = Promise.withResolvers<void>();
+  await page.route(searchRpc, async (route) => {
+    await response.promise;
+    await route.fulfill(wire(SearchFilesResponseSchema));
+  });
+  try {
+    await modal.getByRole('searchbox').fill('report');
+    await expect(modal).toHaveCSS('animation-duration', '3s');
+  } finally {
+    response.resolve();
+  }
+  await expect(modal).toHaveCSS('animation-duration', '10s');
   const angle = await modal.evaluate((element) => getComputedStyle(element).getPropertyValue('--drive-search-angle'));
   await expect.poll(() => modal.evaluate((element) => getComputedStyle(element).getPropertyValue('--drive-search-angle'))).not.toBe(angle);
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1976,4 +1924,127 @@ test('condenses the sidebar by click, keeps navigation, and remembers the layout
   await expand.press('Enter');
   await expect(condense).toBeFocused();
   await expect.poll(sidebarWidth).toBe(212);
+});
+
+test('shows face counts, worker outages and recovery in the indexing indicator', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await page.clock.install();
+  await mockWorkspace(page, baseURL);
+  let requests = 0;
+  let status: MessageInitShape<typeof GetIndexingStatusResponseSchema> = {
+    completedItems: 4n, totalItems: 4n,
+    faceScanning: { workerStatus: FaceWorkerStatus.CHECKING }
+  };
+  await page.route(indexingRpc, route => {
+    requests += 1;
+    return route.fulfill(wire(GetIndexingStatusResponseSchema, status));
+  });
+  await page.goto('/files/');
+  await expect(page.getByText('Face worker: Connecting…', { exact: true })).toBeVisible();
+  await expect(page.getByText('Checking face counts…', { exact: true })).toBeVisible();
+  const logo = page.locator('.drive-sidebar .brand-mark');
+  await expect(logo).toHaveAttribute('data-busy', 'true');
+  status.faceScanning = { workerStatus: FaceWorkerStatus.READY };
+  await page.clock.runFor(2_000);
+  await expect(page.getByText('Checking face counts…', { exact: true })).toBeVisible();
+  status = { completedItems: 4n, totalItems: 4n, faceScanning: {
+    workerStatus: FaceWorkerStatus.READY, countsReady: true, active: true,
+    processedFiles: 2n, pendingFiles: 1n, failedFiles: 1n, detectedFaces: 5n
+  } };
+  await page.clock.runFor(2_000);
+  const counts = page.getByLabel('Face scanning counts');
+  await expect(page.getByText('Face worker: Scanning', { exact: true })).toBeVisible();
+  for (const text of ['2 processed', '1 pending', '1 failed', '5 faces']) {
+    await expect(counts.getByText(text, { exact: true })).toBeVisible();
+  }
+  const progress = page.getByRole('progressbar', { name: 'Face scanning progress' });
+  await expect(progress).toHaveAttribute('value', '50');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(counts).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  status.faceScanning = { ...status.faceScanning, workerStatus: FaceWorkerStatus.UNAVAILABLE, active: false };
+  await page.clock.runFor(2_000);
+  await expect(page.getByText('Face worker: Unavailable · retrying', { exact: true })).toBeVisible();
+  await expect(counts.getByText('1 failed', { exact: true })).toBeVisible();
+  status.faceScanning = { workerStatus: FaceWorkerStatus.READY, countsReady: true,
+    processedFiles: 4n, detectedFaces: 9n };
+  await page.clock.runFor(2_000);
+  await expect(page.getByText('Face worker: Ready', { exact: true })).toBeVisible();
+  for (const text of ['4 processed', '0 pending', '0 failed', '9 faces']) {
+    await expect(counts.getByText(text, { exact: true })).toBeVisible();
+  }
+  await expect(progress).toHaveCount(0);
+  await expect(logo).not.toHaveAttribute('data-busy', 'true');
+  const idleRequests = requests;
+  await page.clock.runFor(25_000);
+  expect(requests).toBe(idleRequests);
+  await page.clock.runFor(5_000);
+  await expect.poll(() => requests).toBeGreaterThan(idleRequests);
+});
+
+test('distinguishes missing face models from an unconfigured worker without invented counts', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await page.clock.install();
+  await mockWorkspace(page, baseURL);
+  let workerStatus = FaceWorkerStatus.NOT_CONFIGURED;
+  await page.route(indexingRpc, route => route.fulfill(wire(GetIndexingStatusResponseSchema, {
+    faceScanning: { workerStatus }
+  })));
+  await page.goto('/files/');
+  await expect(page.getByText('Face worker: Not configured', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Face scanning counts')).toHaveCount(0);
+  workerStatus = FaceWorkerStatus.MODELS_UNAVAILABLE;
+  await page.clock.runFor(30_000);
+  await expect(page.getByText('Face worker: Models unavailable or disabled', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Face scanning counts')).toHaveCount(0);
+});
+
+test('browses named people and detected animals by file count and opens matching photos', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const photos = ['one.jpg', 'two.jpg', 'three.jpg', 'four.jpg'].map((name, index) => ({
+    ...file, name, entryId: `subjects-${index}`
+  }));
+  const face = (id: string, groupId: string, groupName = '', hidden = false) => ({
+    faceId: id, groupId, groupName, hidden
+  });
+  const fixtures = [
+    { faces: [face('maya1', 'maya', 'Maya'), face('maya2', 'maya', 'Maya'), face('u1', 'unnamed')], animalTypes: ['dog', 'cat'] },
+    { faces: [face('maya3', 'maya', 'Maya'), face('u2', 'unnamed')], animalTypes: ['dog'] },
+    { faces: [face('amos1', 'amos', 'Amos'), face('u3', 'unnamed')], animalTypes: [] },
+    { faces: [face('private', 'private', 'Private', true)], animalTypes: [] }
+  ];
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', route =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files: photos.map((entry, index) => ({
+      entry, path: entry.name, ...fixtures[index]
+    })) })));
+  await page.route('**/arcdos.search.v1.SearchService/GetPhotoFaces', route => {
+    const request = fromBinary(GetPhotoFacesRequestSchema, route.request().postDataBuffer()!);
+    expect(request.omitGroups).toBe(true);
+    const index = photos.findIndex(photo => photo.entryId === request.entryId);
+    expect(index).toBeGreaterThanOrEqual(0);
+    return route.fulfill(wire(GetPhotoFacesResponseSchema, { faces: fixtures[index].faces, scanComplete: true }));
+  });
+
+  await page.goto('/files/?view=photos');
+  const menu = page.getByRole('group', { name: 'Photos submenu' });
+  await menu.getByRole('button', { name: 'People', exact: true }).click();
+  const people = page.getByLabel('Detected people', { exact: true }).getByRole('button');
+  await expect(people).toHaveText([/Maya\s*2 files/, /Amos\s*1 file/, /Unnamed person \d+\s*3 files/]);
+  await people.first().click();
+  const gallery = page.getByRole('region', { name: 'Photo gallery' });
+  await expect(gallery.getByRole('button', { name: 'one.jpg', exact: true })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: 'two.jpg', exact: true })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: 'three.jpg', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'All people' }).click();
+  await expect(people).toHaveCount(3);
+
+  await menu.getByRole('button', { name: 'Pets', exact: true }).click();
+  const animals = page.getByLabel('Detected animals', { exact: true }).getByRole('button');
+  await expect(animals).toHaveText([/Dog\s*2 files/, /Cat\s*1 file/]);
+  await animals.nth(1).click();
+  await expect(gallery.getByRole('button', { name: 'one.jpg', exact: true })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: 'two.jpg', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'All pets' }).click();
+  await expect(animals).toHaveCount(2);
 });

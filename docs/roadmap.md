@@ -109,6 +109,8 @@ Exit when a user can ask questions about their indexed documents, open supportin
 - [x] Browse images across an active workspace with search, category and format filters, and editable names for people and pets.
 - [x] Enable local human face grouping by default with the AI worker, including automatic scans after indexing, document images, sampled video frames, group names, and per-face corrections. A shared file-size setting defaults to 100 decimal MB; an explicit setting can disable face matching.
 - [x] Pause indexing and face matching independently from file and folder context menus, with recursive persistent rules that keep existing results and resume eligible work when enabled.
+- [x] Show face scanning progress in the indexing indicator, including current-model file counts, durable failures and retry recovery, detected faces and worker availability.
+- [x] Browse detected people and animal types under Photos, with named people first, file counts and filtered galleries.
 - [ ] Evaluate face grouping precision and throughput on the target VM. Add group-wide merge and undo, and evaluate individual pet matching separately.
 - [ ] Evaluate topic coverage and visual-neighbor precision on representative images from the target deployment.
 - [ ] Enable the pinned CLIP models on the target VM and record retrieval quality, CPU and RAM usage, and keyword fallback during worker outages.

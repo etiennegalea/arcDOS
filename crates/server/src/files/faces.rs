@@ -11,10 +11,11 @@ use uuid::Uuid;
 
 use super::{
     Error, Result,
-    ai_client::{AiClient, FACE_DIMENSIONS, FaceEmbedding},
+    ai_client::{AiClient, AiError, FACE_DIMENSIONS, FaceScan},
     catalog::{Action, VISIBLE_ENTRY, record_change},
     index::{Job, normalized_photo_people},
     processing::FACES_ALLOWED,
+    progress::{FaceCounts, FaceWorkerStatus, IndexingProgress},
     semantic::{ImageRead, read_bounded_file},
     store::{Store, parse_id},
 };
@@ -74,19 +75,36 @@ COMMIT;
 pub(super) struct FaceScanner(JoinHandle<()>);
 
 impl FaceScanner {
-    pub fn start(root: Arc<Root>, store: Arc<Mutex<Store>>, worker: AiClient) -> Self {
+    pub fn start(
+        root: Arc<Root>,
+        store: Arc<Mutex<Store>>,
+        worker: AiClient,
+        progress: IndexingProgress,
+    ) -> Self {
+        progress.face_worker(FaceWorkerStatus::Checking);
         Self(tokio::spawn(async move {
             loop {
                 match worker.face_model().await {
                     Ok(Some(model)) => {
-                        if let Err(error) = scan(&root, &store, &worker, &model).await {
+                        progress.face_model(
+                            scan_model(&model, worker.face_max_file_bytes()),
+                            worker.face_max_file_bytes(),
+                        );
+                        if let Err(error) = scan(&root, &store, &worker, &model, &progress).await {
                             tracing::debug!(%error, "photo face scan will retry");
+                            progress.face_active(false);
+                            progress.face_counts(None);
                             sleep(Duration::from_secs(5)).await;
                         }
                     }
-                    Ok(None) => sleep(MODEL_POLL).await,
+                    Ok(None) => {
+                        progress.face_worker(FaceWorkerStatus::ModelsUnavailable);
+                        sleep(MODEL_POLL).await;
+                    }
                     Err(error) => {
                         tracing::debug!(%error, "face model is unavailable");
+                        progress.face_worker(FaceWorkerStatus::Unavailable);
+                        refresh_progress(&store, &progress).await;
                         sleep(Duration::from_secs(5)).await;
                     }
                 }
@@ -101,16 +119,64 @@ impl Drop for FaceScanner {
     }
 }
 
+fn scan_model(model: &str, max_file_bytes: u64) -> String {
+    format!("{model}:scan-v1:{max_file_bytes}")
+}
+
+async fn refresh_progress(store: &Arc<Mutex<Store>>, progress: &IndexingProgress) {
+    let snapshot = progress.face_snapshot();
+    let Some(model) = snapshot.model else {
+        return;
+    };
+    let guard = store.clone().lock_owned().await;
+    let counts = spawn_blocking(move || guard.face_progress(&model, snapshot.max_file_bytes)).await;
+    match counts {
+        Ok(Ok(counts)) => progress.face_counts(Some(counts)),
+        _ => progress.face_counts(None),
+    }
+}
+
+async fn record_failure(store: &Arc<Mutex<Store>>, job: Job, model: String) -> Result<()> {
+    let guard = store.clone().lock_owned().await;
+    spawn_blocking(move || guard.fail_face_scan(&job, &model))
+        .await
+        .map_err(|_| Error::Inconsistent)?
+}
+
+async fn infer_faces(
+    worker: &AiClient,
+    bytes: Vec<u8>,
+    model: &str,
+    extension: &str,
+    store: &Arc<Mutex<Store>>,
+    progress: &IndexingProgress,
+) -> std::result::Result<FaceScan, AiError> {
+    let inference = worker.embed_faces(bytes, model, extension);
+    tokio::pin!(inference);
+    loop {
+        tokio::select! {
+            result = &mut inference => return result,
+            _ = sleep(Duration::from_secs(2)) => refresh_progress(store, progress).await,
+        }
+    }
+}
+
 async fn scan(
     root: &Arc<Root>,
     store: &Arc<Mutex<Store>>,
     worker: &AiClient,
     model: &str,
+    progress: &IndexingProgress,
 ) -> Result<()> {
-    let scan_model = format!("{model}:scan-v1:{}", worker.face_max_file_bytes());
+    let scan_model = scan_model(model, worker.face_max_file_bytes());
     let deadline = Instant::now() + MODEL_POLL;
     let mut after = String::new();
+    let mut next_progress = Instant::now();
     while Instant::now() < deadline {
+        if Instant::now() >= next_progress {
+            refresh_progress(store, progress).await;
+            next_progress = Instant::now() + Duration::from_secs(2);
+        }
         let resume = after.clone();
         let model_key = scan_model.clone();
         let guard = store.clone().lock_owned().await;
@@ -118,22 +184,32 @@ async fn scan(
             .await
             .map_err(|_| Error::Inconsistent)??;
         let Some(job) = job else {
+            progress.face_active(false);
             after.clear();
             sleep(Duration::from_secs(3)).await;
             continue;
         };
         after.clone_from(&job.id);
+        progress.face_active(true);
         let source = root.clone();
         let limit = worker.face_max_file_bytes() - 1;
         let (job, image) = spawn_blocking(move || {
-            let image = read_bounded_file(&source, &job.id, &job.path, &job.revision, limit)?;
-            Ok::<_, std::io::Error>((job, image))
+            let image = read_bounded_file(&source, &job.id, &job.path, &job.revision, limit);
+            (job, image)
         })
         .await
-        .map_err(|_| Error::Inconsistent)??;
+        .map_err(|_| Error::Inconsistent)?;
+        let image = match image {
+            Ok(image) => image,
+            Err(error) => {
+                tracing::debug!(%error, "face source read will retry");
+                record_failure(store, job, scan_model.clone()).await?;
+                continue;
+            }
+        };
         let (digest, detections, job) = match image {
             ImageRead::Stale => continue,
-            ImageRead::Unsupported => (None, Vec::new(), job),
+            ImageRead::Unsupported => (None, FaceScan::default(), job),
             ImageRead::Ready(bytes, digest) => {
                 let guard = store.clone().lock_owned().await;
                 let (job, visible) = spawn_blocking(move || {
@@ -147,11 +223,20 @@ async fn scan(
                 }
                 let extension =
                     super::index::file_extension(&job.path, arcdos_filesystem::Kind::File);
-                match worker.embed_faces(bytes, model, &extension).await {
-                    Ok(faces) => (Some(digest), faces, job),
+                match infer_faces(worker, bytes, model, &extension, store, progress).await {
+                    Ok(faces) => {
+                        progress.face_worker(FaceWorkerStatus::Ready);
+                        progress.face_active(true);
+                        (Some(digest), faces, job)
+                    }
                     Err(error) => {
                         // Advance the cursor so a failing image cannot starve the rest of the library.
                         tracing::debug!(%error, "face inference will retry");
+                        if matches!(error, AiError::Unavailable) {
+                            progress.face_worker(FaceWorkerStatus::Unavailable);
+                        } else {
+                            record_failure(store, job, scan_model.clone()).await?;
+                        }
                         sleep(Duration::from_secs(2)).await;
                         continue;
                     }
@@ -165,6 +250,7 @@ async fn scan(
             .map_err(|_| Error::Inconsistent)??;
         sleep(Duration::from_millis(100)).await;
     }
+    progress.face_active(false);
     Ok(())
 }
 
@@ -194,6 +280,54 @@ pub(super) fn next_job(conn: &Connection, after: &str, model: &str) -> Result<Op
         .optional()?)
 }
 
+pub(super) fn progress(conn: &Connection, model: &str, max_file_bytes: u64) -> Result<FaceCounts> {
+    let sql = format!(
+        "SELECT coalesce(sum(done),0), coalesce(sum(NOT done AND NOT failed),0),
+                coalesce(sum(NOT done AND failed),0), coalesce(sum(CASE WHEN done THEN faces ELSE 0 END),0)
+         FROM (
+           SELECT (scan.revision=s.revision AND scan.model=?1) IS TRUE AS done,
+                  (failure.revision=s.revision AND failure.model=?1) IS TRUE AS failed,
+                  (SELECT count(*) FROM photo_faces f WHERE f.entry_id=e.id
+                     AND f.revision=s.revision AND f.hidden=0) AS faces
+           FROM entries e JOIN search_state s ON s.entry_id=e.id
+           LEFT JOIN face_scans scan ON scan.entry_id=e.id
+           LEFT JOIN face_scan_failures failure ON failure.entry_id=e.id
+           WHERE e.area=0 AND s.entry_kind=1 AND s.size_bytes>0 AND s.size_bytes<?2
+             AND s.extension IN (SELECT value FROM json_each(?3))
+             AND ({VISIBLE_ENTRY}) AND ({FACES_ALLOWED})
+         )"
+    );
+    Ok(conn.prepare_cached(&sql)?.query_row(
+        params![
+            model,
+            i64::try_from(max_file_bytes).map_err(|_| Error::Inconsistent)?,
+            serde_json::to_string(EXTENSIONS)?
+        ],
+        |row| {
+            Ok(FaceCounts {
+                processed: row.get::<_, i64>(0)? as u64,
+                pending: row.get::<_, i64>(1)? as u64,
+                failed: row.get::<_, i64>(2)? as u64,
+                detected: row.get::<_, i64>(3)? as u64,
+            })
+        },
+    )?)
+}
+
+pub(super) fn fail(conn: &Connection, job: &Job, model: &str) -> Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO face_scan_failures (entry_id, revision, model)
+         SELECT e.id, s.revision, ?4 FROM entries e JOIN search_state s ON s.entry_id=e.id
+         WHERE e.id=?1 AND e.path=?2 AND s.revision=?3 AND e.area=0
+           AND ({VISIBLE_ENTRY}) AND ({FACES_ALLOWED})
+         ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision, model=excluded.model"
+        ),
+        params![job.id, job.path, job.revision, model],
+    )?;
+    Ok(())
+}
+
 #[derive(Clone)]
 pub(super) struct Face {
     pub id: String,
@@ -207,6 +341,17 @@ pub(super) struct Face {
 }
 
 pub(super) type PhotoFaces = (Vec<Face>, Vec<(String, String)>, bool);
+
+pub(super) fn animal_types(conn: &Connection, id: &str, revision: &str) -> Result<Vec<String>> {
+    let types: Option<String> = conn
+        .prepare_cached("SELECT animal_types FROM face_scans WHERE entry_id=?1 AND revision=?2")?
+        .query_row(params![id, revision], |row| row.get(0))
+        .optional()?;
+    Ok(types
+        .map(|json| serde_json::from_str(&json))
+        .transpose()?
+        .unwrap_or_default())
+}
 
 pub(super) enum Correction {
     Name(String),
@@ -389,9 +534,17 @@ pub(super) fn save(
     job: &Job,
     model: &str,
     digest: Option<&[u8; 32]>,
-    detections: Vec<FaceEmbedding>,
+    scan: impl Into<FaceScan>,
 ) -> Result<()> {
+    let FaceScan {
+        faces: detections,
+        animal_types,
+    } = scan.into();
     let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM face_scan_failures WHERE entry_id=?1",
+        [&job.id],
+    )?;
     let previous_scan = tx
         .query_row(
             "SELECT revision, digest FROM face_scans WHERE entry_id=?1",
@@ -403,9 +556,10 @@ pub(super) fn save(
     if digest.is_none() && detections.is_empty() {
         // A lower size limit must not erase confirmed faces on unchanged content.
         tx.execute(
-            "INSERT INTO face_scans VALUES (?1,?2,?3,NULL)
+            "INSERT INTO face_scans (entry_id, revision, model, digest) VALUES (?1,?2,?3,NULL)
              ON CONFLICT(entry_id) DO UPDATE SET
                digest=CASE WHEN face_scans.revision=excluded.revision THEN face_scans.digest ELSE NULL END,
+               animal_types=CASE WHEN face_scans.revision=excluded.revision THEN face_scans.animal_types ELSE '[]' END,
                revision=excluded.revision, model=excluded.model",
             params![job.id, job.revision, model],
         )?;
@@ -483,9 +637,11 @@ pub(super) fn save(
     )?;
     let digest = digest.map(<[u8; 32]>::as_slice);
     tx.execute(
-        "INSERT INTO face_scans VALUES (?1,?2,?3,?4)
-         ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision, model=excluded.model, digest=excluded.digest",
-        params![job.id, job.revision, model, digest],
+        "INSERT INTO face_scans (entry_id, revision, model, digest, animal_types) VALUES (?1,?2,?3,?4,coalesce(?5,'[]'))
+         ON CONFLICT(entry_id) DO UPDATE SET
+           animal_types=coalesce(?5, CASE WHEN face_scans.digest=excluded.digest THEN face_scans.animal_types ELSE '[]' END),
+           revision=excluded.revision, model=excluded.model, digest=excluded.digest",
+        params![job.id, job.revision, model, digest, animal_types.as_ref().map(serde_json::to_string).transpose()?],
     )?;
     tx.commit()?;
     Ok(())
@@ -499,6 +655,7 @@ fn overlap(a: [f32; 4], b: [f32; 4]) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ai_client::FaceEmbedding;
     use super::*;
     use crate::files::catalog::Catalog;
 

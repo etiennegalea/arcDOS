@@ -22,6 +22,7 @@ use super::{
     faces::{Correction, Face},
     index,
     live_transfers::Observer,
+    progress::FaceWorkerStatus,
     semantic::{Candidate, EmbeddingKind, SemanticIndex, image_extension, project},
     store::{Resource, SearchHit, parse_id},
 };
@@ -209,10 +210,23 @@ impl search_service::SearchService for FileApi {
         _request: ServiceRequest<'_, search_pb::GetIndexingStatusRequest>,
     ) -> ServiceResult<search_pb::GetIndexingStatusResponse> {
         let mut progress = self.indexing.snapshot();
+        let mut faces = self.indexing.face_snapshot();
+        let model = faces.model.clone();
+        let max_file_bytes = faces.max_file_bytes;
         let access = self.rpc_vault_access(&ctx);
         if !access.validate()?
-            && let Some((total, pending, waiting)) = self
-                .run_with_access(access, |store| store.visible_indexing_progress())
+            && let Some(((total, pending, waiting), visible_faces)) = self
+                .run_with_access(access, move |store| {
+                    let Some(native) = store.visible_indexing_progress()? else {
+                        return Ok(None);
+                    };
+                    // Recheck visibility after a vault change instead of exposing
+                    // counters cached before files were hidden.
+                    let faces = model
+                        .map(|model| store.face_progress(&model, max_file_bytes))
+                        .transpose()?;
+                    Ok(Some((native, faces)))
+                })
                 .await?
         {
             progress.total_items = total;
@@ -220,7 +234,18 @@ impl search_service::SearchService for FileApi {
             progress.completed_items = total.saturating_sub(pending);
             progress.retrying = waiting;
             progress.semantic_active = false;
+            if let Some(counts) = visible_faces {
+                faces.counts = counts;
+                faces.counts_ready = true;
+            }
         }
+        let worker_status = match faces.worker {
+            FaceWorkerStatus::NotConfigured => search_pb::FaceWorkerStatus::NotConfigured,
+            FaceWorkerStatus::Checking => search_pb::FaceWorkerStatus::Checking,
+            FaceWorkerStatus::Ready => search_pb::FaceWorkerStatus::Ready,
+            FaceWorkerStatus::Unavailable => search_pb::FaceWorkerStatus::Unavailable,
+            FaceWorkerStatus::ModelsUnavailable => search_pb::FaceWorkerStatus::ModelsUnavailable,
+        };
         Response::ok(search_pb::GetIndexingStatusResponse {
             scanning: progress.scanning,
             pending_items: progress.pending_items,
@@ -228,6 +253,17 @@ impl search_service::SearchService for FileApi {
             total_items: progress.total_items,
             semantic_active: progress.semantic_active,
             retrying: progress.retrying,
+            face_scanning: search_pb::FaceScanningProgress {
+                processed_files: faces.counts.processed,
+                pending_files: faces.counts.pending,
+                failed_files: faces.counts.failed,
+                detected_faces: faces.counts.detected,
+                worker_status: worker_status.into(),
+                active: faces.active,
+                counts_ready: faces.counts_ready,
+                ..Default::default()
+            }
+            .into(),
             ..Default::default()
         })
     }
@@ -320,6 +356,7 @@ impl search_service::SearchService for FileApi {
                         supports_image_topic: file.supports_image_topic,
                         photo_people: file.photo_people,
                         faces: file.faces.into_iter().map(photo_face).collect(),
+                        animal_types: file.animal_types,
                         capture_date: file.capture_date,
                         ..Default::default()
                     })
@@ -445,7 +482,11 @@ impl search_service::SearchService for FileApi {
         let request = request.to_owned_message();
         let (faces, groups, scan_complete) = self
             .run_visible(&ctx, move |store| {
-                store.photo_faces(&request.entry_id, &request.expected_revision)
+                store.photo_faces(
+                    &request.entry_id,
+                    &request.expected_revision,
+                    request.omit_groups,
+                )
             })
             .await?;
         Response::ok(search_pb::GetPhotoFacesResponse {

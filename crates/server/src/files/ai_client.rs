@@ -67,10 +67,26 @@ pub(super) struct FaceEmbedding {
     pub source_label: String,
 }
 
-#[derive(Deserialize)]
-pub(super) struct FaceEmbeddings {
-    pub model: String,
+#[derive(Default, Deserialize)]
+pub(super) struct FaceScan {
     pub faces: Vec<FaceEmbedding>,
+    pub animal_types: Option<Vec<String>>,
+}
+
+impl From<Vec<FaceEmbedding>> for FaceScan {
+    fn from(faces: Vec<FaceEmbedding>) -> Self {
+        Self {
+            faces,
+            animal_types: None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct FaceEmbeddings {
+    model: String,
+    #[serde(flatten)]
+    scan: FaceScan,
 }
 
 impl AiClient {
@@ -213,7 +229,7 @@ impl AiClient {
         bytes: Vec<u8>,
         model: &str,
         extension: &str,
-    ) -> Result<Vec<FaceEmbedding>, AiError> {
+    ) -> Result<FaceScan, AiError> {
         if bytes.is_empty() || bytes.len() as u64 >= self.face_max_file_bytes {
             return Err(AiError::InvalidInput);
         }
@@ -228,12 +244,20 @@ impl AiClient {
             .await
             .map_err(|_| AiError::Unavailable)?;
         if response.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
-            return Ok(Vec::new());
+            return Err(AiError::InvalidInput);
         }
         let result: FaceEmbeddings = parse(Ok(response), 512 * 1024).await?;
         if result.model != model
-            || result.faces.len() > MAX_FACES
-            || result.faces.iter().any(|face| {
+            || result.scan.animal_types.as_ref().is_some_and(|types| {
+                const TYPES: [&str; 10] = [
+                    "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra",
+                    "giraffe",
+                ];
+                types.len() > TYPES.len()
+                    || types.iter().any(|kind| !TYPES.contains(&kind.as_str()))
+            })
+            || result.scan.faces.len() > MAX_FACES
+            || result.scan.faces.iter().any(|face| {
                 let [left, top, right, bottom] = face.bounds;
                 let norm = face.vector.iter().map(|value| value * value).sum::<f32>();
                 face.vector.len() != FACE_DIMENSIONS
@@ -251,7 +275,12 @@ impl AiClient {
         {
             return Err(AiError::InvalidResponse);
         }
-        Ok(result.faces)
+        let mut scan = result.scan;
+        if let Some(types) = &mut scan.animal_types {
+            types.sort_unstable();
+            types.dedup();
+        }
+        Ok(scan)
     }
 
     pub fn face_max_file_bytes(&self) -> u64 {
