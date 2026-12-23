@@ -67,7 +67,8 @@
     touch-action: none;
   }
   .preview { right: var(--drive-preview-track); transform: translateX(50%); }
-  .map-sidebar { right: var(--map-sidebar-track); transform: translateX(50%); }
+  .map-sidebar { right: var(--map-sidebar-track); transform: translateX(-30%); }
+  .map-sidebar::before { background: var(--drive-border); height: 2.5rem; margin-block: auto; }
   div::before {
     position: absolute;
     inset: 0 calc(50% - 1px);

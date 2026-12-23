@@ -26,6 +26,7 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
   let visible = new Map<string, Point>();
   let visibleIds = new Set<string>();
   let load: FileClient | undefined;
+  let lightCanvas = false;
   let colorMode: ColorMode = 'extension';
   let legendGroup: string | undefined;
   let dimOthers = false;
@@ -33,7 +34,7 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
 
   function display(tile: Tile, point: Point) {
     const group = colorGroup(point.file, colorMode);
-    const color = point.id === highlightedId ? '#e5f0ff' : groupColor(group, colorMode);
+    const color = point.id === highlightedId ? '#e5f0ff' : groupColor(group, colorMode, lightCanvas);
     const vaulted = point.file.entry?.hidden === true;
     if (tile.color !== color || tile.vaulted !== vaulted) paintTile(tile, color, vaulted);
     tile.object.material.opacity = legendGroup !== undefined && legendGroup !== group ? 0.32 : dimOthers && point.id !== highlightedId ? 0.38 : 1;
@@ -117,7 +118,8 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
     show,
     setLoader,
     has: (id: string) => visibleIds.has(id),
-    setColors(mode: ColorMode) {
+    setColors(mode: ColorMode, light: boolean) {
+      lightCanvas = light;
       colorMode = mode;
       displayVisible();
     },

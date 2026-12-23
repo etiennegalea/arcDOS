@@ -77,12 +77,15 @@
     };
   });
 
+  $effect(() => { renderer?.setShown(shown); });
   $effect(() => { renderer?.setPoints(points, untrack(() => colorMode)); });
   $effect(() => { renderer?.setThumbnailLoader(shown ? thumbnailClient : undefined); });
   $effect(() => { renderer?.setThumbnailsEnabled(showThumbnails); });
-  $effect(() => { renderer?.setColors(colorMode); });
-  $effect(() => { renderer?.setLightCanvas(lightCanvas); });
-  $effect(() => { renderer?.setAutoRotate(autoRotate); });
+  $effect(() => {
+    renderer?.setLightCanvas(lightCanvas);
+    renderer?.setColors(colorMode);
+  });
+  $effect(() => { renderer?.setAutoRotate(shown && autoRotate); });
   $effect(() => { renderer?.setConnections(connections); });
   $effect(() => { renderer?.highlight(legendGroup === undefined ? activePoint : undefined, activeNeighbors, hovering, legendGroup); });
 
@@ -93,12 +96,12 @@
 <div class="map-viewport" class:light-canvas={lightCanvas} aria-busy={busy}>
   <canvas bind:this={canvas} aria-label={`${label}. Use arrow keys to orbit and plus or minus to zoom.`}
     tabindex={ready ? 0 : undefined} aria-hidden={!ready} class:ready></canvas>
-  <div bind:this={marker} class="marker" hidden={!hovering || !activePoint || !ready || legendGroup !== undefined}
-    style:--point={activePoint && groupColor(colorGroup(activePoint.file, colorMode), colorMode)}>
+  <div bind:this={marker} class="marker" hidden={!activePoint || !ready || legendGroup !== undefined}
+    style:--point={activePoint && groupColor(colorGroup(activePoint.file, colorMode), colorMode, lightCanvas)}>
     <span>{activePoint?.file.entry?.name}</span>
   </div>
   {#if ready}
-    <VectorLegend {points} mode={colorMode} toggleable={toggleableLegend} onHover={(group) => { legendGroup = group; }} />
+    <VectorLegend {points} {lightCanvas} mode={colorMode} toggleable={toggleableLegend} onHover={(group) => { legendGroup = group; }} />
   {/if}
   {@render children?.()}
 </div>

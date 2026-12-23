@@ -1,7 +1,7 @@
 <script lang="ts">
   import { colorGroup, colorLabel, groupColor, type ColorMode, type Point } from './vector-map';
 
-  let { points, mode = 'extension', toggleable = false, onHover }: { points: Point[]; mode?: ColorMode; toggleable?: boolean; onHover: (group?: string) => void } = $props();
+  let { points, lightCanvas, mode = 'extension', toggleable = false, onHover }: { points: Point[]; lightCanvas: boolean; mode?: ColorMode; toggleable?: boolean; onHover: (group?: string) => void } = $props();
   const listId = $props.id();
   const rowHeight = 21;
   const overscan = 3;
@@ -46,7 +46,7 @@
           {@const label = colorLabel(group, mode)}
           <li onpointerenter={() => onHover(group)} onpointerleave={() => onHover()}
             aria-posinset={first + index + 1} aria-setsize={legend.length}>
-            <span class="swatch" aria-hidden="true" style:--swatch={groupColor(group, mode)}></span>
+            <span class="swatch" aria-hidden="true" style:--swatch={groupColor(group, mode, lightCanvas)}></span>
             <span class="label" title={label}>{label}</span>
           </li>
         {/each}

@@ -73,7 +73,7 @@
   let faceGroup = $state('');
   let format = $state('');
   let subjectId = $state('');
-  let subjectLimit = $state(24);
+  let subjectLimit = $state(1);
   let mediaType = $state('');
   let includeVisual = $state(true);
   let searchError = $state(false);
@@ -102,14 +102,17 @@
   $effect(() => { busy = pending || searching || (!!previewEntry && previewBusy); });
   const activeImage = $derived(active && imageExtensions.includes(extension(active.entry.name)) ? active : undefined);
   const terms = $derived(fold(query).match(/[\p{L}\p{N}]+/gu) ?? []);
-  const categories = $derived(unique(photos.map((photo) => photo.imageTopic)));
-  const people = $derived(unique(photos.flatMap(photoNames)));
-  const visiblePhotos = $derived(photos.filter(({ entry }) => visibility === 'all' ||
+  const galleryPhotos = $derived(subjectSection
+    ? photos.filter(({ entry }) => !entry.faceMatchingDisabled && !entry.faceMatchingDisabledByParent)
+    : photos);
+  const categories = $derived(unique(galleryPhotos.map((photo) => photo.imageTopic)));
+  const people = $derived(unique(galleryPhotos.flatMap(photoNames)));
+  const visiblePhotos = $derived(galleryPhotos.filter(({ entry }) => visibility === 'all' ||
     (visibility === 'open' ? !entry.hidden : vaultUnlocked && entry.hidden)));
   const faceGroups = $derived(summarizeFaces(visiblePhotos));
   const availableSubjects = $derived(subjectSection === 'pets' ? summarizeAnimals(visiblePhotos) : faceGroups);
   const subject = $derived(subjectSection ? availableSubjects.find((group) => group.id === subjectId) : undefined);
-  const formats = $derived(unique(photos.map((photo) => extension(photo.entry.name))));
+  const formats = $derived(unique(galleryPhotos.map((photo) => extension(photo.entry.name))));
   const hasFilters = $derived(Boolean(category || person || faceGroup || format || mediaType));
   const matchingPhotos = $derived.by(() => {
     if (!hasFilters && !terms.length) return visiblePhotos;
@@ -146,7 +149,7 @@
 
   $effect(() => { items = filtered; });
   $effect(() => { void previewEntry?.entryId; untrack(resetPreview); });
-  $effect(() => { void subjectSection; subjectId = ''; subjectLimit = 24; });
+  $effect(() => { void subjectSection; subjectId = ''; });
   $effect(() => { void resetKey; untrack(clearGroupSelection); });
   $effect(() => {
     if (groupDialog && !groupDialog.open) groupDialog.showModal();
@@ -288,6 +291,40 @@
     return [...groups.values()].sort((a, b) => b.photos - a.photos || collator.compare(a.label, b.label));
   }
 
+  // Keep the visible page and one page ahead mounted, retaining earlier covers on scroll.
+  function bufferSubjects(grid: HTMLUListElement) {
+    const viewport = grid.parentElement!;
+    let columns = 1;
+    let rowHeight = 0;
+
+    function fill() {
+      if (!rowHeight || !viewport.clientHeight) return;
+      const bottom = viewport.scrollTop + 2 * viewport.clientHeight;
+      subjectLimit = Math.max(subjectLimit, columns * Math.ceil(bottom / rowHeight));
+    }
+
+    function measure() {
+      const tile = grid.firstElementChild;
+      if (!tile) return;
+      const style = getComputedStyle(grid);
+      columns = style.gridTemplateColumns.split(' ').length;
+      rowHeight = tile.getBoundingClientRect().height + parseFloat(style.rowGap);
+      fill();
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    observer.observe(grid);
+    viewport.addEventListener('scroll', fill);
+    return {
+      destroy() {
+        observer.disconnect();
+        viewport.removeEventListener('scroll', fill);
+        subjectLimit = 1;
+      }
+    };
+  }
+
   function selectSubject(id: string) {
     subjectId = id;
     onSubjectChange();
@@ -400,11 +437,13 @@
       const refreshed = photos.map((photo) => {
         const update = updates.get(photo.entry.entryId);
         if (!update || update.entry.revision !== photo.entry.revision) return photo;
-        if (update.captureDate === photo.captureDate
+        if (update.entry.faceMatchingDisabled === photo.entry.faceMatchingDisabled
+          && update.entry.faceMatchingDisabledByParent === photo.entry.faceMatchingDisabledByParent
+          && update.captureDate === photo.captureDate
           && update.animalTypes.join() === photo.animalTypes.join()
           && JSON.stringify(update.faces) === JSON.stringify(photo.faces)) return photo;
         changed = true;
-        return { ...photo, captureDate: update.captureDate, date: update.date, faces: update.faces, animalTypes: update.animalTypes };
+        return { ...photo, entry: update.entry, captureDate: update.captureDate, date: update.date, faces: update.faces, animalTypes: update.animalTypes };
       });
       if (changed) photos = refreshed;
     }).catch(() => {
@@ -468,7 +507,7 @@
 </script>
 
 {#snippet controls()}
-  <label class="photo-search">
+  <label class="drive-header-search">
     <Icon name="search" size={17} />
     <input type="search" bind:this={field} bind:value={query} maxlength="256" aria-label="Search photos" placeholder="Search" />
   </label>
@@ -572,7 +611,7 @@
         </div>
       {/if}
       <div class="subject-gallery" aria-label={subjectSection === 'people' ? 'Detected people' : 'Detected animals'}>
-        <ul class="subject-grid face-tile-grid">
+        <ul class="subject-grid face-tile-grid" use:bufferSubjects>
           {#each subjects.slice(0, subjectLimit) as group (group.id)}
             {@const count = group.photos.toLocaleString()}
             <li>
@@ -591,9 +630,6 @@
             </li>
           {/each}
         </ul>
-        {#if subjects.length > subjectLimit}
-          <button class="subject-back" type="button" onclick={() => { subjectLimit += 24; }}>Show more</button>
-        {/if}
       </div>
     {/if}
   {:else}
@@ -706,31 +742,13 @@
 
 <style>
   .gallery { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-  .subject-gallery { overflow: auto; padding: 1rem .25rem; }
+  .subject-gallery { flex: 1; min-height: 0; overflow: auto; padding: 1rem .25rem; }
   .subject-grid { list-style: none; padding: 0; margin: 0 0 .75rem; }
   .subject-grid li { min-width: 0; }
   .subject-back { display: inline-flex; gap: .35rem; align-items: center; padding: .4rem .55rem; background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; cursor: pointer; }
   .subject-heading { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: .55rem; margin: .5rem .25rem; }
   .subject-heading h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; min-width: 0; }
   .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; align-items: end; }
-  .photo-search {
-    box-sizing: border-box;
-    display: flex;
-    min-width: 0;
-    min-height: 2.5rem;
-    flex: 1;
-    align-items: center;
-    gap: .4rem;
-    border: 1px solid var(--drive-border);
-    border-radius: .48rem;
-    padding: 0 .55rem;
-    background: var(--drive-bg);
-    color: var(--drive-muted);
-  }
-  .photo-search :global(svg) { flex: none; }
-  .photo-search input { width: 100%; min-width: 0; padding: .4rem 0; background: transparent; border: none; }
-  .photo-search:focus-within { outline: 2px solid var(--drive-accent); outline-offset: 1px; }
-  .photo-search input:focus { outline: none; }
   .filter { display: grid; min-width: 0; gap: .2rem; color: var(--drive-muted); font-size: .75rem; }
   input, select, textarea, button { color: var(--drive-text); font: inherit; }
   select, textarea, .photo-actions button, .gallery-error button { background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; padding: .42rem .5rem; }
@@ -743,7 +761,4 @@
   .photo-details label { display: grid; gap: .25rem; }
   .photo-details textarea { width: 100%; box-sizing: border-box; resize: vertical; }
   .photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .3rem; }
-  @media (max-width: 360px) {
-    .photo-search :global(svg) { display: none; }
-  }
 </style>

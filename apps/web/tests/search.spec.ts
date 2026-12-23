@@ -67,7 +67,7 @@ async function mockWorkspace(page: Page, baseURL: string) {
 }
 
 async function openSearch(page: Page) {
-  await page.getByRole('button', { name: 'Search files', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Search workspace', exact: true }).click();
   return page.getByRole('dialog', { name: 'Search workspace' });
 }
 
@@ -862,13 +862,15 @@ test.describe('workspace file map', () => {
       return route.fulfill(wire(SetImageTopicsResponseSchema, { topic: topic?.toLowerCase() }));
     });
     await page.goto('/files/');
-    await page.getByRole('button', { name: 'File map', exact: true }).click();
-    const map = page.getByRole('dialog', { name: 'File map' });
+    await openSearch(page);
+    await page.getByRole('dialog', { name: 'Search workspace' }).getByRole('button', { name: 'Map', exact: true }).click();
+    const map = page.getByRole('dialog', { name: 'Search workspace' });
+    await map.getByRole('button', { name: 'Split', exact: true }).click();
     await map.getByRole('combobox', { name: 'View', exact: true }).selectOption('topics');
-    const mapFiles = map.getByRole('list', { name: 'Map files' });
+    const mapFiles = map.getByRole('list', { name: 'Search matches' });
     const selection = map.getByRole('region', { name: 'Selected file' });
     const editor = map.getByRole('form', { name: 'Edit image topics' });
-    await mapFiles.getByRole('button', { name: /first.jpg/ }).click();
+    await mapFiles.locator('.hit-open').filter({ hasText: /first.jpg/ }).click();
     await expect(selection.getByText('Image topic · bicycle · Suggested')).toBeVisible();
     await selection.getByRole('button', { name: 'Edit topic' }).click();
     await editor.getByRole('textbox', { name: 'Topic' }).fill('Cycling');
@@ -919,27 +921,28 @@ test.describe('workspace file map', () => {
         ? [{ entryId: blue.entry.entryId, revision: blue.entry.revision, similarity: 0.8 }] : [] }));
     });
     await page.goto('/files/');
-    await (await openSearch(page)).getByRole('button', { name: 'File map' }).click();
-    const map = page.getByRole('dialog', { name: 'File map' });
+    await openSearch(page);
+    await page.route(searchRpc, route => route.fulfill(wire(SearchFilesResponseSchema, { hits: [kayak] })));
+    const map = page.getByRole('dialog', { name: 'Search workspace' });
     const view = map.getByRole('combobox', { name: 'View', exact: true });
-    const mapFiles = map.getByRole('list', { name: 'Map files' });
+    const mapFiles = map.getByRole('list', { name: 'Search matches' });
     const selection = map.getByRole('region', { name: 'Selected file' });
     await view.selectOption('topics');
-    await expect(map.getByText('4 files · 3 classified by topic')).toBeVisible();
-    await mapFiles.getByRole('button', { name: /fixture-08/ }).click();
+    await expect(map.getByText('4 files')).toBeVisible();
+    await mapFiles.locator('.hit-open').filter({ hasText: /fixture-08/ }).click();
     await expect(selection.getByText('Linked by bicycle')).toBeVisible();
-    const filter = map.getByRole('searchbox', { name: 'Filter map files' });
+    const filter = map.getByRole('searchbox', { name: 'Search files' });
     await filter.fill('kayak');
-    await expect(mapFiles.getByRole('button')).toHaveCount(1);
-    await mapFiles.getByRole('button', { name: /fixture-10/ }).click();
+    await expect(mapFiles.getByRole('listitem')).toHaveCount(1);
+    await mapFiles.locator('.hit-open').filter({ hasText: /fixture-10/ }).click();
     await expect(selection.getByText('Image topic · kayak')).toBeVisible();
     await expect(selection.getByText('Linked by', { exact: false })).toHaveCount(0);
     await filter.clear();
-    await mapFiles.getByRole('button', { name: /fixture-11/ }).click();
+    await mapFiles.locator('.hit-open').filter({ hasText: /fixture-11/ }).click();
     await expect(selection.getByText('Unclassified')).toBeVisible();
     expect(requests).toEqual([]);
     await view.selectOption('embeddings');
-    await mapFiles.getByRole('button', { name: /fixture-08/ }).click();
+    await mapFiles.locator('.hit-open').filter({ hasText: /fixture-08/ }).click();
     const matches = selection.getByRole('list', { name: 'Visual matches' });
     await expect(matches.getByRole('button')).toHaveCount(1);
     await expect(matches.getByRole('button', { name: 'fixture-09.jpg' })).toBeVisible();
@@ -968,10 +971,10 @@ test.describe('workspace file map', () => {
 
     await page.goto('/files/');
     const search = await openSearch(page);
-    await search.getByRole('button', { name: 'File map' }).click();
-    const map = page.getByRole('dialog', { name: 'File map' });
-    await expect(search).toHaveCount(0);
-    await expect(map.getByText('4 files · 3 with embeddings')).toBeVisible();
+    await search.getByRole('button', { name: 'Map', exact: true }).click();
+    const map = page.getByRole('dialog', { name: 'Search workspace' });
+    await expect(search).toBeVisible();
+    await expect(map.getByText('4 files')).toBeVisible();
     expect(pageTokens).toEqual(['', 'cursor-1', 'cursor-2']);
     const canvas = map.getByLabel('Interactive three-dimensional file embedding graph');
     const controls = map.getByRole('group', { name: 'Map controls' });
@@ -985,6 +988,7 @@ test.describe('workspace file map', () => {
     await expect(canvas).toHaveCSS('opacity', '1');
     const legend = map.getByRole('list', { name: 'Color legend' });
     const legendToggle = map.getByRole('button', { name: /^(Hide|Show) legend$/ });
+    await map.getByLabel('Color by').selectOption('extension');
     await expect(legend).toBeVisible();
     await expect(legend.locator('small')).toHaveCount(0);
     const dotSnapshot = async () => createHash('sha256').update(
@@ -995,18 +999,10 @@ test.describe('workspace file map', () => {
     await expect.poll(dotSnapshot).not.toBe(allGroups);
     await legendToggle.hover();
     await expect.poll(dotSnapshot).toBe(allGroups);
-    {
-      const row = map.getByRole('list', { name: 'Map files' }).getByRole('button', { name: /report.txt/ });
-      await row.hover();
-      await expect(map.locator('.marker')).toBeVisible();
-      await expect(map.locator('.marker')).toHaveText(file.name);
-      await legendToggle.hover();
-      await expect(map.locator('.marker')).toBeHidden();
-    }
     await legendToggle.click();
     await expect(legendToggle).toHaveAttribute('aria-expanded', 'false');
     await expect(legend).toBeHidden();
-    const snapshot = async () => createHash('sha256').update(await canvas.screenshot()).digest('hex');
+    const snapshot = async () => createHash('sha256').update(await canvas.screenshot({ style: '.map-controls { opacity: 0 !important; }' })).digest('hex');
     const paint = () => page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     }));
@@ -1048,7 +1044,7 @@ test.describe('workspace file map', () => {
       const pixels = context.getImageData(0, 0, crop.width, crop.height).data;
       let left = crop.width;
       let right = 0;
-      for (let index = 0; index < pixels.length; index += 4) {
+      for (let index = 64 * crop.width * 4; index < pixels.length; index += 4) {
         const [red, green, blue] = [pixels[index], pixels[index + 1], pixels[index + 2]];
         const dimmest = Math.min(red, green, blue);
         if (dimmest > 175 && Math.max(red, green, blue) - dimmest < 35) {
@@ -1076,7 +1072,7 @@ test.describe('workspace file map', () => {
     }, { intervals: [20] }).toBe(true);
     expect(Math.abs(sweep.at(-1)!.center - sweep[0].center)).toBeGreaterThan(20);
     expect(sweep.at(-1)!.time - sweep[0].time).toBeLessThan(1000);
-    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 24);
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 64);
     await paint();
     const paused = await snapshot();
     await paint();
@@ -1086,7 +1082,16 @@ test.describe('workspace file map', () => {
     await reset.click();
     await expect.poll(snapshot).toBe(before);
 
-    const sidebar = map.getByRole('complementary', { name: 'Files in map' });
+    await map.getByRole('button', { name: 'Split', exact: true }).click();
+    {
+      const row = map.getByRole('list', { name: 'Search matches' }).locator('.hit-open').filter({ hasText: 'report.txt' });
+      await row.hover();
+      await expect(map.locator('.marker')).toBeVisible();
+      await expect(map.locator('.marker')).toHaveText(file.name);
+      await legendToggle.hover();
+      await expect(map.locator('.marker')).toBeHidden();
+    }
+    const sidebar = map.locator('.map-pane');
     const splitter = map.getByRole('separator', { name: 'Resize map sidebar' });
     const initialSidebar = (await sidebar.boundingBox())!.width;
     const handle = (await splitter.boundingBox())!;
@@ -1114,11 +1119,16 @@ test.describe('workspace file map', () => {
     await map.getByLabel('Color by').selectOption({ label: 'Tag' });
     await expect(legend.getByText('review', { exact: true })).toBeVisible();
     await expect(legend.getByText('Untagged', { exact: true })).toBeVisible();
-    await map.getByLabel('Embedding space').selectOption({ label: 'No embedding' });
-    const list = map.getByRole('list', { name: 'Map files' });
-    await expect(list.getByRole('button')).toHaveCount(1);
-    await expect(list.getByRole('button', { name: /packed.zip/ })).toBeVisible();
-    await map.getByLabel('Embedding space').selectOption({ label: 'Image embeddings' });
+    async function setSpace(label: string) {
+      await map.getByRole('button', { name: 'Search filters' }).click();
+      await map.getByLabel('Embedding space').selectOption({ label });
+      await page.keyboard.press('Escape');
+    }
+    await setSpace('No embedding');
+    const list = map.getByRole('list', { name: 'Search matches' });
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(list.locator('.hit-open').filter({ hasText: 'packed.zip' })).toBeVisible();
+    await setSpace('Image embeddings');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await reset.click();
     const resized = (await canvas.boundingBox())!;
@@ -1132,10 +1142,10 @@ test.describe('workspace file map', () => {
     expect(await snapshot()).toBe(resting);
     await page.mouse.click(centerX, centerY);
     await expect(map.getByRole('region', { name: 'Selected file' }).getByRole('heading', { name: image.entry.name })).toBeVisible();
-    await map.getByLabel('Embedding space').selectOption({ label: 'Text embeddings' });
+    await setSpace('Text embeddings');
     const unfocused = await snapshot();
-    await list.getByRole('button', { name: /report.txt/ }).click();
-    await expect(map.getByText('1 nearest in this projection')).toBeVisible();
+    await list.locator('.hit-open').filter({ hasText: 'report.txt' }).click();
+    await expect(map.getByRole('region', { name: 'Selected file' }).getByText('report.txt', { exact: true })).toBeVisible();
     await expect.poll(snapshot).not.toBe(unfocused);
     await map.getByRole('button', { name: 'Focus point' }).click();
     await map.getByRole('button', { name: 'Open file' }).click();
@@ -1144,16 +1154,16 @@ test.describe('workspace file map', () => {
     await page.keyboard.press('Escape');
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: 'File map', exact: true }).click();
+    await openSearch(page);
+    await page.getByRole('dialog', { name: 'Search workspace' }).getByRole('button', { name: 'Map', exact: true }).click();
     await expect(map).toBeInViewport();
     await expect(canvas).toBeInViewport();
     await expect(splitter).toBeHidden();
-    await expect(map.getByRole('searchbox', { name: 'Filter map files' })).toBeHidden();
-    await map.getByRole('button', { name: 'Map options', exact: true }).click();
-    await map.getByRole('searchbox', { name: 'Filter map files' }).fill('finance');
-    await map.getByRole('button', { name: 'Close map options', exact: true }).click();
-    await expect(list.getByRole('button')).toHaveCount(1);
-    await expect(list.getByRole('button', { name: /budget.csv/ })).toBeVisible();
+    await page.route(searchRpc, route => route.fulfill(wire(SearchFilesResponseSchema, { hits: [related] })));
+    await map.getByRole('searchbox', { name: 'Search files' }).fill('finance');
+    await map.getByRole('button', { name: 'Split', exact: true }).click();
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(list.locator('.hit-open')).toContainText('budget.csv');
   });
 });
 
@@ -1180,10 +1190,10 @@ test('builds large File map connections in a worker and keeps the full legend sc
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
     route.fulfill(wire(ListVectorFilesResponseSchema, { files })));
   await page.goto('/files/');
-  const search = await openSearch(page);
   const worker = page.waitForEvent('worker', (worker) => worker.url().includes('vector-connections'));
-  await search.getByRole('button', { name: 'File map' }).click();
-  const map = page.getByRole('dialog', { name: 'File map' });
+  const search = await openSearch(page);
+  await search.getByRole('button', { name: 'Map', exact: true }).click();
+  const map = page.getByRole('dialog', { name: 'Search workspace' });
   const canvas = map.getByLabel('Interactive three-dimensional file embedding graph');
   await worker;
   await expect(map.getByRole('button', { name: 'Connections' })).toHaveAttribute('aria-busy', 'false');
@@ -1198,7 +1208,8 @@ test('builds large File map connections in a worker and keeps the full legend sc
   await expect(legend.getByText('tag-fixture-1199.txt', { exact: true })).toBeVisible();
   expect(await rows.count()).toBeLessThan(30);
 
-  await map.getByRole('searchbox', { name: 'Filter map files' }).fill('pair-001/');
+  await page.route(searchRpc, route => route.fulfill(wire(SearchFilesResponseSchema, { hits: files.slice(2, 4) })));
+  await map.getByRole('searchbox', { name: 'Search files' }).fill('pair-001/');
   await expect(canvas).toHaveAttribute('data-connection-vertices', '2');
   await expect(rows).toHaveCount(2);
 });
@@ -1289,10 +1300,10 @@ test('shows picture and movie thumbnails in the file grid and File map', async (
     expect(current.x - previous.x - previous.width).toBeCloseTo(8, 1);
   }
   const search = await openSearch(page);
-  await search.getByRole('button', { name: 'File map' }).click();
-  const map = page.getByRole('dialog', { name: 'File map' });
+  await search.getByRole('button', { name: 'Map', exact: true }).click();
+  const map = page.getByRole('dialog', { name: 'Search workspace' });
   const mapCanvas = map.getByLabel('Interactive three-dimensional file embedding graph');
-  await expect(map).toHaveCSS('height', `${page.viewportSize()!.height}px`);
+  await expect(map.getByRole('button', { name: 'Map', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const mapViewport = map.locator('.map-viewport');
   await expect(map.getByRole('button', { name: 'Light canvas', exact: true })).toHaveCount(0);
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -1318,13 +1329,15 @@ test('shows picture and movie thumbnails in the file grid and File map', async (
   await thumbnails.click();
   await expect(mapCanvas).toHaveAttribute('data-drawn-dots', '1');
   await expect.poll(() => mediaPixels(mapCanvas)).toBeGreaterThan(400);
-  await map.getByRole('button', { name: 'Close file map' }).click();
+  await map.getByRole('button', { name: 'Close search' }).click();
 
   await openSearch(page);
+  await expect(search.getByRole('button', { name: 'Map', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await search.getByRole('button', { name: 'Split', exact: true }).click();
   const initialSize = await search.boundingBox();
   await search.getByRole('searchbox').fill('graph');
   await expect(search.getByRole('list', { name: 'Search matches' }).getByRole('listitem')).toHaveCount(2);
-  const graph = search.getByLabel('Interactive three-dimensional search result graph');
+  const graph = search.getByLabel('Interactive three-dimensional file embedding graph');
   await expect(graph).toBeVisible();
   const bounds = (await graph.boundingBox())!;
   expect(await search.boundingBox()).toEqual(initialSize);
@@ -1594,7 +1607,7 @@ test('searches the shared drive, opens files, edits tags, and shows folder info'
   await search.fill(' field ');
   await expect(page.getByRole('dialog', { name: 'Search workspace' })).toBeVisible();
   await expect(page.getByText('2 matches shown', { exact: true })).toBeVisible();
-  await expect(page.getByText('Field notes/report.txt', { exact: true })).toBeVisible();
+  await expect(page.getByTitle('Field notes/report.txt', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'report.txt', exact: true }).dblclick();
   const preview = page.getByRole('dialog', { name: 'report.txt' });
   await expect(page).toHaveURL(fileUrl);
@@ -1789,15 +1802,15 @@ test('switches semantic search on and off for the current query and keeps the ch
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(toggle).toHaveAttribute('title', /Semantic search on/);
   await search.fill('orchard');
-  await expect(page.getByText('semantic/report.txt', { exact: true })).toBeVisible();
+  await expect(page.getByTitle('semantic/report.txt', { exact: true })).toBeVisible();
   await expect(page.getByText('82%', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'orchard', enabled: true });
 
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(toggle).toHaveAttribute('title', /Semantic search off/);
-  await expect(page.getByText('keyword/Field notes', { exact: true })).toBeVisible();
-  await expect(page.getByText('semantic/report.txt', { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle('keyword/Field notes', { exact: true })).toBeVisible();
+  await expect(page.getByTitle('semantic/report.txt', { exact: true })).toHaveCount(0);
   await expect(page.getByText('82%', { exact: true })).toHaveCount(0);
   await expect(search).toHaveValue('orchard');
   expect(requests.at(-1)).toEqual({ query: 'orchard', enabled: false });
@@ -1805,17 +1818,17 @@ test('switches semantic search on and off for the current query and keeps the ch
   await toggle.focus();
   await toggle.press('Space');
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('semantic/report.txt', { exact: true })).toBeVisible();
+  await expect(page.getByTitle('semantic/report.txt', { exact: true })).toBeVisible();
   await expect(page.getByText('82%', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'orchard', enabled: true });
 
   await toggle.press('Enter');
-  await expect(page.getByText('keyword/Field notes', { exact: true })).toBeVisible();
+  await expect(page.getByTitle('keyword/Field notes', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Clear search' }).click();
   await expect(search).toHaveValue('');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await search.fill('updated');
-  await expect(page.getByText('keyword/Field notes', { exact: true })).toBeVisible();
+  await expect(page.getByTitle('keyword/Field notes', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'updated', enabled: false });
 
   await page.getByRole('button', { name: 'Field notes', exact: true }).dblclick();
@@ -1824,7 +1837,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(search).toHaveValue('');
   await search.fill('updated');
-  await expect(page.getByText('keyword/Field notes', { exact: true })).toBeVisible();
+  await expect(page.getByTitle('keyword/Field notes', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'updated', enabled: false });
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1832,7 +1845,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await expect(search).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await toggle.click();
-  await expect(page.getByText('semantic/report.txt', { exact: true })).toBeVisible();
+  await expect(page.getByTitle('semantic/report.txt', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'updated', enabled: true });
 
   await page.reload();
@@ -1881,7 +1894,7 @@ test('discards an in-flight semantic response after switching to keyword-only se
   }
   await semanticFinished.promise;
   await expect(page.getByText('No matching files or folders.')).toBeVisible();
-  await expect(page.getByText('stale-semantic/report.txt')).toHaveCount(0);
+  await expect(page.getByTitle('stale-semantic/report.txt')).toHaveCount(0);
 });
 
 test('cancels stale search results when the query changes and returns to browsing', async ({ page, baseURL }) => {
@@ -1921,14 +1934,14 @@ test('cancels stale search results when the query changes and returns to browsin
   }
   await oldRequestFinished.promise;
   await expect(page.getByText('No matching files or folders.')).toBeVisible();
-  await expect(page.getByText('old/report.txt')).toHaveCount(0);
+  await expect(page.getByTitle('old/report.txt')).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear search' }).click();
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('');
   await page.mouse.click(4, 4);
   await expect(search).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'My files' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Search files', exact: true })).toBeFocused();
+  await expect(page.getByRole('searchbox', { name: 'Search workspace', exact: true })).toBeFocused();
 });
 
 test('combines modal filters without a query and navigates to a result with the keyboard', async ({ page, baseURL }) => {
@@ -2187,6 +2200,173 @@ test('shows Florence-2 counts on hover and keeps the failed total after the queu
   await expect(counts.getByText('1 failed', { exact: true })).toBeVisible();
   await expect(progress).toHaveCount(0);
   await expect(page.locator('.drive-sidebar .brand-mark')).not.toHaveAttribute('data-busy', 'true');
+});
+
+test('keeps one workspace, query, camera and selection across List, Split and Map', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  const files = Array.from({ length: 42 }, (_, index) => {
+    const name = ['Coastal survey brief.pdf', 'Shoreline observations.md', 'Coastal survey report.pdf',
+      'Tide measurements.csv', 'North bay transects.xlsx', 'Field recording.wav', 'Coastal erosion notes.txt',
+      'Survey route.geojson'][index] ?? `Observation ${index}.pdf`;
+    return {
+      entry: { ...file, entryId: String(index), name }, path: '/Research/Coast/' + name,
+      position: { space: VectorSpace.TEXT, modelId: 'text', x: Math.cos(index * 2.4) * Math.sqrt(index),
+        y: Math.sin(index * 2.4) * Math.sqrt(index), z: Math.sin(index) }
+    };
+  });
+  let catalogs = 0;
+  let searches = 0;
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', route => {
+    catalogs++;
+    return route.fulfill(wire(ListVectorFilesResponseSchema, { files }));
+  });
+  await page.route(searchRpc, route => {
+    searches++;
+    return route.fulfill(wire(SearchFilesResponseSchema, {
+      hits: files.map((item, index) => ({ ...item, semanticDistance: 0.02 + index / 50 }))
+    }));
+  });
+  await page.goto('/files/');
+  const header = page.locator('.drive-top');
+  await expect(header.getByRole('button', { name: 'File map' })).toHaveCount(0);
+  await header.getByRole('searchbox', { name: 'Search workspace' }).fill('coastal');
+  const dialog = page.getByRole('dialog', { name: 'Search workspace' });
+  const input = dialog.getByRole('searchbox');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('coastal');
+  await input.press('End');
+  await input.pressSequentially(' survey');
+  const layout = (name: string) => dialog.getByRole('button', { name, exact: true });
+  await expect(layout('Split')).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByText('42 matches')).toBeVisible();
+  const row = layout('Coastal survey report.pdf');
+  await row.hover();
+  const canvas = dialog.locator('canvas');
+  await expect(canvas).toHaveCSS('opacity', '1');
+  await row.click();
+  await layout('Map').click();
+  await expect(dialog.getByRole('region', { name: 'Selected file' })).toContainText('Coastal survey report.pdf');
+  await canvas.press('ArrowLeft');
+  await input.focus();
+  await expect(input).toBeInViewport();
+  const before = await canvas.screenshot();
+  await layout('List').click();
+  await expect(canvas).toBeHidden();
+  await expect(row).toBeVisible();
+  await layout('Split').click();
+  await layout('Map').click();
+  await input.focus();
+  await expect(input).toHaveValue('coastal survey');
+  await expect(dialog.getByRole('region', { name: 'Selected file' })).toContainText('Coastal survey report.pdf');
+  await expect(canvas).toHaveCSS('opacity', '1');
+  expect(createHash('sha256').update(await canvas.screenshot()).digest('hex')).toBe(createHash('sha256').update(before).digest('hex'));
+  await layout('Clear search').click();
+  await expect(dialog.getByText('42 files')).toBeVisible();
+  expect([catalogs, searches]).toEqual([1, 1]);
+});
+
+test('resizes search and File map from the corner and restores their initial sizes', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', route =>
+    route.fulfill(wire(ListVectorFilesResponseSchema)));
+  await page.goto('/files/');
+  const search = await openSearch(page);
+  async function checkResize(dialog: Locator, label: string) {
+    const handle = dialog.getByRole('button', { name: label, exact: true });
+    const initial = (await dialog.boundingBox())!;
+    const corner = (await handle.boundingBox())!;
+    await page.mouse.move(corner.x + 10, corner.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(corner.x - 50, corner.y - 30, { steps: 4 });
+    await page.mouse.up();
+    await expect(dialog).toHaveCSS('width', `${initial.width - 120}px`);
+    await expect(dialog).toHaveCSS('height', `${initial.height - 80}px`);
+    await handle.press('ArrowRight');
+    await expect(dialog).toHaveCSS('width', `${initial.width - 96}px`);
+    await handle.press('Enter');
+    expect(await dialog.boundingBox()).toEqual(initial);
+  }
+  await checkResize(search, 'Resize search dialog');
+  await search.getByRole('button', { name: 'Map', exact: true }).click();
+  await checkResize(page.getByRole('dialog', { name: 'Search workspace' }), 'Resize search dialog');
+});
+
+test('excludes paused files and folders from People and Pets while keeping regular Photos', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const files = ['file', 'folder', 'allowed'].map((id, index) => ({
+    entry: { ...file, entryId: id, name: id + '.jpg', faceMatchingDisabled: index === 0, faceMatchingDisabledByParent: index === 1 },
+    path: id + '.jpg',
+    faces: [{ faceId: id, groupId: 'common', groupName: 'Maya' },
+      { faceId: 'extra-' + id, groupId: id, groupName: id }],
+    animalTypes: index === 2 ? ['dog'] : ['dog', 'cat']
+  }));
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', route =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files })));
+  const covers: string[] = [];
+  await page.route('**/arcdos.search.v1.SearchService/GetPhotoFaces', route => {
+    covers.push(fromBinary(GetPhotoFacesRequestSchema, route.request().postDataBuffer()!).entryId);
+    return route.fulfill(wire(GetPhotoFacesResponseSchema, { scanComplete: true }));
+  });
+  await page.goto('/files/?view=photos');
+  const menu = page.getByRole('group', { name: 'Photos submenu' });
+  const gallery = page.getByRole('region', { name: 'Photo gallery' });
+  for (const { entry } of files) await expect(gallery.getByRole('button', { name: entry.name, exact: true })).toBeVisible();
+  await menu.getByRole('button', { name: 'People', exact: true }).click();
+  const people = page.getByLabel('Detected people', { exact: true });
+  await expect(people.getByRole('button')).toHaveCount(2);
+  await expect(people.getByRole('button', { name: 'Maya, 1 file' })).toBeVisible();
+  await expect.poll(() => covers).toEqual(['allowed', 'allowed']);
+  await menu.getByRole('button', { name: 'Pets', exact: true }).click();
+  const pets = page.getByLabel('Detected animals', { exact: true }).getByRole('button');
+  await expect(pets).toHaveCount(1);
+  await expect(pets).toHaveAccessibleName('Dog, 1 file');
+  await pets.click();
+  await expect(gallery.getByRole('button', { name: 'allowed.jpg', exact: true })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: /^(file|folder)\.jpg$/ })).toHaveCount(0);
+});
+
+test('buffers two screens of people and loads more faces on scroll and resize', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const files = Array.from({ length: 240 }, (_, index) => ({
+    entry: { ...file, name: `face-${index}.jpg`, entryId: `photo-${index}` },
+    path: `face-${index}.jpg`,
+    faces: [{ faceId: `face-${index}`, groupId: `group-${index}` }]
+  }));
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', route =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files })));
+  const covers: string[] = [];
+  await page.route('**/arcdos.search.v1.SearchService/GetPhotoFaces', route => {
+    covers.push(fromBinary(GetPhotoFacesRequestSchema, route.request().postDataBuffer()!).entryId);
+    return route.fulfill(wire(GetPhotoFacesResponseSchema, { scanComplete: true }));
+  });
+  await page.goto('/files/?view=photos');
+  await page.getByRole('group', { name: 'Photos submenu' }).getByRole('button', { name: 'People', exact: true }).click();
+  const gallery = page.getByLabel('Detected people', { exact: true });
+  const tiles = gallery.getByRole('button');
+  const buffered = () => gallery.evaluate(node => (node.scrollHeight - node.scrollTop) / node.clientHeight);
+  await expect.poll(buffered).toBeGreaterThanOrEqual(2);
+  const initial = await tiles.count();
+  expect(initial).toBeGreaterThan(24);
+  expect(initial).toBeLessThan(files.length);
+  await expect.poll(() => covers.length).toBe(initial);
+  await page.setViewportSize({ width: 1280, height: 1024 });
+  await expect.poll(() => tiles.count()).toBeGreaterThan(initial);
+  const resized = await tiles.count();
+  await gallery.evaluate(node => { node.scrollTop = node.clientHeight; });
+  await expect.poll(() => tiles.count()).toBeGreaterThan(resized);
+  await expect.poll(buffered).toBeGreaterThanOrEqual(2);
+  const loaded = await tiles.count();
+  await gallery.evaluate(node => { node.scrollTop = 0; });
+  await expect(tiles).toHaveCount(loaded);
+  await expect.poll(() => covers.length).toBe(loaded);
+  expect(new Set(covers).size).toBe(loaded);
 });
 
 test('browses named people and detected animals by file count and opens matching photos', async ({ page, baseURL }) => {

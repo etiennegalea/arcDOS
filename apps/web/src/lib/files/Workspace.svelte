@@ -27,7 +27,6 @@
   import StorageBreakdown from './StorageBreakdown.svelte';
   import TransferPanel from './TransferPanel.svelte';
   import VaultToggle from './VaultToggle.svelte';
-  import VectorMapDialog from './VectorMapDialog.svelte';
   import WorkspaceStatus from './WorkspaceStatus.svelte';
   import WorkspaceStorage from './WorkspaceStorage.svelte';
   import WorkspaceToast from './WorkspaceToast.svelte';
@@ -57,7 +56,7 @@
   let token = $state('');
   let filter = $state('');
   let searchOpen = $state(false);
-  let vectorMapOpen = $state(false);
+  let initialQuery = $state('');
   let entryMenu = $state.raw<EntryMenuTarget | CanvasMenuTarget>();
   let sidebarCondensed = $state(false);
   let sidebarActualWidth = $state(0);
@@ -89,7 +88,6 @@
   let indexingBusy = $state(false);
   let photosBusy = $state(false);
   let searchBusy = $state(false);
-  let mapBusy = $state(false);
   let previewBusy = $state(false);
   let openedFileBusy = $state(false);
   let notice = $state.raw<{ message: string; warning: boolean }>();
@@ -129,7 +127,7 @@
   const condensed = $derived(sidebarCondensed && !compact);
   const processing = $derived(drive.loading || drive.loadingMore || operationBusy || indexingBusy
     || jobs.some(isActiveTransfer) || (section === 'photos' && photosBusy)
-    || (searchOpen && searchBusy) || (vectorMapOpen && mapBusy)
+    || (searchOpen && searchBusy)
     || (preview !== null && !photoModal && previewBusy) || (drive.openedFile !== null && openedFileBusy));
   const account = $derived(drive.session && 'user' in drive.session ? drive.session.user : undefined);
   const heading = $derived(section === 'files'
@@ -273,7 +271,6 @@
       mobileSelecting = false;
       filter = '';
       searchOpen = false;
-      vectorMapOpen = false;
       entryMenu = undefined;
       closePreview();
       photoEntries = [];
@@ -303,7 +300,6 @@
     token = '';
     filter = '';
     searchOpen = false;
-    vectorMapOpen = false;
     entryMenu = undefined;
     clipboard = null;
     storageDisk = undefined;
@@ -422,7 +418,6 @@
   async function navigate(destination: Section, entry?: Entry, replaceState = false) {
     closeSidebar();
     searchOpen = false;
-    vectorMapOpen = false;
     entryMenu = undefined;
     navigation?.abort();
     const request = new AbortController();
@@ -444,12 +439,6 @@
     }
   }
 
-  function openVectorMap() {
-    entryMenu = undefined;
-    searchOpen = false;
-    vectorMapOpen = true;
-  }
-
   function closeSidebar() {
     if (sidebar?.matches(':popover-open')) sidebar.hidePopover();
   }
@@ -460,10 +449,11 @@
     catch { /* The new layout still applies to the current page. */ }
   }
 
-  function launchSearch() {
+  function launchSearch(query = '') {
     if (section === 'photos' && !photoSection) photosGallery?.focusSearch();
     else {
       entryMenu = undefined;
+      initialQuery = query;
       searchOpen = true;
     }
   }
@@ -842,7 +832,7 @@
   });
 
   function shortcuts(event: KeyboardEvent) {
-    if (!drive.client || drive.openedFile || photoModal || vectorMapOpen || settingsOpen || storageDisk || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
+    if (!drive.client || drive.openedFile || photoModal || settingsOpen || storageDisk || dialog || entryMenu || operationBusy || event.defaultPrevented || event.repeat) return;
     if (event.key === 'Escape' && document.querySelector(':popover-open')) return;
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key.toLowerCase() === 'k') {
@@ -1037,14 +1027,19 @@
         {#if photoControls}
           {@render photoControls()}
         {:else}
-          <button class="drive-search-launch" type="button" aria-label="Search files"
-            title="Search files (Ctrl or Cmd + K)" aria-haspopup="dialog" onclick={launchSearch}>
-            <Icon name="search" size={18} />
-          </button>
+          <label class="drive-header-search">
+            <Icon name="search" size={17} />
+            <input type="search" aria-label="Search workspace" placeholder="Search" maxlength="256"
+              title="Search files (Ctrl or Cmd + K)" aria-haspopup="dialog"
+              onclick={() => launchSearch()}
+              onkeydown={(event) => { if (event.key === 'Enter' && !event.isComposing) launchSearch(); }}
+              oninput={(event) => {
+                if (event instanceof InputEvent && event.isComposing) return;
+                launchSearch(event.currentTarget.value);
+                event.currentTarget.value = '';
+              }} />
+          </label>
         {/if}
-        <button class="drive-search-launch" type="button" aria-label="File map" title="File map" aria-haspopup="dialog" onclick={openVectorMap}>
-          <Icon name="network" size={18} />
-        </button>
         {#if (jobs.length || remoteTransfers.length) && !(photoControls && compact)}
           <TransferPanel {jobs} {remoteTransfers} counts={transferCounts} onCancel={queue.cancel} onRetry={queue.retry} onDismiss={queue.dismiss} />
         {/if}
@@ -1253,10 +1248,7 @@
     {#if searchOpen}
       <SearchDialog client={drive.client} folderId={section === 'files' ? drive.location.folderId : ''} {openWithOneClick}
         bind:semanticEnabled bind:busy={searchBusy} allowChanges={!operationBusy} allowVisibilityChanges={vaultUnlocked} onAction={runEntryAction}
-        onClose={() => { searchOpen = false; }} onOpen={openEntry} onOpenMap={openVectorMap} />
-    {/if}
-    {#if vectorMapOpen}
-      <VectorMapDialog client={drive.client} {vaultUnlocked} bind:busy={mapBusy} onClose={() => { vectorMapOpen = false; }} onOpen={openEntry}
+        onClose={() => { searchOpen = false; }} onOpen={openEntry} {initialQuery}
         onTopicsChanged={() => photosGallery?.refresh()} />
     {/if}
     <div class="drive-toasts">

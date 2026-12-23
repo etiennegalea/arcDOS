@@ -39,33 +39,26 @@ export function createVectorRenderer(
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   controls.dampingFactor = 0.1;
   controls.minDistance = 0.12;
-  const dot = circleTexture(false);
-  const ring = circleTexture(true);
+  const dot = circleTexture();
   const cloud = new Points(new BufferGeometry(), new PointsMaterial({
     map: dot, size: dotSize, sizeAttenuation: false, vertexColors: true, alphaTest: 0.25, transparent: true
-  }));
-  const marker = new Points(new BufferGeometry(), new PointsMaterial({
-    map: ring, size: 22, sizeAttenuation: false, alphaTest: 0.25, depthTest: false, transparent: true
   }));
   const glint = { value: 0 };
   const links = new LineSegments(strandGeometry(5), strandMaterial(0.52, glint));
   const connections = new LineSegments(strandGeometry(0), strandMaterial(0.22, glint));
-  const objects = [connections, cloud, links, marker];
-  marker.frustumCulled = links.frustumCulled = false;
+  const objects = [connections, cloud, links];
+  links.frustumCulled = false;
   connections.visible = false;
-  const markerPosition = new Float32BufferAttribute(3, 3);
-  marker.geometry.setAttribute('position', markerPosition);
-  marker.geometry.setDrawRange(0, 0);
   links.geometry.setDrawRange(0, 0);
   connections.renderOrder = -1;
-  marker.renderOrder = 2;
   links.renderOrder = 1;
   scene.add(...objects);
   const viewProjection = new Matrix4();
   const clipPoint = new Vector4();
   let points: Point[] = [];
   let mediaPoints: Point[] = [];
-  let hovering = false;
+  let shown = true;
+  let lightCanvas = false;
   let legendGroup: string | undefined;
   let groups: string[] = [];
   let highlighted: Point | undefined;
@@ -86,11 +79,12 @@ export function createVectorRenderer(
   let hasFitted = false;
 
   function requestRender() {
-    if (!frame) frame = requestAnimationFrame(render);
+    if (shown && !frame) frame = requestAnimationFrame(render);
   }
 
   function render(now: number) {
     frame = 0;
+    if (!shown) return;
     if (tween) {
       const progress = Math.max(0, Math.min(1, (now - tween.start) / 500));
       if (progress === 1) finishTransition();
@@ -115,9 +109,8 @@ export function createVectorRenderer(
     if (tween || rotating) requestRender();
     controls.update();
     if (dotsDirty) updateDots();
-    marker.visible = !hovering && (!highlighted || !thumbnails.has(highlighted.id));
     renderer.render(scene, camera);
-    if (hovering && highlighted) {
+    if (highlighted) {
       clipPoint.set(...highlighted.position, 1).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix);
       const { x, y, z, w } = clipPoint;
       const visible = Math.abs(z) <= w && Math.abs(x) <= w && Math.abs(y) <= w;
@@ -210,12 +203,15 @@ export function createVectorRenderer(
     requestRender();
   }
 
+  function framingScale(aspect: number) {
+    return 1 / Math.sin(Math.atan(Math.tan(Math.PI / 8) * Math.min(aspect, 1)));
+  }
+
   function fit(animate = false) {
     if (!cloud.geometry.boundingSphere) cloud.geometry.computeBoundingSphere();
     const bounds = cloud.geometry.boundingSphere;
     const radius = Math.max(bounds?.radius ?? 0, 0.78);
-    const angle = Math.atan(Math.tan(Math.PI / 8) * Math.min(camera.aspect, 1));
-    const distance = radius / Math.sin(angle) * 1.12;
+    const distance = radius * framingScale(camera.aspect) * 1.12;
     camera.far = Math.max(50, distance * 10);
     controls.maxDistance = animate ? Math.max(distance * 4, camera.position.distanceTo(controls.target)) : distance * 4;
     camera.updateProjectionMatrix();
@@ -227,7 +223,20 @@ export function createVectorRenderer(
     if (!clientWidth || !clientHeight) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(clientWidth, clientHeight, false);
-    camera.aspect = clientWidth / clientHeight;
+    // Retain the orbit and relative zoom as the limiting dimension changes.
+    const aspect = clientWidth / clientHeight;
+    const scale = framingScale(aspect) / framingScale(camera.aspect);
+    if (hasFitted && scale !== 1) {
+      camera.position.sub(controls.target).multiplyScalar(scale).add(controls.target);
+      controls.maxDistance *= scale;
+      camera.far = Math.max(50, camera.far * scale);
+      if (tween) {
+        tween.from.radius *= scale;
+        tween.to.radius *= scale;
+        tween.offset.multiplyScalar(scale);
+      }
+    }
+    camera.aspect = aspect;
     camera.updateProjectionMatrix();
     if (!hasFitted) fit();
     scheduleThumbnails();
@@ -365,7 +374,7 @@ export function createVectorRenderer(
       const group = colorGroup(file, mode);
       let color = colors.get(group);
       if (!color) {
-        color = new Color(groupColor(group, mode));
+        color = new Color(groupColor(group, mode, lightCanvas));
         colors.set(group, color);
       }
       attribute.setXYZW(index, color.r, color.g, color.b, legendGroup === undefined || group === legendGroup ? 1 : 0.32);
@@ -373,7 +382,7 @@ export function createVectorRenderer(
     });
     cloud.geometry.setAttribute('color', attribute);
     attribute.needsUpdate = true;
-    thumbnails.setColors(mode);
+    thumbnails.setColors(mode, lightCanvas);
     requestRender();
   }
 
@@ -404,7 +413,7 @@ export function createVectorRenderer(
     },
     setColors,
     setLightCanvas(light: boolean) {
-      marker.material.color.set(light ? '#263c5c' : '#ffffff');
+      lightCanvas = light;
       for (const { material } of [connections, links]) {
         material.uniforms.ink.value.set(light ? '#425c80' : '#b5cfff');
         material.uniforms.shine.value.set(light ? '#164d9f' : '#ffffff');
@@ -448,7 +457,7 @@ export function createVectorRenderer(
         colors.needsUpdate = true;
       }
       highlighted = point;
-      hovering = hover && !!point;
+      const hovering = hover && !!point;
       cloud.material.opacity = hovering ? 0.38 : 1;
       connections.material.uniforms.opacity.value = hovering || group !== undefined ? 0.12 : 0.22;
       thumbnails.setHighlighted(point?.id, hovering, group);
@@ -457,11 +466,8 @@ export function createVectorRenderer(
         links.geometry.dispose();
         links.geometry = strandGeometry(neighbors.length);
       }
-      marker.geometry.setDrawRange(0, point ? 1 : 0);
       links.geometry.setDrawRange(0, point ? neighbors.length * 2 : 0);
       if (point) {
-        markerPosition.setXYZ(0, ...point.position);
-        markerPosition.needsUpdate = true;
         neighbors.forEach((neighbor, index) => setStrand(links.geometry, index, point, neighbor));
         links.geometry.getAttribute('position').needsUpdate = true;
         links.geometry.getAttribute('strandEnd').needsUpdate = true;
@@ -474,6 +480,10 @@ export function createVectorRenderer(
       moveCamera(target, offset.setLength(Math.min(1.6, offset.length())), true);
     },
     reset() { fit(true); },
+    setShown(value: boolean) {
+      shown = value;
+      if (shown) requestRender();
+    },
     setAutoRotate(enabled: boolean) {
       autoRotate = enabled;
       lastRotationFrame = undefined;
@@ -502,7 +512,6 @@ export function createVectorRenderer(
         object.material.dispose();
       }
       dot.dispose();
-      ring.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
     }
@@ -581,16 +590,13 @@ function strandMaterial(opacity: number, glint: { value: number }) {
   });
 }
 
-function circleTexture(ring: boolean) {
+function circleTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
   const context = canvas.getContext('2d')!;
   context.fillStyle = '#fff';
-  context.strokeStyle = '#fff';
-  context.lineWidth = 6;
   context.beginPath();
-  context.arc(32, 32, ring ? 25 : 26, 0, 2 * Math.PI);
-  if (ring) context.stroke();
-  else context.fill();
+  context.arc(32, 32, 26, 0, 2 * Math.PI);
+  context.fill();
   return new CanvasTexture(canvas);
 }

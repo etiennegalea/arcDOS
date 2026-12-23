@@ -17,6 +17,11 @@ export type Point = {
 };
 export type Connection = [Point, Point];
 
+export function parentPath(path: string) {
+  const parent = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+  return parent.startsWith('/') ? parent : '/' + parent;
+}
+
 export const spaceLabel = (space: VectorSpace | undefined) => space === VectorSpace.TEXT ? 'Text embeddings'
   : space === VectorSpace.IMAGE ? 'Image embeddings' : 'No embedding';
 
@@ -50,8 +55,12 @@ const typePalette = new Map([
   ['Documents', '#ffc16f'], ['Data', '#80dbc5'], ['Audio', '#a5acff'], ['Maps', '#ef97bf']
 ]);
 
-export function groupColor(group: string, mode?: ColorMode): string {
-  const preset = mode === 'type' && typePalette.get(group);
+const lightTypePalette = new Map([
+  ['Documents', '#d98c21'], ['Data', '#209c8a'], ['Audio', '#7971d8'], ['Maps', '#ce5d94']
+]);
+
+export function groupColor(group: string, mode?: ColorMode, light = false): string {
+  const preset = mode === 'type' && (light ? lightTypePalette : typePalette).get(group);
   if (preset) return preset;
   if (!group) return '#94a3b8';
   const value = hash(group);

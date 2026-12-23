@@ -27,6 +27,7 @@
     moon: 'M20.9 13.3A9 9 0 0 1 10.7 3.1a9 9 0 1 0 10.2 10.2z',
     monitor: 'M3 4h18v13H3zM12 17v3m-4 0h8',
     sparkles: 'm12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4zM4 3v4M2 5h4m14 13v4m-2-2h4',
+    split: 'M3 4H21V20H3ZM12 4V20',
     list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
     grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
     upload: 'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',

@@ -5,7 +5,6 @@
   import { cachedThumbnail } from './thumbnail-frame';
 
   let { client, entry, faceId }: { client: FileClient; entry: Entry; faceId?: string } = $props();
-  let cover: HTMLElement;
   let url = $state('');
 
   $effect(() => {
@@ -14,12 +13,7 @@
     const face = faceId;
     const request = new AbortController();
     url = '';
-    const observer = new IntersectionObserver(([record]) => {
-      if (!record?.isIntersecting) return;
-      observer.disconnect();
-      void load();
-    });
-    observer.observe(cover);
+    void load();
 
     async function load() {
       try {
@@ -42,13 +36,12 @@
 
     return () => {
       request.abort();
-      observer.disconnect();
       if (url) URL.revokeObjectURL(url);
     };
   });
 </script>
 
-<span class="face-tile-picture" bind:this={cover}>
+<span class="face-tile-picture">
   {#if url}<img src={url} alt="" draggable="false" />
   {:else}<Icon name={faceId ? 'person' : 'paw'} size={28} />{/if}
 </span>
