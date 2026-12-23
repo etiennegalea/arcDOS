@@ -30,13 +30,17 @@
   import type { GifPlayback } from './thumbnail-frame';
 
   type Photo = VectorFile & PhotoEntry;
-  let { client, subjectSection, onSubjectChange, items = $bindable<PhotoEntry[]>([]), busy = $bindable(false), previewEntry, vaultUnlocked, gifPlayback, visibility = $bindable<PhotoVisibility>('all'), previous, next, onClose, onDownload, onOpenFolder, children }: {
+  let { client, subjectSection, onSubjectChange, items = $bindable<PhotoEntry[]>([]), busy = $bindable(false), previewEntry,
+    infoOnly, infoModal, vaultUnlocked, gifPlayback, visibility = $bindable<PhotoVisibility>('all'), previous, next,
+    onClose, onDownload, onOpenFolder, onOpenFile, children }: {
     client: FileClient;
     subjectSection?: PhotoSection;
     onSubjectChange: () => void;
     items?: PhotoEntry[];
     busy?: boolean;
     previewEntry: Entry | null;
+    infoOnly: boolean;
+    infoModal: boolean;
     vaultUnlocked: boolean;
     gifPlayback: GifPlayback;
     visibility?: PhotoVisibility;
@@ -45,6 +49,7 @@
     onClose: () => void;
     onDownload: (entry: Entry) => void;
     onOpenFolder: () => void;
+    onOpenFile: (entry: Entry) => void;
     children: Snippet<[PhotoGalleryView]>;
   } = $props();
 
@@ -81,7 +86,7 @@
 
   const photosById = $derived(new Map(photos.map((photo) => [photo.entry.entryId, photo])));
   const active = $derived(previewEntry ? photosById.get(previewEntry.entryId) : undefined);
-  $effect(() => { busy = pending || searching || (active !== undefined && previewBusy); });
+  $effect(() => { busy = pending || searching || (!!previewEntry && previewBusy); });
   const activeImage = $derived(active && imageExtensions.includes(extension(active.entry.name)) ? active : undefined);
   const terms = $derived(fold(query).match(/[\p{L}\p{N}]+/gu) ?? []);
   const categories = $derived(unique(photos.map((photo) => photo.imageTopic)));
@@ -476,11 +481,17 @@
 {/snippet}
 
 {#snippet mediaPreview()}
-{#if active}
-  <Preview {client} onFaceChange={updateFace} entry={active.entry} load={client.content} bind:busy={previewBusy} photoFullscreen {gifPlayback} {previous} {next} {onClose} {onDownload} {onOpenFolder}>
+{#if previewEntry}
+  <Preview {client} onFaceChange={updateFace} entry={active?.entry ?? previewEntry} load={client.content} bind:busy={previewBusy}
+    photoFullscreen={!infoOnly} {infoOnly} modal={infoOnly && infoModal} path={infoOnly ? active?.path : undefined}
+    gifPlayback={infoOnly ? 'off' : gifPlayback} {previous} {next} {onClose} {onDownload} onOpenFolder={onOpenFile} {onOpenFile}>
     {#snippet extraDetails()}
+      {#if active}
       <section class="photo-details" aria-label="Photo classification">
-        <p title={active.path}>{active.path}</p>
+        {#if !infoOnly}<p title={active.path}>{active.path}</p>{/if}
+        {#if active.captureDate}<p>Captured · {active.captureDate}</p>{/if}
+        {#if active.tags.length}<p>Tags · {active.tags.join(', ')}</p>{/if}
+        {#if active.animalTypes.length}<p>Animals · {active.animalTypes.join(', ')}</p>{/if}
         <div class="photo-actions"><button type="button" onclick={onOpenFolder}>Open containing folder</button></div>
         {#if activeImage?.imageTopic}<p>Category · {activeImage.imageTopic}{activeImage.imageTopicManual ? ' · Manual' : ' · Suggested'}</p>{/if}
         {#if activeImage && editingPeople}
@@ -503,6 +514,7 @@
           </div>
         {/if}
       </section>
+      {/if}
     {/snippet}
   </Preview>
 {/if}

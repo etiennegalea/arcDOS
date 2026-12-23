@@ -80,15 +80,30 @@ async function fixture(page: Page, pending = false) {
   return { reads: () => reads, corrections, complete: () => { scanComplete = true; }, reject: () => { reject = true; } };
 }
 
-for (const source of ['files', 'photos', 'fullscreen'] as const) {
+for (const source of ['files', 'photo info', 'photos', 'fullscreen'] as const) {
   test(`shows face borders only in Faces and opens selected face details from ${source}`, async ({ page }, testInfo) => {
     const state = await fixture(page);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(source === 'fullscreen' ? '/files/group-photo.png' : '/files/');
-    if (source === 'photos') await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Photos', exact: true }).click();
-    if (source !== 'fullscreen') await page.getByRole('button', { name: photo.name, exact: true }).click();
-    const preview = source === 'files' ? page.getByRole('complementary', { name: photo.name }) : page.getByRole('dialog', { name: photo.name });
+    if (source === 'photos' || source === 'photo info') {
+      await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Photos', exact: true }).click();
+    }
+    const info = source === 'files' || source === 'photo info';
+    const tile = page.getByRole('button', { name: photo.name, exact: true });
+    if (info) {
+      await tile.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Info', exact: true }).click();
+    } else if (source === 'photos') {
+      await tile.dblclick();
+    }
+    const preview = info ? page.getByRole('complementary', { name: photo.name }) : page.getByRole('dialog', { name: photo.name });
     await expect(preview).toBeVisible();
+    if (info) {
+      const image = preview.getByRole('img', { name: photo.name, exact: true });
+      await expect(image).toBeVisible();
+      expect((await image.boundingBox())?.height).toBeLessThanOrEqual(160);
+      await expect(preview.getByText('Dimensions', { exact: true })).toBeVisible();
+    }
     await expect(preview.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(preview.locator('.face-box')).toHaveCount(0);
     expect(state.reads()).toBe(0);
@@ -122,11 +137,45 @@ for (const source of ['files', 'photos', 'fullscreen'] as const) {
     await preview.getByRole('tab', { name: 'Details', exact: true }).press('ArrowRight');
     await expect(preview.getByRole('tab', { name: 'Faces', exact: true })).toBeFocused();
     await expect(preview.locator('.face-box')).toHaveCount(2);
-    await preview.getByRole('button', { name: 'Next file', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true');
+    if (info) {
+      await preview.getByRole('button', { name: 'Close info' }).click();
+      await expect(preview).toBeHidden();
+    } else {
+      await preview.getByRole('button', { name: 'Next file', exact: true }).click();
+      await expect(page.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true');
+    }
     await expect(page.locator('.face-box')).toHaveCount(0);
   });
 }
+
+test('uses the available thumbnail for Info on an image above the viewer size limit', async ({ page }) => {
+  await fixture(page);
+  const largePhoto = { ...photo, sizeBytes: 32n * 1024n * 1024n };
+  await page.route('**/arcdos.files.v1.FileService/ListEntries', route =>
+    route.fulfill(wire(ListEntriesResponseSchema, { entries: [largePhoto], totalEntries: 1n })));
+  let contentRequests = 0;
+  await page.route('**/api/files/v1/photo/content', route => {
+    contentRequests += 1;
+    return route.abort();
+  });
+  await page.goto('/files/');
+  const base64 = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 32;
+    canvas.height = 24;
+    return canvas.toDataURL('image/webp').split(',')[1];
+  });
+  await page.route('**/api/files/v1/photo/thumbnail', route => route.fulfill({
+    contentType: 'image/webp', body: Buffer.from(base64, 'base64'),
+    headers: { 'x-arcdos-source-revision': largePhoto.revision }
+  }));
+  await page.getByRole('button', { name: photo.name, exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Info', exact: true }).click();
+  const info = page.getByRole('complementary', { name: photo.name });
+  await expect(info.getByRole('img', { name: photo.name })).toHaveJSProperty('naturalWidth', 32);
+  await expect(info.getByText('Dimensions', { exact: true })).toHaveCount(0);
+  expect(contentRequests).toBe(0);
+});
 
 test('loads automatic recognition results while Faces is open and handles empty results', async ({ page }) => {
   const state = await fixture(page, true);

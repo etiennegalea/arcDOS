@@ -9,7 +9,7 @@
   import PdfPreview from './PdfPreview.svelte';
   import PhotoFaces from './PhotoFaces.svelte';
   import { showsFacesTab } from './face-media';
-  import { isGif, stillGif, type GifPlayback } from './thumbnail-frame';
+  import { cachedThumbnail, isGif, stillGif, type GifPlayback } from './thumbnail-frame';
 
   interface Props {
     entry: Entry;
@@ -18,6 +18,8 @@
     busy?: boolean;
     modal?: boolean;
     photoFullscreen?: boolean;
+    infoOnly?: boolean;
+    path?: string;
     extraDetails?: Snippet;
     imageOverlay?: Snippet;
     onFaceChange?: (face: PhotoFace, renamed: boolean) => void;
@@ -29,16 +31,18 @@
     onClose: () => void;
     onDownload: (entry: Entry) => void;
     onOpenFolder: (entry: Entry) => void;
+    onOpenFile?: (entry: Entry) => void;
   }
 
   type PreviewState =
     | Extract<PreviewContent, { kind: 'text' | 'unavailable' }>
-    | { kind: 'image' | 'audio' | 'video'; url: string }
+    | { kind: 'image' | 'audio' | 'video'; url: string; thumbnail?: boolean }
     | { kind: 'pdf'; blob: Blob }
     | { kind: 'loading' | 'folder' };
 
-  let { entry, client, load, busy = $bindable(false), modal = false, photoFullscreen = false, extraDetails, imageOverlay, onFaceChange,
-    gifPlayback = 'hover', previous, next, editOnOpen = false, onSaveText, onClose, onDownload, onOpenFolder }: Props = $props();
+  let { entry, client, load, busy = $bindable(false), modal = false, photoFullscreen = false, infoOnly = false, path,
+    extraDetails, imageOverlay, onFaceChange, gifPlayback = 'hover', previous, next, editOnOpen = false,
+    onSaveText, onClose, onDownload, onOpenFolder, onOpenFile }: Props = $props();
   let panel = $state<HTMLElement>();
   let dialog = $state<HTMLDialogElement>();
   let photoDetailsOpen = $state(false);
@@ -69,11 +73,11 @@
   let saving = $state(false);
   let saveError = $state('');
   let saveRequest: AbortController | undefined;
-  const gif = $derived(isGif(entry.name));
   const animateGif = $derived(gifOverride ?? (gifPlayback === 'always' || (gifPlayback === 'hover' && gifHover)));
   const dirty = $derived(editing && draft !== initialDraft);
   let imageWidth = $state(0);
   let imageHeight = $state(0);
+  let imageDimensions = $state('');
   let mediaFallback: (() => void) | undefined;
   const titleId = $props.id();
   const detailsId = `${titleId}-details`;
@@ -306,7 +310,7 @@
 
   onMount(() => {
     function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], :popover-open')) return;
       event.preventDefault();
       event.stopPropagation();
       close();
@@ -319,6 +323,8 @@
 
   $effect(() => {
     const selected = entry;
+    const metadataOnly = infoOnly;
+    const activeClient = client;
     const startEditing = editOnOpen && !!onSaveText;
     untrack(() => {
       if (!isModal && document.activeElement instanceof HTMLElement && !panel?.contains(document.activeElement)) {
@@ -336,6 +342,7 @@
     editing = false;
     preview = { kind: 'loading' };
     decodeError = false;
+    imageDimensions = '';
 
     async function boundedPreview() {
       try {
@@ -374,6 +381,23 @@
         return;
       }
       const media = previewMedia(selected.name);
+      if (metadataOnly) {
+        if (media?.kind !== 'image') {
+          preview = { kind: 'unavailable', message: '' };
+          return;
+        }
+        if (activeClient && selected.sizeBytes > BigInt(media.limit)) {
+          const thumbnail = await cachedThumbnail(selected, activeClient, controller.signal).catch(() => null);
+          if (controller.signal.aborted) return;
+          if (thumbnail) {
+            objectUrl = URL.createObjectURL(thumbnail.blob);
+            preview = { kind: 'image', url: objectUrl, thumbnail: true };
+          } else {
+            preview = { kind: 'unavailable', message: '' };
+          }
+          return;
+        }
+      }
       if (selected.kind === EntryKind.FILE && !selected.trashed && (media?.kind === 'audio' || media?.kind === 'video')) {
         const url = await openMediaStream(selected.entryId, media.type, getContent, stream.signal)
           .catch(() => null);
@@ -409,18 +433,22 @@
     else decodeError = true;
   }
 
+  function recordImageDimensions(event: Event) {
+    const image = event.currentTarget;
+    if (image instanceof HTMLImageElement) imageDimensions = `${image.naturalWidth} × ${image.naturalHeight}`;
+  }
 </script>
 
 <svelte:window bind:innerWidth={windowWidth} />
 
 {#snippet closeButton()}
-  <button type="button" class="close" aria-label="Close preview" onclick={close}><Icon name="close" size={20} /></button>
+  <button type="button" class="close" aria-label={infoOnly ? 'Close info' : 'Close preview'} onclick={close}><Icon name="close" size={20} /></button>
 {/snippet}
 
 {#snippet header()}
   <header>
     <div class="preview-title">
-      <p>Details</p>
+      <p>{infoOnly ? 'Info' : 'Details'}</p>
       <h2 id={titleId}>{entry.name}</h2>
     </div>
     <div class="header-actions">
@@ -438,6 +466,15 @@
     <div><dt>Type</dt><dd>{typeLabel}</dd></div>
     <div><dt>Size</dt><dd title={entry.kind === EntryKind.FILE ? `${entry.sizeBytes.toLocaleString()} bytes` : undefined}>{sizeLabel()}</dd></div>
     <div><dt>Modified</dt><dd>{modifiedLabel()}</dd></div>
+    {#if infoOnly}
+      {#if path}<div><dt>Location</dt><dd>{path}</dd></div>{/if}
+      {#if imageDimensions}<div><dt>Dimensions</dt><dd>{imageDimensions}</dd></div>{/if}
+      <div><dt>Visibility</dt><dd>{entry.trashed ? 'In rubbish bin' : entry.hidden ? 'Vaulted' : 'Open'}</dd></div>
+      <div><dt>Indexing</dt><dd>{entry.indexingDisabledByParent ? 'Paused by parent folder' : entry.indexingDisabled ? 'Paused' : 'Enabled'}</dd></div>
+      {#if entry.kind === EntryKind.DIRECTORY || supportsFaces}
+        <div><dt>Face matching</dt><dd>{entry.faceMatchingDisabledByParent ? 'Paused by parent folder' : entry.faceMatchingDisabled ? 'Paused' : 'Enabled'}</dd></div>
+      {/if}
+    {/if}
   </dl>
 {/snippet}
 
@@ -500,11 +537,13 @@
         <pre aria-label="File contents"><code>{preview.text || 'Empty file'}</code></pre>
       {/if}
     {:else if preview.kind === 'image'}
+      {@const gif = isGif(entry.name) && !preview.thumbnail}
       {@const imageUrl = gif && !animateGif ? stillUrl : preview.url}
       {#if imageUrl}
         {#if imageOverlay || supportsFaces}
           <div class="annotated-photo">
             <img src={imageUrl} alt={entry.name} bind:clientWidth={imageWidth} bind:clientHeight={imageHeight}
+              onload={infoOnly && !preview.thumbnail ? recordImageDimensions : undefined}
               onpointerenter={(event) => { if (event.pointerType !== 'touch') gifHover = true; }}
               onpointerleave={() => { gifHover = false; }}
               onerror={() => { decodeError = true; }} />
@@ -526,6 +565,7 @@
           </div>
         {:else}
           <img src={imageUrl} alt={entry.name}
+            onload={infoOnly && !preview.thumbnail ? recordImageDimensions : undefined}
             onpointerenter={(event) => { if (event.pointerType !== 'touch') gifHover = true; }}
             onpointerleave={() => { gifHover = false; }}
             onerror={() => { decodeError = true; }} />
@@ -552,6 +592,9 @@
     {#if entry.kind === EntryKind.DIRECTORY}
       <button type="button" class="download" disabled={entry.trashed} onclick={() => onOpenFolder(entry)}>Open folder</button>
     {:else}
+      {#if infoOnly && onOpenFile}
+        <button type="button" class="open-file" disabled={entry.trashed} onclick={() => onOpenFile?.(entry)}>Open file</button>
+      {/if}
       <button type="button" class="download" disabled={entry.trashed} onclick={() => onDownload(entry)}>Download</button>
     {/if}
   </footer>
@@ -571,6 +614,20 @@
 {#snippet contents()}
   {@render header()}
   {@render detailTabs()}
+  {#if infoOnly}
+    <div class="info-content">
+      {#if preview.kind === 'image' && !decodeError}<div class="info-image">{@render mediaContent()}</div>{/if}
+      {#if detailsTab === 'details'}
+        <div id={`${detailsId}-details-panel`} role={supportsFaces ? 'tabpanel' : undefined}
+          aria-labelledby={supportsFaces ? `${detailsId}-details-tab` : undefined}>
+          {@render fileDetails()}
+          {@render extraDetails?.()}
+        </div>
+      {:else if facesVisible}
+        {@render facesDetails()}
+      {/if}
+    </div>
+  {:else}
   {#if detailsTab === 'details'}
     <div id={`${detailsId}-details-panel`} role={supportsFaces ? 'tabpanel' : undefined}
       aria-labelledby={supportsFaces ? `${detailsId}-details-tab` : undefined}>
@@ -581,11 +638,12 @@
   {@render navigationButtons()}
   {@render mediaContent()}
   {#if facesVisible}{@render facesDetails()}{/if}
+  {/if}
   {@render footer()}
 {/snippet}
 
 {#if isModal}
-  <dialog class="preview preview-modal" class:photo-fullscreen={photoFullscreen}
+  <dialog class="preview preview-modal" class:photo-fullscreen={photoFullscreen} class:info-panel={infoOnly}
     class:photo-details-open={photoDetailsOpen} bind:this={dialog} aria-labelledby={titleId}
     onkeydown={keyboard}
     onclick={revealNavigation} onpointerdown={startSwipe} onpointerup={finishSwipe}
@@ -619,12 +677,20 @@
   </dialog>
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Arrow keys navigate between files in this preview.) -->
-  <aside class="preview preview-drawer" bind:this={panel} aria-labelledby={titleId} onkeydown={keyboard}>
+  <aside class="preview preview-drawer" class:info-panel={infoOnly} bind:this={panel} aria-labelledby={titleId} onkeydown={keyboard}>
     {@render contents()}
   </aside>
 {/if}
 
 <style>
+  .info-content { flex: 1; min-height: 0; overflow: auto; }
+  .info-image { padding: .8rem 1rem 0; }
+  .info-image .content { justify-items: center; border-radius: .45rem; }
+  .info-image .content img { display: block; max-height: 10rem; object-fit: contain; }
+  .info-image .annotated-photo { min-height: 0; }
+  .info-panel .faces-details { max-height: none; }
+  .preview-modal.info-panel { max-width: 27rem; height: auto; max-height: calc(100dvh - 2rem); }
+  .open-file { padding-inline: .7rem; border-color: var(--drive-border); }
   .detail-tabs { display: flex; flex: none; gap: .5rem; padding: .35rem 1rem 0; border-bottom: 1px solid var(--drive-border); }
   .detail-tabs button { flex: 1; border-radius: 0; border-bottom: 2px solid transparent; }
   .detail-tabs button[aria-selected="true"] { color: var(--drive-accent); border-bottom-color: var(--drive-accent); font-weight: 650; }

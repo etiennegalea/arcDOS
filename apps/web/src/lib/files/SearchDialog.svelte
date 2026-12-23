@@ -337,7 +337,7 @@
             {#each hits as hit (hit.entry?.entryId)}
               {#if hit.entry}
                 {@const entry = hit.entry}
-                {@const singleClick = openWithOneClick ?? (entry.kind !== EntryKind.DIRECTORY)}
+                {@const singleClick = openWithOneClick ?? false}
                 <li oncontextmenu={(event) => contextMenu(entry, event)}>
                   <div class="hit">
                     <button class="hit-open" type="button" aria-haspopup="menu"

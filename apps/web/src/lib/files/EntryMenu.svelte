@@ -1,7 +1,7 @@
 <script module lang="ts">
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
 
-  export type EntryAction = 'preview' | 'favorite' | 'rename' | 'trash' | 'hide' | 'unhide' | 'indexing' | 'face-matching';
+  export type EntryAction = 'info' | 'favorite' | 'rename' | 'trash' | 'hide' | 'unhide' | 'indexing' | 'face-matching';
   type MenuAnchor = {
     anchor: HTMLElement;
     point?: { x: number; y: number };
@@ -14,19 +14,23 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
 
-  let { target, allowChanges, allowVisibilityChanges = false, directoryToHide, directoryToConfigure, favorite, onAction, onCreate, onDismiss }: {
+  let { target, allowChanges, allowVisibilityChanges = false, visibilitySelection, directoryToHide, directoryToConfigure, favorite, onAction, onCreate, onDismiss }: {
     target: EntryMenuTarget | CanvasMenuTarget;
     allowChanges: boolean;
     allowVisibilityChanges?: boolean;
+    visibilitySelection?: readonly Entry[];
     directoryToHide?: Entry;
     directoryToConfigure?: Entry;
     favorite?: boolean;
-    onAction: (action: EntryAction, entry: Entry) => void;
+    onAction: (action: EntryAction, entry: Entry, items?: Entry[]) => void;
     onCreate?: (kind: 'create-folder' | 'create-file') => void;
     onDismiss: () => void;
   } = $props();
 
   let menu: HTMLDivElement;
+  const visibilityEntries = $derived(visibilitySelection ?? (target.entry ? [target.entry] : []));
+  const openEntries = $derived(visibilityEntries.filter((entry) => !entry.hidden && !entry.trashed));
+  const hiddenEntries = $derived(visibilityEntries.filter((entry) => entry.hidden && !entry.trashed));
 
   onMount(() => {
     target.anchor.focus({ preventScroll: true });
@@ -38,9 +42,9 @@
     menu.querySelector('button')?.focus({ preventScroll: true });
   });
 
-  function choose(action: EntryAction, entry = target.entry) {
+  function choose(action: EntryAction, entry = target.entry, items?: Entry[]) {
     menu.hidePopover();
-    if (entry) onAction(action, entry);
+    if (entry) onAction(action, entry, items);
   }
 
   function create(kind: 'create-folder' | 'create-file') {
@@ -90,7 +94,7 @@
   aria-label={target.entry ? `Actions for ${target.entry.name}` : 'Folder actions'}
   onkeydown={navigate} ontoggle={(event) => { if (event.newState === 'closed') onDismiss(); }}>
   {#if target.entry}
-    <button type="button" role="menuitem" tabindex="-1" onclick={() => choose('preview')}><Icon name="eye" size={16} /> Preview</button>
+    <button type="button" role="menuitem" tabindex="-1" onclick={() => choose('info')}><Icon name="info" size={16} /> Info</button>
     {#if favorite !== undefined && !target.entry.trashed}
       <button type="button" role="menuitem" tabindex="-1" onclick={() => choose('favorite')}>
         <Icon name="star" size={16} filled={favorite} />{favorite ? 'Remove from favorites' : 'Add to favorites'}
@@ -99,10 +103,15 @@
     <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges || target.entry.trashed}
       onclick={() => choose('rename')}><Icon name="rename" size={16} /> Rename</button>
     {#if allowVisibilityChanges && !target.entry.trashed}
-      <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
-        onclick={() => choose(target.entry?.hidden ? 'unhide' : 'hide')}>
-        <Icon name={target.entry.hidden ? 'unlock' : 'lock'} size={16} />{target.entry.hidden ? 'Unhide' : 'Hide'}
-      </button>
+      {#each [{ label: 'Hide', action: 'hide', icon: 'lock', items: openEntries },
+        { label: 'Unhide', action: 'unhide', icon: 'unlock', items: hiddenEntries }] as { label, action, icon, items } (action)}
+        {#if items.length}
+          <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
+            onclick={() => choose(action as EntryAction, target.entry, items)}>
+            <Icon name={icon} size={16} />{label}{visibilityEntries.length > 1 ? ` ${items.length} ${items.length === 1 ? 'item' : 'items'}` : ''}
+          </button>
+        {/if}
+      {/each}
     {/if}
     {#if !target.entry.trashed}{@render processingOptions(target.entry)}{/if}
     <button type="button" role="menuitem" tabindex="-1" class="delete" disabled={!allowChanges || target.entry.trashed}

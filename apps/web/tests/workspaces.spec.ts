@@ -205,8 +205,9 @@ test('reveals hidden files in the same drive and clears previews and favorites w
   await expect(vault).not.toHaveCSS('background-image', lockedGradient);
   await expect(page.getByRole('progressbar', { name: /disk usage$/ })).toHaveCount(2);
   await expect(page).toHaveURL(originalUrl);
-  await note.click();
-  await expect(page.getByText(privateText, { exact: true })).toBeVisible();
+  await note.dblclick();
+  await expect(page.getByLabel('Edit file contents')).toHaveValue(privateText);
+  await page.getByRole('button', { name: 'Close preview', exact: true }).click();
   await page.getByRole('button', { name: 'Favorite vault-note.txt', exact: true }).click();
   const storage = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
   expect(storage).not.toContain(password);
@@ -249,17 +250,24 @@ test('resumes an open hidden file after reload without another password', async 
   expect(state.lockRequests()).toBe(0);
 });
 
-test('hides and unhides both files and folders from drive actions', async ({ page }) => {
+test('hides and unhides a mixed selection of files and folders from its context menu', async ({ page }) => {
   await fixture(page);
   await page.goto('/files/');
   await unlock(page);
   const reportFolder = page.getByRole('button', { name: 'Reports', exact: true });
-  await reportFolder.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
-  await expect(reportFolder).toHaveAccessibleDescription('Hidden');
   const publicNote = page.getByRole('button', { name: 'public-note.txt', exact: true });
+  const vaultNote = page.getByRole('button', { name: 'vault-note.txt', exact: true });
+  await reportFolder.click();
+  await publicNote.click({ modifiers: ['ControlOrMeta'] });
+  await vaultNote.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Unhide', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Hide', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await vaultNote.click({ modifiers: ['ControlOrMeta'] });
   await publicNote.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Unhide 1 item', exact: true })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Hide 2 items', exact: true }).click();
+  await expect(reportFolder).toHaveAccessibleDescription('Hidden');
   await expect(publicNote).toHaveAccessibleDescription('Hidden');
 
   await vaultButton(page).click();
@@ -274,11 +282,12 @@ test('hides and unhides both files and folders from drive actions', async ({ pag
   await expect(childNote).toHaveCount(0);
   await unlock(page);
   await reportFolder.click();
-  await page.getByRole('button', { name: 'Unhide', exact: true }).click();
+  await publicNote.click({ modifiers: ['ControlOrMeta'] });
+  await reportFolder.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Unhide 2 items', exact: true }).click();
   await expect(reportFolder).not.toHaveAccessibleDescription('Hidden');
-  await publicNote.click();
-  await page.getByRole('button', { name: 'Unhide', exact: true }).click();
   await expect(publicNote).not.toHaveAccessibleDescription('Hidden');
+  await expect(vaultNote).toHaveAccessibleDescription('Hidden');
   await vaultButton(page).click();
   await expect(reportFolder).toBeVisible();
   await expect(publicNote).toBeVisible();
@@ -388,9 +397,9 @@ test('clears private previews when the server revokes the vault session', async 
   await page.goto('/files/');
   await unlock(page);
   const note = page.getByRole('button', { name: 'vault-note.txt', exact: true });
-  const preview = page.getByText(privateText, { exact: true });
-  await note.click();
-  await expect(preview).toBeVisible();
+  const preview = page.getByLabel('Edit file contents');
+  await note.dblclick();
+  await expect(preview).toHaveValue(privateText);
   state.revoke();
   await page.clock.fastForward(31_000);
   await expect(vaultButton(page)).toHaveAttribute('aria-pressed', 'false');
@@ -417,14 +426,14 @@ test('revokes the vault at Cloudflare sign-out and locks a subsequent sign-in', 
   const otherTab = await context.newPage();
   await otherTab.goto('/files/');
   await expect(vaultButton(otherTab)).toHaveAttribute('aria-pressed', 'true');
-  await otherTab.getByRole('button', { name: 'vault-note.txt', exact: true }).click();
-  await expect(otherTab.getByText(privateText, { exact: true })).toBeVisible();
+  await otherTab.getByRole('button', { name: 'vault-note.txt', exact: true }).dblclick();
+  await expect(otherTab.getByLabel('Edit file contents')).toHaveValue(privateText);
 
   await page.getByRole('button', { name: 'Sign out', exact: true }).filter({ visible: true }).click();
   await expect(page).toHaveTitle('Signed out of Access');
   await otherTab.bringToFront();
   await expect(otherTab.getByRole('button', { name: 'Sign in with Cloudflare Access' })).toBeVisible();
-  await expect(otherTab.getByText(privateText, { exact: true })).toHaveCount(0);
+  await expect(otherTab.getByLabel('Edit file contents')).toHaveCount(0);
   expect(state.lockRequests()).toBe(1);
   expect(await context.cookies()).not.toContainEqual(expect.objectContaining({ name: vaultCookieName }));
 
@@ -451,16 +460,27 @@ test('links the workspace health indicator to the status page and updates after 
   await expect(page.getByRole('heading', { name: 'Server status' })).toBeVisible();
 });
 
-test('resizes the preview by pointer and keyboard and remembers the width', async ({ page }) => {
+test('resizes Info by pointer and keyboard and remembers the width', async ({ page }) => {
   await fixture(page);
-  await page.route('**/api/files/v1/public-file-id/content', (route) => route.fulfill({ contentType: 'text/plain', body: 'abc' }));
+  let contentRequests = 0;
+  await page.route('**/api/files/v1/public-file-id/content', (route) => {
+    contentRequests += 1;
+    return route.fulfill({ contentType: 'text/plain', body: 'abc' });
+  });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/files/');
   const note = page.getByRole('button', { name: 'public-note.txt', exact: true });
   const preview = page.getByRole('complementary', { name: 'public-note.txt' });
-  const handle = page.getByRole('separator', { name: 'Resize preview' });
+  const handle = page.getByRole('separator', { name: 'Resize info panel' });
   await expect(handle).toBeHidden();
   await note.click();
+  await expect(note).toHaveAttribute('aria-pressed', 'true');
+  await expect(preview).toHaveCount(0);
+  const openInfo = async () => {
+    await note.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Info', exact: true }).click();
+  };
+  await openInfo();
   await expect(handle).toHaveAttribute('aria-valuenow', '368');
   const bounds = await handle.boundingBox();
   if (!bounds) throw new Error('Expected preview resize bounds.');
@@ -478,7 +498,7 @@ test('resizes the preview by pointer and keyboard and remembers the width', asyn
   await handle.press('ArrowRight');
   await expect(handle).toHaveAttribute('aria-valuenow', '624');
   await page.reload();
-  await note.click();
+  await openInfo();
   await expect(handle).toHaveAttribute('aria-valuenow', '624');
   await page.setViewportSize({ width: 920, height: 800 });
   await expect(handle).toHaveAttribute('aria-valuenow', '468');
@@ -486,7 +506,8 @@ test('resizes the preview by pointer and keyboard and remembers the width', asyn
   await expect(handle).toBeHidden();
   const mobilePreview = page.getByRole('dialog', { name: 'public-note.txt' });
   await expect(mobilePreview).toBeVisible();
-  await expect(mobilePreview.getByLabel('File contents')).toHaveText('abc');
+  await expect(mobilePreview.getByText('Modified', { exact: true })).toBeVisible();
+  expect(contentRequests).toBe(0);
 });
 
 test('filters Photos by vault visibility and navigates the filtered files', async ({ page }) => {
@@ -526,7 +547,7 @@ test('filters Photos by vault visibility and navigates the filtered files', asyn
   await expect(vaultedPhoto).toHaveCount(0);
   await visibility.selectOption('all');
   await closeFilters.click();
-  await openPhoto.click();
+  await openPhoto.dblclick();
   const preview = page.getByRole('dialog', { name: 'open-photo.png' });
   await preview.getByRole('button', { name: 'Next file' }).click();
   await expect(page.getByRole('dialog', { name: 'vault-photo.png' })).toBeVisible();

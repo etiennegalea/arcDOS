@@ -22,7 +22,6 @@
     onOpen: (entry: Entry) => void;
     openWithOneClick?: boolean;
     selectionMode?: boolean;
-    onInspect?: (entry: Entry) => void;
     onSelectionChange?: (ids: ReadonlySet<string>, anchor?: string) => void;
     onContext?: (target: EntryMenuTarget) => void;
     onCanvasContext?: (target: CanvasMenuTarget) => void;
@@ -48,7 +47,7 @@
     entries, view, selected, favorites, onOpen, onSelect, onFavorite,
     onMoveDrop, onUploadDrop, onLoadMore, hasMore, loadingMore, resetKey,
     readOnly = false, loadThumbnail, loadContent, gifPlayback = 'off', videoHoverPreview = false, openWithOneClick = false,
-    onInspect = onOpen, onSelectionChange, onContext, onCanvasContext,
+    onSelectionChange, onContext, onCanvasContext,
     listLabel = 'Files and folders', photoDays, canSelectDays = false, selectionMode = false
   }: Props = $props();
 
@@ -209,7 +208,6 @@
       if (openWithOneClick && event.detail > 1) return;
       onSelectionChange?.(new Set([entry.entryId]), entry.entryId);
       if (openWithOneClick) onOpen(entry);
-      else if (!grouped && entry.kind !== EntryKind.DIRECTORY) onInspect(entry);
     }
   }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { FaceWorkerStatus, type GetIndexingStatusResponse } from '../gen/arcdos/search/v1/search_pb';
   import { rpcOptions, type FileClient } from './client';
+  import Icon from './Icon.svelte';
 
   const activePollMs = 2_000;
   const idlePollMs = 30_000;
@@ -10,6 +11,12 @@
   } = $props();
   let snapshot = $state.raw<GetIndexingStatusResponse | null>(null);
   let unavailable = $state(false);
+  let trigger: HTMLButtonElement;
+  let details: HTMLElement;
+  let expanded = $state(false);
+  let pinned = false;
+  let hoverTimer: ReturnType<typeof setTimeout>;
+  const detailsId = $props.id();
 
   const display = $derived.by(() => {
     if (unavailable) return { text: 'Indexing status unavailable', active: false, value: undefined };
@@ -60,6 +67,39 @@
   });
   const pollingActive = $derived(display.active || faceActive);
   const nativeText = $derived(faces && display.text === 'Index up to date' ? 'Content index up to date' : display.text);
+  const faceWarning = $derived(!!faces && (faces.failedFiles > 0n || faces.workerStatus === FaceWorkerStatus.UNAVAILABLE
+    || faces.workerStatus === FaceWorkerStatus.MODELS_UNAVAILABLE));
+
+  function showDetails() {
+    clearTimeout(hoverTimer);
+    if (!details.matches(':popover-open')) details.showPopover();
+    positionDetails();
+  }
+
+  function positionDetails() {
+    if (!details?.matches(':popover-open')) return;
+    const anchor = trigger.getBoundingClientRect();
+    details.style.left = `${Math.max(8, Math.min(anchor.left, document.documentElement.clientWidth - details.offsetWidth - 8))}px`;
+    details.style.bottom = `${Math.max(8, window.innerHeight - anchor.top + 6)}px`;
+  }
+
+  function hideOnLeave(event: PointerEvent) {
+    if (event.pointerType !== 'mouse' || pinned) return;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => details.hidePopover(), 160);
+  }
+
+  function toggleDetails() {
+    if (pinned) {
+      pinned = false;
+      details.hidePopover();
+    } else {
+      pinned = true;
+      showDetails();
+    }
+  }
+
+  $effect(() => () => clearTimeout(hoverTimer));
 
   $effect(() => { busy = snapshot !== null && pollingActive; });
 
@@ -117,8 +157,26 @@
   });
 </script>
 
-<div class="indexing-status" role="status" aria-live="polite" aria-atomic="true">
-  <span class="native-status" title={nativeText}>{nativeText}</span>
+<svelte:window onresize={positionDetails} />
+
+<button type="button" class="indexing-status" aria-label="Indexing status" aria-describedby={`${detailsId}-summary`}
+  aria-controls={detailsId} aria-expanded={expanded} bind:this={trigger} onclick={toggleDetails}
+  onpointerenter={(event) => { if (event.pointerType === 'mouse') showDetails(); }} onpointerleave={hideOnLeave}>
+  <span class="status-icon" class:working={display.active} class:warning={unavailable}>
+    <Icon name={unavailable ? 'info' : display.active ? 'refresh' : 'check'} size={16} />
+  </span>
+  {#if faces}
+    <span class="status-icon face-icon" class:working={faces.active} class:warning={faceWarning}
+      class:muted={faces.workerStatus === FaceWorkerStatus.NOT_CONFIGURED}>
+      <Icon name={faces.active ? 'face-scan' : 'person'} size={17} />
+    </span>
+  {/if}
+</button>
+<span class="drive-sr-only" id={`${detailsId}-summary`}>{nativeText}{faces ? `. Face worker: ${faceWorker}` : ''}</span>
+<section class="indexing-details" id={detailsId} aria-label="Indexing details" popover="auto" bind:this={details}
+  onpointerenter={() => clearTimeout(hoverTimer)} onpointerleave={hideOnLeave}
+  ontoggle={(event) => { expanded = event.newState === 'open'; if (!expanded) pinned = false; }}>
+  <span>{nativeText}</span>
   {#if display.active}
     {#if display.value !== undefined}
       <progress aria-label="Indexing progress" max="100" value={display.value}></progress>
@@ -147,11 +205,20 @@
       <span>Checking face counts…</span>
     {/if}
   {/if}
-</div>
+</section>
 
 <style>
-  .indexing-status { display: grid; gap: 0.18rem; width: 17rem; max-width: 100%; min-width: 0; }
-  .native-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .indexing-status { display: inline-flex; flex: none; align-items: center; gap: .35rem; padding: .2rem .32rem; border: 0; border-radius: .35rem; background: transparent; color: var(--drive-text); cursor: pointer; }
+  .indexing-status:hover, .indexing-status[aria-expanded="true"] { background: var(--drive-hover); }
+  .status-icon { display: grid; place-items: center; }
+  .status-icon.working { color: var(--drive-accent); }
+  .status-icon.warning { color: var(--drive-error); }
+  .status-icon.muted { color: var(--drive-muted); }
+  .indexing-details { position: fixed; inset: auto; margin: 0; padding: .65rem .8rem; box-sizing: border-box;
+    width: max-content; max-width: min(23rem, calc(100vw - 1rem)); border: 1px solid var(--drive-border);
+    border-radius: .55rem; background: var(--drive-panel); color: var(--drive-text);
+    font-size: .78rem; box-shadow: 0 .45rem 1.4rem var(--drive-shadow); }
+  .indexing-details:popover-open { display: grid; gap: .32rem; }
   .face-worker { overflow-wrap: anywhere; }
   .face-exclusions { line-height: 1.35; }
   .face-counts { display: flex; flex-wrap: wrap; column-gap: 0.6rem; row-gap: 0.15rem; font-variant-numeric: tabular-nums; }

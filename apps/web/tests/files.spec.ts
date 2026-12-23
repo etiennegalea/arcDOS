@@ -40,7 +40,7 @@ async function openFolder(page: Page, name: string) {
 test.describe('file manager against synthetic storage', () => {
   test.skip(!token && !withoutAuth, 'Set ARCDOS_E2E_DEV_TOKEN or ARCDOS_E2E_AUTH_DISABLED=true for synthetic file API tests.');
 
-  test('uploads, previews, downloads, copies, renames, trashes and restores files', async ({ page }) => {
+  test('uploads, shows file info, downloads, copies, renames, trashes and restores files', async ({ page }) => {
     test.setTimeout(60_000);
     await connect(page, true);
     const folder = newName();
@@ -65,14 +65,16 @@ test.describe('file manager against synthetic storage', () => {
     ]);
     await expect(page.getByRole('button', { name: 'second.txt', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'hello.txt', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'hello.txt', exact: true }).click();
+    await page.getByRole('button', { name: 'hello.txt', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Info', exact: true }).click();
     const preview = page.getByRole('complementary', { name: 'hello.txt' });
-    await expect(preview.getByLabel('File contents')).toHaveText('ArcDOS browser fixture');
+    await expect(preview.getByText('Size', { exact: true })).toBeVisible();
+    await expect(preview.getByLabel('File contents')).toHaveCount(0);
     const downloadEvent = page.waitForEvent('download');
     await preview.getByRole('button', { name: 'Download', exact: true }).click();
     const download = await downloadEvent;
     expect(download.suggestedFilename()).toBe('hello.txt');
-    await preview.getByRole('button', { name: 'Close preview' }).click();
+    await preview.getByRole('button', { name: 'Close info' }).click();
 
     const workspace = page.getByRole('navigation', { name: 'Workspace', exact: true });
     await page.getByRole('button', { name: 'Favorite hello.txt', exact: true }).click();
@@ -159,7 +161,6 @@ test.describe('file manager against synthetic storage', () => {
       await page.getByLabel('Development token').fill(token);
       await page.getByRole('button', { name: 'Connect', exact: true }).click();
     }
-    const preview = page.getByRole('complementary', { name });
     await expect(openedFile.getByLabel('Edit file contents')).toHaveValue('original fixture');
     await openedFile.getByRole('button', { name: 'Close preview' }).click();
     await expect(openedFile).toBeHidden();
@@ -169,9 +170,9 @@ test.describe('file manager against synthetic storage', () => {
     await upload('declined fixture');
     await cancel;
     await expect(page.getByRole('button', { name: 'Transfers, 0 of 1 complete' })).toHaveText('0/1');
-    await item.click();
-    await expect(preview.getByLabel('File contents')).toHaveText('original fixture');
-    await preview.getByRole('button', { name: 'Close preview' }).click();
+    await item.dblclick();
+    await expect(openedFile.getByLabel('Edit file contents')).toHaveValue('original fixture');
+    await openedFile.getByRole('button', { name: 'Close preview' }).click();
 
     const confirm = page.waitForEvent('dialog').then(async (dialog) => {
       expect(dialog.message()).toContain(`Nested/${name}`);
@@ -186,7 +187,7 @@ test.describe('file manager against synthetic storage', () => {
     await expect(item).toBeVisible();
   });
 
-  test('selects folders on click and offers preview, rename, and delete in the context menu', async ({ page }) => {
+  test('selects folders on click and offers info, rename, and delete in the context menu', async ({ page }) => {
     await connect(page);
     const name = newName();
     await createFolder(page, name);
@@ -198,14 +199,14 @@ test.describe('file manager against synthetic storage', () => {
     await expect(preview).toHaveCount(0);
 
     await folder.press('Shift+F10');
-    await expect(actions.getByRole('menuitem', { name: 'Preview' })).toBeFocused();
+    await expect(actions.getByRole('menuitem', { name: 'Info' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(actions).toBeHidden();
     await expect(folder).toBeFocused();
     await folder.click({ button: 'right' });
-    await actions.getByRole('menuitem', { name: 'Preview' }).click();
+    await actions.getByRole('menuitem', { name: 'Info' }).click();
     await expect(preview).toBeVisible();
-    await preview.getByRole('button', { name: 'Close preview' }).click();
+    await preview.getByRole('button', { name: 'Close info' }).click();
 
     await folder.dblclick();
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
@@ -272,9 +273,9 @@ test.describe('file manager against synthetic storage', () => {
     await closeSettings();
     await note.click();
     const preview = page.getByRole('complementary', { name: 'note.txt', exact: true });
-    await expect(preview.getByLabel('File contents')).toHaveText('Click preference test');
+    await expect(note).toHaveAttribute('aria-pressed', 'true');
+    await expect(preview).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`${path}$`));
-    await preview.getByRole('button', { name: 'Close preview', exact: true }).click();
     await note.dblclick();
     await expect(viewer.getByLabel('Edit file contents')).toHaveValue('Click preference test');
   });

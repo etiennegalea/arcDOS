@@ -174,7 +174,7 @@ test('browses photos across folders, combines filters, and corrects people label
   await setPhotoFilter(page, 'Category', 'topic:cycling');
   await setPhotoFilter(page, 'People and pets', 'maya');
   await expect(footer.getByText('1 photo', { exact: true })).toBeVisible();
-  await gallery.getByRole('button', { name: 'first.jpg', exact: true }).click();
+  await gallery.getByRole('button', { name: 'first.jpg', exact: true }).dblclick();
   const preview = page.getByRole('dialog', { name: 'first.jpg' });
   await preview.getByRole('button', { name: 'Edit people and pets' }).click();
   await preview.getByRole('textbox', { name: 'People and pets' }).fill('Luna');
@@ -624,7 +624,7 @@ test.describe('Photos capture days', () => {
     await page.goto('/files/?view=photos');
     const fallbackDay = page.getByRole('checkbox', { name: 'Select day July 12, 2026', exact: true });
     await fallbackDay.check();
-    await expect(page.getByText('Indexing 0 of 1 items', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Indexing status' })).toHaveAccessibleDescription('Indexing 0 of 1 items');
     indexed = true;
     await page.clock.runFor(2500);
     await expect(page.getByRole('checkbox', { name: 'Select day June 7, 2024', exact: true })).toBeChecked();
@@ -670,7 +670,7 @@ test('filters automatic face groups and keeps a corrected face out of its origin
   const filter = page.getByRole('combobox', { name: 'Face group' });
   await setPhotoFilter(page, 'Face group', 'group-a');
   await expect(page.locator('.drive-footer').getByText('2 photos', { exact: true })).toBeVisible();
-  await gallery.getByRole('button', { name: 'first.jpg', exact: true }).click();
+  await gallery.getByRole('button', { name: 'first.jpg', exact: true }).dblclick();
   const preview = page.getByRole('dialog', { name: 'first.jpg' });
   await preview.getByRole('tab', { name: 'Faces', exact: true }).click();
   await preview.getByRole('button', { name: 'Face 1, ungrouped', exact: true }).click();
@@ -733,7 +733,7 @@ test('manages media with the shared file controls in Photos', async ({ page, bas
   await expect(video.locator('img')).toHaveJSProperty('naturalWidth', 32);
   await page.getByRole('button', { name: 'List view', exact: true }).click();
   await expect(page.getByRole('button', { name: 'List view', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await video.click();
+  await video.dblclick();
   const viewer = page.getByRole('dialog', { name: 'clip.webm' });
   await expect(viewer.locator('video')).toBeVisible();
   await expect(viewer.getByRole('complementary', { name: 'Details' })).toBeVisible();
@@ -1271,7 +1271,7 @@ test('keeps search matches scrollable and opens results on mobile', async ({ pag
   await expect(typeFilters).toBeHidden();
   await query.fill('report');
   await expect(matches.getByRole('listitem')).toHaveCount(1);
-  await matches.getByRole('button', { name: file.name, exact: true }).click();
+  await matches.getByRole('button', { name: file.name, exact: true }).dblclick();
   await expect(page).toHaveURL(fileUrl);
   await expect(page.getByRole('dialog', { name: file.name })).toBeVisible();
 });
@@ -1312,16 +1312,24 @@ test.describe('mobile file preview', () => {
   test('shows content on tap, toggles details, and swipes between files while arrows are hidden', async ({ page, baseURL }) => {
     if (!baseURL) throw new Error('The Playwright base URL is required.');
     await mockWorkspace(page, baseURL);
+    await page.addInitScript(() => localStorage.setItem('arcdos.open-with-one-click', 'true'));
+    const note = { ...file, name: 'report.md' };
     const photo = { ...file, entryId: 'swipe-photo', name: 'still.png' };
+    await page.route('**/arcdos.files.v1.FileService/GetEntry', (route) => {
+      const request = fromBinary(GetEntryRequestSchema, route.request().postDataBuffer()!);
+      const entry = [note, photo].find((item) => item.entryId === request.entryId
+        || request.path.join('/') === `${folder.name}/${item.name}`);
+      return entry ? route.fulfill(wire(GetEntryResponseSchema, { entry })) : route.fallback();
+    });
     const image = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
     await page.route('**/api/files/v1/swipe-photo/content', (route) =>
       route.fulfill({ contentType: 'image/png', body: image }));
     await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
-      route.fulfill(wire(ListEntriesResponseSchema, { entries: [file, photo] })));
+      route.fulfill(wire(ListEntriesResponseSchema, { entries: [note, photo] })));
 
     await page.goto(folderUrl);
-    await page.getByRole('button', { name: file.name, exact: true }).tap();
-    const text = page.getByRole('dialog', { name: file.name, exact: true });
+    await page.getByRole('button', { name: note.name, exact: true }).tap();
+    const text = page.getByRole('dialog', { name: note.name, exact: true });
     await expect(text.getByLabel('File contents')).toBeInViewport();
     await expect(text.getByText('Modified', { exact: true })).toBeHidden();
     await text.getByRole('button', { name: 'Show details' }).tap();
@@ -1380,26 +1388,29 @@ test('applies the saved double-click preference to Photos and search results', a
   await expect(page.getByRole('dialog', { name: file.name, exact: true })).toBeVisible();
 });
 
-test('switches an open drawer to another file without waiting for the double-click timer', async ({ page, baseURL }) => {
+test('switches Info through the context menu and opens the file from Info', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   const secondFile = { ...file, entryId: 'second-file', name: 'another.txt' };
   await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) =>
     route.fulfill(wire(ListEntriesResponseSchema, { entries: [file, secondFile] })));
-  await page.route('**/api/files/v1/second-file/content', (route) =>
-    route.fulfill({ body: 'second', contentType: 'text/plain' }));
   await page.goto(folderUrl);
-  await page.getByRole('button', { name: file.name, exact: true }).click();
-  await expect(page.getByRole('complementary', { name: file.name })).toBeVisible();
-  const start = new Date();
-  await page.clock.install({ time: start });
-  await page.clock.pauseAt(new Date(start.getTime() + 100));
-  await page.getByRole('button', { name: secondFile.name, exact: true }).dispatchEvent('click');
-  await page.clock.runFor(50);
-  const nextDrawer = page.getByRole('complementary', { name: secondFile.name });
-  expect(await nextDrawer.isVisible()).toBe(true);
-  await page.clock.resume();
-  await expect(nextDrawer.getByLabel('File contents')).toHaveText('second');
+  const firstTile = page.getByRole('button', { name: file.name, exact: true });
+  const secondTile = page.getByRole('button', { name: secondFile.name, exact: true });
+  const firstInfo = page.getByRole('complementary', { name: file.name, exact: true });
+  const secondInfo = page.getByRole('complementary', { name: secondFile.name, exact: true });
+  await firstTile.click();
+  await expect(firstInfo).toHaveCount(0);
+  await secondTile.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Info', exact: true }).click();
+  await expect(secondInfo).toBeVisible();
+  await firstTile.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Info', exact: true }).click();
+  await expect(secondInfo).toHaveCount(0);
+  await expect(firstInfo.getByText(`${folder.name} / ${file.name}`, { exact: true })).toBeVisible();
+  await firstInfo.getByRole('button', { name: 'Open file', exact: true }).click();
+  await expect(page).toHaveURL(fileUrl);
+  await expect(page.getByLabel('Edit file contents')).toHaveValue('synthetic');
 });
 
 test('opens and dismisses a file modal while the containing folder is still loading', async ({ page, baseURL }) => {
@@ -1431,7 +1442,7 @@ test('opens and dismisses a file modal while the containing folder is still load
   }
 });
 
-test('searches the shared drive, previews files, edits tags, and opens folders', async ({ page, baseURL }) => {
+test('searches the shared drive, opens files, edits tags, and shows folder info', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
   await page.route(searchRpc, async (route) => {
@@ -1467,7 +1478,7 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
   await expect(page.getByRole('dialog', { name: 'Search workspace' })).toBeVisible();
   await expect(page.getByText('2 matches shown', { exact: true })).toBeVisible();
   await expect(page.getByText('Field notes/report.txt', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'report.txt', exact: true }).click();
+  await page.getByRole('button', { name: 'report.txt', exact: true }).dblclick();
   const preview = page.getByRole('dialog', { name: 'report.txt' });
   await expect(page).toHaveURL(fileUrl);
   await expect(preview.getByLabel('Edit file contents')).toHaveValue('synthetic');
@@ -1498,9 +1509,8 @@ test('searches the shared drive, previews files, edits tags, and opens folders',
   await expect(search).toBeVisible();
   await expect(folderDetails).toHaveCount(0);
   await folderResult.click({ button: 'right' });
-  await page.getByRole('menu', { name: 'Actions for Field notes' }).getByRole('menuitem', { name: 'Preview' }).click();
+  await page.getByRole('menu', { name: 'Actions for Field notes' }).getByRole('menuitem', { name: 'Info' }).click();
   await expect(folderDetails).toBeVisible();
-  await folderDetails.getByRole('button', { name: 'Show details' }).click();
   await expect(folderDetails.getByText('Folder', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/files\/$/);
   expect(folderContentRequests).toBe(0);
@@ -1541,52 +1551,53 @@ test('shows indexing phases and polls less often when idle', async ({ page, base
       await route.fulfill(wire(GetIndexingStatusResponseSchema, status));
     }
   });
-  await page.route(searchRpc, (route) => route.fulfill(wire(SearchFilesResponseSchema)));
 
+  const trigger = page.getByRole('button', { name: 'Indexing status' });
+  const details = page.getByRole('region', { name: 'Indexing details' });
   try {
     await page.goto('/files/');
     await expect(page.getByRole('heading', { name: 'My files', exact: true })).toBeVisible();
-    await expect(page.getByText('Checking indexing…', { exact: true })).toBeVisible();
+    await expect(trigger).toHaveAccessibleDescription('Checking indexing…');
+    await expect(details).toBeHidden();
+    await trigger.press('Enter');
   } finally {
     firstResponse.resolve();
   }
 
-  const progress = page.getByRole('progressbar', { name: 'Indexing progress', includeHidden: true });
+  const progress = details.getByRole('progressbar', { name: 'Indexing progress', includeHidden: true });
   const logo = page.locator('.drive-sidebar .brand-mark');
-  await expect(page.getByText('Indexing 1 of 4 items', { exact: true })).toBeVisible();
+  await expect(details.getByText('Indexing 1 of 4 items', { exact: true })).toBeVisible();
   await expect(logo).toHaveAttribute('data-busy', 'true');
   await expect.poll(() => logo.evaluate((mark) => mark.getAnimations({ subtree: true })[0]?.playbackRate)).toBeGreaterThan(1);
   await expect(progress).toHaveAttribute('value', '25');
   await expect(progress).toHaveAttribute('max', '100');
   await expect(page.getByText('Shared filesystem', { exact: true })).toHaveCount(0);
 
-  await openSearch(page);
-  await page.getByRole('searchbox', { name: 'Search files' }).fill('orchard');
-  await expect(page.getByRole('dialog', { name: 'Search workspace' })).toBeVisible();
-  await expect(progress).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
+  await trigger.click();
   await expect(progress).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.keyboard.press('Escape');
 
   status = { scanning: true, completedItems: 1n, pendingItems: 3n, totalItems: 4n };
   await page.clock.runFor(2_000);
-  await expect(page.getByText('Scanning files…', { exact: true })).toBeVisible();
+  await expect(details.getByText('Scanning files…', { exact: true })).toBeVisible();
   expect(await progress.getAttribute('value')).toBeNull();
 
   status = { retrying: true, completedItems: 1n, pendingItems: 3n, totalItems: 4n };
   await page.clock.runFor(2_000);
-  await expect(page.getByText('Waiting to retry indexing…', { exact: true })).toBeVisible();
+  await expect(details.getByText('Waiting to retry indexing…', { exact: true })).toBeVisible();
   expect(await progress.getAttribute('value')).toBeNull();
 
   status = { semanticActive: true, completedItems: 4n, totalItems: 4n };
   await page.clock.runFor(2_000);
-  await expect(page.getByText('Updating semantic index…', { exact: true })).toBeVisible();
+  await expect(details.getByText('Updating semantic index…', { exact: true })).toBeVisible();
   expect(await progress.getAttribute('value')).toBeNull();
 
   status = { completedItems: 4n, totalItems: 4n };
   await page.clock.runFor(2_000);
-  await expect(page.getByText('Index up to date', { exact: true })).toBeVisible();
+  await expect(details.getByText('Index up to date', { exact: true })).toBeVisible();
   await expect(progress).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(logo).not.toHaveAttribute('data-busy', 'true');
@@ -1596,16 +1607,16 @@ test('shows indexing phases and polls less often when idle', async ({ page, base
   await page.clock.runFor(25_000);
   expect(requests).toBe(idleRequests);
   await page.clock.runFor(5_000);
-  await expect(page.getByText('Indexing status unavailable', { exact: true })).toBeVisible();
+  await expect(details.getByText('Indexing status unavailable', { exact: true })).toBeVisible();
   await expect(progress).toHaveCount(0);
 
   unavailable = false;
   status = { semanticActive: true, completedItems: 4n, totalItems: 4n };
   await page.clock.runFor(30_000);
-  await expect(page.getByText('Updating semantic index…', { exact: true })).toBeVisible();
+  await expect(details.getByText('Updating semantic index…', { exact: true })).toBeVisible();
   status = { completedItems: 4n, totalItems: 4n };
   await page.clock.runFor(2_000);
-  await expect(page.getByText('Index up to date', { exact: true })).toBeVisible({ timeout: 1_000 });
+  await expect(details.getByText('Index up to date', { exact: true })).toBeVisible({ timeout: 1_000 });
 });
 
 test('pauses indexing status polling while the page is hidden and refreshes when visible', async ({ page, baseURL }) => {
@@ -1618,7 +1629,7 @@ test('pauses indexing status polling while the page is hidden and refreshes when
     return route.fulfill(wire(GetIndexingStatusResponseSchema));
   });
   await page.goto('/files/');
-  await expect(page.getByText('Index up to date', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Indexing status' })).toHaveAccessibleDescription('Index up to date');
   const beforeHiding = requests;
   expect(beforeHiding).toBeGreaterThan(0);
 
@@ -1949,44 +1960,58 @@ test('shows face counts, worker outages and recovery in the indexing indicator',
     return route.fulfill(wire(GetIndexingStatusResponseSchema, status));
   });
   await page.goto('/files/');
-  await expect(page.getByText('Face worker: Connecting…', { exact: true })).toBeVisible();
-  await expect(page.getByText('Checking face counts…', { exact: true })).toBeVisible();
+  const trigger = page.getByRole('button', { name: 'Indexing status' });
+  const details = page.getByRole('region', { name: 'Indexing details' });
+  await expect(trigger).toHaveAccessibleDescription('Content index up to date. Face worker: Connecting…');
+  await expect(details).toBeHidden();
+  await trigger.hover();
+  await expect(details.getByText('Face worker: Connecting…', { exact: true })).toBeVisible();
+  await expect(details.getByText('Checking face counts…', { exact: true })).toBeVisible();
   const logo = page.locator('.drive-sidebar .brand-mark');
   await expect(logo).toHaveAttribute('data-busy', 'true');
   status.faceScanning = { workerStatus: FaceWorkerStatus.READY };
   await page.clock.runFor(2_000);
-  await expect(page.getByText('Checking face counts…', { exact: true })).toBeVisible();
+  await expect(details.getByText('Checking face counts…', { exact: true })).toBeVisible();
   status = { completedItems: 4n, totalItems: 4n, faceScanning: {
     workerStatus: FaceWorkerStatus.READY, countsReady: true, active: true,
     processedFiles: 2n, pendingFiles: 1n, failedFiles: 1n, detectedFaces: 5n,
     unsupportedFiles: 23n, oversizedFiles: 8n, pausedFiles: 1n, maxFileBytes: 100_000_000n
   } };
   await page.clock.runFor(2_000);
-  const counts = page.getByLabel('Face scanning counts');
-  await expect(page.getByText('Face worker: Scanning', { exact: true })).toBeVisible();
-  await expect(page.getByText('4 eligible files · Open only', { exact: true })).toBeVisible();
-  await expect(page.getByText('Skipped: 23 unsupported · 8 at or above 100 MB · 1 paused', { exact: true })).toBeVisible();
+  const counts = details.getByLabel('Face scanning counts');
+  await expect(details.getByText('Face worker: Scanning', { exact: true })).toBeVisible();
+  await expect(details.getByText('4 eligible files · Open only', { exact: true })).toBeVisible();
+  await expect(details.getByText('Skipped: 23 unsupported · 8 at or above 100 MB · 1 paused', { exact: true })).toBeVisible();
   for (const text of ['2 processed', '1 pending', '1 failed', '5 faces']) {
     await expect(counts.getByText(text, { exact: true })).toBeVisible();
   }
-  const progress = page.getByRole('progressbar', { name: 'Face scanning progress' });
+  const progress = details.getByRole('progressbar', { name: 'Face scanning progress' });
   await expect(progress).toHaveAttribute('value', '50');
+  await page.mouse.move(900, 200);
+  await page.clock.runFor(200);
+  await expect(details).toBeHidden();
+  await trigger.click();
+  await page.mouse.move(250, 200);
+  await page.clock.runFor(200);
+  await expect(details).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(counts).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   status.faceScanning = { ...status.faceScanning, workerStatus: FaceWorkerStatus.UNAVAILABLE, active: false };
   await page.clock.runFor(2_000);
-  await expect(page.getByText('Face worker: Unavailable · retrying', { exact: true })).toBeVisible();
+  await expect(details.getByText('Face worker: Unavailable · retrying', { exact: true })).toBeVisible();
   await expect(counts.getByText('1 failed', { exact: true })).toBeVisible();
   status.faceScanning = { workerStatus: FaceWorkerStatus.READY, countsReady: true,
     processedFiles: 4n, detectedFaces: 9n };
   await page.clock.runFor(2_000);
-  await expect(page.getByText('Face worker: Ready', { exact: true })).toBeVisible();
+  await expect(details.getByText('Face worker: Ready', { exact: true })).toBeVisible();
   for (const text of ['4 processed', '0 pending', '0 failed', '9 faces']) {
     await expect(counts.getByText(text, { exact: true })).toBeVisible();
   }
   await expect(progress).toHaveCount(0);
   await expect(logo).not.toHaveAttribute('data-busy', 'true');
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
   const idleRequests = requests;
   await page.clock.runFor(25_000);
   expect(requests).toBe(idleRequests);
@@ -2003,12 +2028,14 @@ test('distinguishes missing face models from an unconfigured worker without inve
     faceScanning: { workerStatus }
   })));
   await page.goto('/files/');
-  await expect(page.getByText('Face worker: Not configured', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Face scanning counts')).toHaveCount(0);
+  const details = page.getByRole('region', { name: 'Indexing details' });
+  await page.getByRole('button', { name: 'Indexing status' }).press('Enter');
+  await expect(details.getByText('Face worker: Not configured', { exact: true })).toBeVisible();
+  await expect(details.getByLabel('Face scanning counts')).toHaveCount(0);
   workerStatus = FaceWorkerStatus.MODELS_UNAVAILABLE;
   await page.clock.runFor(30_000);
-  await expect(page.getByText('Face worker: Models unavailable or disabled', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Face scanning counts')).toHaveCount(0);
+  await expect(details.getByText('Face worker: Models unavailable or disabled', { exact: true })).toBeVisible();
+  await expect(details.getByLabel('Face scanning counts')).toHaveCount(0);
 });
 
 test('browses named people and detected animals by file count and opens matching photos', async ({ page, baseURL }) => {

@@ -79,6 +79,8 @@
   let selectionAnchor = '';
   let clipboard = $state.raw<Clipboard | null>(null);
   let preview = $state.raw<Entry | null>(null);
+  let infoPath = $state('');
+  let openedPhoto = $state.raw<Entry | null>(null);
   let dialog = $state.raw<Dialog | null>(null);
   let dialogElement = $state<HTMLDialogElement>();
   let dialogName = $state('');
@@ -110,7 +112,6 @@
   let photoEntries = $state.raw<PhotoEntry[]>([]);
   let activeOperation: AbortController | undefined;
   let navigation: AbortController | undefined;
-  let inspectTimer: ReturnType<typeof setTimeout> | undefined;
 
   const queue = createTransferQueue((items, counts) => {
     jobs = items;
@@ -123,7 +124,7 @@
   const transferWorkspaces = $derived(spaces.filter((space) => !space.defaultWorkspace).map((space) => space.workspaceId).join(','));
 
   const section = $derived(drive.location.section);
-  const photoModal = $derived(section === 'photos' && preview !== null);
+  const photoModal = $derived(section === 'photos' && openedPhoto !== null);
   const compact = $derived(windowWidth > 0 && windowWidth <= 630);
   const condensed = $derived(sidebarCondensed && !compact);
   const processing = $derived(drive.loading || drive.loadingMore || operationBusy || indexingBusy
@@ -152,6 +153,7 @@
   });
   const galleryDays = $derived(section === 'photos' ? photoDays(entries, photoDates) : undefined);
   const selection = $derived([...selected].map((id) => lookup.get(id)).filter((entry): entry is Entry => Boolean(entry)));
+  const contextSelection = $derived(entryMenu?.entry && selected.has(entryMenu.entry.entryId) ? selection : undefined);
   const canSetHidden = $derived(vaultUnlocked && !operationBusy && !drive.folder?.hidden);
   const canHideCurrentDirectory = $derived(canSetHidden && section === 'files' && drive.location.folderId !== '');
   const canHideSelection = $derived(canSetHidden && selection.some((entry) => !entry.hidden));
@@ -164,6 +166,17 @@
   const pageOptions = $derived(section === 'photos' ? 'Newest day first' : section === 'recent' ? 'Recently opened' : 'Name A–Z');
   const previewMaximum = $derived(Math.min(maxPreviewWidth,
     Math.max(minPreviewWidth, windowWidth - sidebarActualWidth - minFileListWidth)));
+
+  $effect(() => {
+    const item = preview;
+    infoPath = '';
+    if (!item || item.trashed || section === 'photos' || !drive.client) return;
+    const request = new AbortController();
+    void drive.pathFor(item, request.signal).then((names) => {
+      if (!request.signal.aborted) infoPath = names.join(' / ');
+    }).catch(() => { /* The entry's other details are still available. */ });
+    return () => request.abort();
+  });
 
   onMount(() => {
     try { sidebarCondensed = localStorage.getItem(sidebarPreference) === 'true'; }
@@ -407,7 +420,6 @@
 
   async function navigate(destination: Section, entry?: Entry, replaceState = false) {
     closeSidebar();
-    clearTimeout(inspectTimer);
     searchOpen = false;
     vectorMapOpen = false;
     entryMenu = undefined;
@@ -456,13 +468,12 @@
   }
 
   function inspectEntry(entry: Entry) {
-    clearTimeout(inspectTimer);
-    if (!entry.trashed && entry.kind === EntryKind.FILE) drive.remember(entry);
     preview = entry;
   }
 
   function closePreview() {
     preview = null;
+    openedPhoto = null;
   }
 
   function previewNavigation(entry: Entry | null, opened: boolean) {
@@ -476,18 +487,18 @@
     };
   }
 
-  const drawerNavigation = $derived(previewNavigation(preview, false));
+  const photoNavigation = $derived(previewNavigation(openedPhoto, false));
   const fileNavigation = $derived(previewNavigation(drive.openedFile, true));
 
   async function advancePreview(entry: Entry, offset: number, opened: boolean) {
-    const current = () => opened ? drive.openedFile?.entryId : preview?.entryId;
+    const current = () => opened ? drive.openedFile?.entryId : openedPhoto?.entryId;
     while (current() === entry.entryId) {
       const siblings = entries.filter((item) => item.kind === EntryKind.FILE);
       const index = siblings.findIndex((item) => item.entryId === entry.entryId);
       const next = index >= 0 ? siblings[index + offset] : undefined;
       if (next) {
         if (opened) await navigate('files', next, true);
-        else inspectEntry(next);
+        else openCanvasEntry(next);
         return;
       }
       if (section === 'photos' || !drive.next || drive.loadingMore || drive.moreError || (index >= 0 && offset < 0)) return;
@@ -519,22 +530,24 @@
   }
 
   function openCanvasEntry(entry: Entry) {
-    if (section !== 'photos') {
+    if (section !== 'photos' || entry.kind !== EntryKind.FILE || entry.trashed) {
       openEntry(entry);
       return;
     }
-    inspectEntry(entry);
+    drive.remember(entry);
+    preview = null;
+    openedPhoto = entry;
   }
 
   async function openContainingFolder() {
-    const entry = preview;
+    const entry = openedPhoto ?? preview;
     const client = drive.client;
     if (!entry || !client) return;
     try {
       const { entry: parent } = await client.files.getEntry({ entryId: entry.parentId }, rpcOptions());
-      if (client === drive.client && entry === preview && parent) await navigate('files', parent);
+      if (client === drive.client && entry === (openedPhoto ?? preview) && parent) await navigate('files', parent);
     } catch (error) {
-      if (client === drive.client && entry === preview) notify(fileError(error), true);
+      if (client === drive.client && entry === (openedPhoto ?? preview)) notify(fileError(error), true);
     }
   }
 
@@ -548,18 +561,7 @@
     else sort = value;
   }
 
-  function scheduleInspection(entry: Entry) {
-    clearTimeout(inspectTimer);
-    if (compact || (preview && !photoModal)) {
-      inspectEntry(entry);
-      return;
-    }
-    // Let a double-click open the file before a new drawer resizes the entry list.
-    inspectTimer = setTimeout(() => inspectEntry(entry), 250);
-  }
-
   function openCanvasMenu(target: CanvasMenuTarget) {
-    clearTimeout(inspectTimer);
     entryMenu = target;
   }
 
@@ -569,12 +571,12 @@
     openCanvasMenu({ anchor: event.currentTarget, point: { x: event.clientX, y: event.clientY } });
   }
 
-  function runEntryAction(action: EntryAction, entry: Entry) {
+  function runEntryAction(action: EntryAction, entry: Entry, items?: Entry[]) {
     entryMenu = undefined;
     searchOpen = false;
-    if (action === 'preview') inspectEntry(entry);
+    if (action === 'info') inspectEntry(entry);
     else if (action === 'favorite') drive.toggleFavorite(entry);
-    else if (action === 'hide' || action === 'unhide') void setHidden([entry], action === 'hide');
+    else if (action === 'hide' || action === 'unhide') void setHidden(items ?? [entry], action === 'hide');
     else if (action === 'indexing' || action === 'face-matching') void setProcessing(entry, action);
     else if (!entry.trashed && !operationBusy) {
       pickDialog(action === 'rename' ? { kind: 'rename', entry } : { kind: 'trash', entries: [entry] });
@@ -595,7 +597,6 @@
   }
 
   function clearSelection() {
-    clearTimeout(inspectTimer);
     selected = new Set();
     selectionAnchor = '';
   }
@@ -1061,7 +1062,7 @@
           <div class="drive-create">
             {#if compact}
               <button class="drive-select-mode" type="button" aria-pressed={mobileSelecting}
-                onclick={() => { clearTimeout(inspectTimer); mobileSelecting = !mobileSelecting; }}>Select</button>
+                onclick={() => { mobileSelecting = !mobileSelecting; }}>Select</button>
             {/if}
             {#if allowsDestination}
               <button class="drive-primary" type="button" disabled={!writable}
@@ -1166,10 +1167,10 @@
               resetKey={`${section}/${drive.location.folderId}/${viewSort}/${filter}/${photos?.key ?? ''}`}
               readOnly={!writable} hasMore={!photos && !drive.loading && !!drive.next && !drive.moreError} loadingMore={!photos && drive.loadingMore}
               onLoadMore={() => drive.loadMore()}
-              onOpen={openCanvasEntry} onInspect={scheduleInspection} openWithOneClick={openWithOneClick ?? Boolean(photos)}
+              onOpen={openCanvasEntry} openWithOneClick={openWithOneClick ?? false}
               selectionMode={compact && mobileSelecting}
-              onSelectionChange={(ids, anchor) => { clearTimeout(inspectTimer); selected = ids; selectionAnchor = anchor ?? ''; }}
-              onContext={(target) => { clearTimeout(inspectTimer); entryMenu = target; }}
+              onSelectionChange={(ids, anchor) => { selected = ids; selectionAnchor = anchor ?? ''; }}
+              onContext={(target) => { entryMenu = target; }}
               onCanvasContext={openCanvasMenu}
               onSelect={selectEntry} onFavorite={(entry) => drive.toggleFavorite(entry)}
               onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} loadContent={client.content}
@@ -1192,9 +1193,12 @@
         <PaneResize panel="preview" width={previewActualWidth} minimum={minPreviewWidth} maximum={previewMaximum}
           onResize={(width) => { previewWidth = width; }} onCommit={(width) => savePaneWidth(previewPreference, width)} />
         <div class="drive-preview" id="drive-preview" bind:offsetWidth={previewActualWidth}>
-          <Preview {client} entry={preview} load={client.content} bind:busy={previewBusy} photoFullscreen={compact} {gifPlayback} previous={drawerNavigation.previous} next={drawerNavigation.next}
-            onSaveText={isTxtFile(preview.name) ? undefined : saveText}
-            onClose={closePreview} onDownload={download} onOpenFolder={openEntry} />
+          {#if photos}
+            {@render photos.preview()}
+          {:else}
+            <Preview {client} entry={preview} load={client.content} bind:busy={previewBusy} infoOnly modal={compact} path={infoPath} gifPlayback="off"
+              onClose={closePreview} onDownload={download} onOpenFolder={openEntry} onOpenFile={openEntry} />
+          {/if}
         </div>
       {/if}
       </div>
@@ -1204,7 +1208,9 @@
         {#key drive.client}
           <PhotosGallery client={drive.client} subjectSection={photoSection?.id} onSubjectChange={() => { closePreview(); clearSelection(); }}
             bind:items={photoEntries} bind:this={photosGallery} bind:busy={photosBusy}
-            previewEntry={preview} bind:visibility={photoVisibility} {vaultUnlocked} {gifPlayback} previous={drawerNavigation.previous} next={drawerNavigation.next} onClose={closePreview} onDownload={download} onOpenFolder={openContainingFolder}>
+            previewEntry={openedPhoto ?? preview} infoOnly={!openedPhoto} infoModal={compact} bind:visibility={photoVisibility} {vaultUnlocked} {gifPlayback}
+            previous={photoNavigation.previous} next={photoNavigation.next} onClose={closePreview} onDownload={download}
+            onOpenFolder={openContainingFolder} onOpenFile={openCanvasEntry}>
             {#snippet children(photos)}
               {@render workspaceBody(drive.client!, photos)}
             {/snippet}
@@ -1235,7 +1241,7 @@
           favorite={entryMenu.entry && favorites.has(entryMenu.entry.entryId)}
           directoryToHide={canHideCurrentDirectory ? drive.folder ?? undefined : undefined}
           directoryToConfigure={section === 'files' ? drive.folder ?? undefined : undefined}
-          allowVisibilityChanges={canSetHidden} onAction={runEntryAction}
+          allowVisibilityChanges={canSetHidden} visibilitySelection={contextSelection} onAction={runEntryAction}
           onCreate={(kind) => { if (writable) pickDialog({ kind }); }}
           onDismiss={() => { entryMenu = undefined; }} />
       {/key}
