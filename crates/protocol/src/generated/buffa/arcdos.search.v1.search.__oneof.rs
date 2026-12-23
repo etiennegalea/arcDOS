@@ -10,6 +10,7 @@ pub mod update_photo_face_request {
         MoveToGroup(::buffa::alloc::string::String),
         Separate(bool),
         Hidden(bool),
+        Ungroup(::buffa::alloc::string::String),
     }
     impl ::buffa::Oneof for Change {}
     impl ::serde::Serialize for Change {
@@ -31,6 +32,9 @@ pub mod update_photo_face_request {
                 }
                 Self::Hidden(v) => {
                     map.serialize_entry("hidden", v)?;
+                }
+                Self::Ungroup(v) => {
+                    map.serialize_entry("ungroup", v)?;
                 }
             }
             map.end()

@@ -300,7 +300,12 @@ message UpdatePhotoFaceRequest {
     string move_to_group = 5;
     bool separate = 6;
     bool hidden = 7;
+    // Split the current, authorized members of this named group into unnamed groups.
+    // The value must match the selected face's current group ID.
+    string ungroup = 8;
   }
+  // When set for group_name, reject a rename if the selected face left this group.
+  string expected_group_id = 9;
 }
 
 message UpdatePhotoFaceResponse {

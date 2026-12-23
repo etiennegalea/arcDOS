@@ -532,10 +532,11 @@ impl search_service::SearchService for FileApi {
         use search_pb::update_photo_face_request::Change;
         let request = request.to_owned_message();
         let change = match request.change {
-            Some(Change::GroupName(name)) => Correction::Name(name),
+            Some(Change::GroupName(name)) => Correction::Name(name, request.expected_group_id),
             Some(Change::MoveToGroup(group)) => Correction::Move(group),
             Some(Change::Separate(true)) => Correction::Separate,
             Some(Change::Hidden(hidden)) => Correction::Hidden(hidden),
+            Some(Change::Ungroup(group)) => Correction::Ungroup(group),
             _ => return Err(Error::Invalid("choose a face correction").into()),
         };
         let face = self

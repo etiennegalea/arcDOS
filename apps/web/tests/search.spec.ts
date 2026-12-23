@@ -2124,8 +2124,15 @@ test('browses named people and detected animals by file count and opens matching
   ];
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', route =>
     route.fulfill(wire(ListVectorFilesResponseSchema, { files: photos.map((entry, index) => ({
-      entry, path: entry.name, ...fixtures[index]
+      entry, path: entry.name, imageTopic: index === 0 ? 'Garden' : 'Indoors', ...fixtures[index]
     })) })));
+  await page.route(searchRpc, (route) => {
+    const request = fromBinary(SearchFilesRequestSchema, route.request().postDataBuffer()!);
+    expect(request.semanticEnabled).toBe(true);
+    return route.fulfill(wire(SearchFilesResponseSchema, {
+      hits: request.query === 'orchard' ? [{ entry: photos[1], path: photos[1].name }] : []
+    }));
+  });
   await page.route('**/arcdos.search.v1.SearchService/GetPhotoFaces', route => {
     const request = fromBinary(GetPhotoFacesRequestSchema, route.request().postDataBuffer()!);
     expect(request.omitGroups).toBe(true);
@@ -2133,26 +2140,110 @@ test('browses named people and detected animals by file count and opens matching
     expect(index).toBeGreaterThanOrEqual(0);
     return route.fulfill(wire(GetPhotoFacesResponseSchema, { faces: fixtures[index].faces, scanComplete: true }));
   });
+  let groupEdits = 0;
+  await page.route('**/arcdos.search.v1.SearchService/UpdatePhotoFace', route => {
+    const request = fromBinary(UpdatePhotoFaceRequestSchema, route.request().postDataBuffer()!);
+    expect(request).toMatchObject({
+      entryId: photos[0].entryId, expectedRevision: photos[0].revision, faceId: 'maya1'
+    });
+    const { change } = request;
+    groupEdits += 1;
+    if (change.case === 'groupName') {
+      expect(request.expectedGroupId).toBe('maya');
+      expect(change.value).toBe('Mara');
+      for (const fixture of fixtures) {
+        fixture.faces = fixture.faces.map(item => item.groupId === 'maya' ? { ...item, groupName: change.value } : item);
+      }
+    } else {
+      expect(change).toEqual({ case: 'ungroup', value: 'maya' });
+      for (const fixture of fixtures) {
+        fixture.faces = fixture.faces.map(item => item.groupId === 'maya' ? { ...item, groupId: `split-${item.faceId}`, groupName: '' } : item);
+      }
+    }
+    return route.fulfill(wire(UpdatePhotoFaceResponseSchema, { face: fixtures[0].faces[0] }));
+  });
 
   await page.goto('/files/?view=photos');
   const menu = page.getByRole('group', { name: 'Photos submenu' });
   await menu.getByRole('button', { name: 'People', exact: true }).click();
+  const top = page.locator('.drive-top');
+  const query = top.getByRole('searchbox', { name: 'Search photos', exact: true });
+  const matchContent = top.getByRole('button', { name: 'Match image content', exact: true });
+  await expect(query).toBeVisible();
+  await expect(matchContent).toBeVisible();
   const people = page.getByLabel('Detected people', { exact: true }).getByRole('button');
-  await expect(people).toHaveText([/Maya\s*2 files/, /Amos\s*1 file/, /Unnamed person \d+\s*3 files/]);
+  await expect(people.locator('.face-tile-name')).toHaveText(['Maya', 'Amos', /Unnamed person \d+/]);
+  await expect(people.locator('.face-tile-count')).toHaveText(['2', '1', '3']);
+  await expect(people.first()).toHaveAccessibleName('Maya, 2 files');
+  await expect(people.first()).toHaveCSS('border-top-width', '0px');
+  await expect(people.first().locator('.face-tile-picture')).toHaveCSS('aspect-ratio', '4 / 5');
+  const count = await people.first().getByText('2', { exact: true }).boundingBox();
+  const name = await people.first().getByText('Maya', { exact: true }).boundingBox();
+  if (!count || !name) throw new Error('Expected the caption columns to be visible.');
+  expect(count.x + count.width).toBeLessThan(name.x);
+  await matchContent.click();
+  await query.fill('Amos');
+  await expect(people.first()).toHaveAccessibleName('Amos, 1 file');
+  await expect(people.getByText('Maya', { exact: true })).toHaveCount(0);
+  await query.clear();
+  await setPhotoFilter(page, 'Category', 'topic:garden');
+  await expect(people.first()).toHaveAccessibleName('Maya, 1 file');
   await people.first().click();
   const gallery = page.getByRole('region', { name: 'Photo gallery' });
   await expect(gallery.getByRole('button', { name: 'one.jpg', exact: true })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: 'two.jpg', exact: true })).toHaveCount(0);
+  await setPhotoFilter(page, 'Category', '');
   await expect(gallery.getByRole('button', { name: 'two.jpg', exact: true })).toBeVisible();
   await expect(gallery.getByRole('button', { name: 'three.jpg', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'All people' }).click();
   await expect(people).toHaveCount(3);
 
   await menu.getByRole('button', { name: 'Pets', exact: true }).click();
+  await expect(query).toBeVisible();
+  await expect(top.getByRole('button', { name: 'Photo filters', exact: true })).toBeVisible();
   const animals = page.getByLabel('Detected animals', { exact: true }).getByRole('button');
-  await expect(animals).toHaveText([/Dog\s*2 files/, /Cat\s*1 file/]);
+  await query.fill('cat');
+  await expect(animals.locator('.face-tile-name')).toHaveText(['Cat', 'Dog']);
+  await expect(animals.locator('.face-tile-count')).toHaveText(['1', '1']);
+  await matchContent.click();
+  await query.fill('orchard');
+  await expect(animals.locator('.face-tile-name')).toHaveText(['Dog']);
+  await expect(animals.locator('.face-tile-count')).toHaveText(['1']);
+  await query.clear();
+  await expect(animals.locator('.face-tile-name')).toHaveText(['Dog', 'Cat']);
+  await expect(animals.locator('.face-tile-count')).toHaveText(['2', '1']);
+  await expect(animals.nth(1)).toHaveAccessibleName('Cat, 1 file');
+  await expect(animals.first()).toHaveCSS('border-top-width', '0px');
+  await expect(animals.first().locator('.face-tile-picture')).toHaveCSS('aspect-ratio', '4 / 5');
   await animals.nth(1).click();
   await expect(gallery.getByRole('button', { name: 'one.jpg', exact: true })).toBeVisible();
   await expect(gallery.getByRole('button', { name: 'two.jpg', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'All pets' }).click();
   await expect(animals).toHaveCount(2);
+
+  await menu.getByRole('button', { name: 'People', exact: true }).click();
+  await people.first().press('Shift+F10');
+  const renameMenu = page.getByRole('menu', { name: 'Actions for Maya' });
+  await expect(renameMenu.getByRole('menuitem', { name: 'Rename' })).toBeFocused();
+  await renameMenu.getByRole('menuitem', { name: 'Rename' }).press('Enter');
+  const rename = page.getByRole('dialog', { name: 'Rename face group' });
+  await expect(rename.getByLabel('Group name')).toHaveValue('Maya');
+  await rename.getByLabel('Group name').fill('Mara');
+  await rename.getByRole('button', { name: 'Save name' }).click();
+  const renamed = gallery.getByRole('button', { name: 'Mara, 2 files', exact: true });
+  await expect(renamed).toBeVisible();
+  const openUngroup = async () => {
+    await renamed.click({ button: 'right' });
+    await page.getByRole('menu', { name: 'Actions for Mara' }).getByRole('menuitem', { name: 'Ungroup' }).click();
+  };
+  await openUngroup();
+  const ungroup = page.getByRole('dialog', { name: 'Ungroup faces' });
+  await ungroup.getByRole('button', { name: 'Cancel' }).click();
+  expect(groupEdits).toBe(1);
+  await openUngroup();
+  await ungroup.getByRole('button', { name: 'Ungroup', exact: true }).click();
+  await expect(renamed).toHaveCount(0);
+  await expect(people).toHaveCount(5);
+  await expect(people.locator('.face-tile-count')).toHaveText(['1', '3', '1', '1', '1']);
+  expect(groupEdits).toBe(2);
 });

@@ -9306,6 +9306,10 @@ pub struct UpdatePhotoFaceRequestView<'a> {
     pub expected_revision: &'a str,
     /// Field 3: `face_id`
     pub face_id: &'a str,
+    /// When set for group_name, reject a rename if the selected face left this group.
+    ///
+    /// Field 9: `expected_group_id`
+    pub expected_group_id: &'a str,
     pub change: ::core::option::Option<
         super::super::__buffa::view::oneof::update_photo_face_request::Change<'a>,
     >,
@@ -9362,6 +9366,13 @@ impl<'a> ::buffa::MessageView<'a> for UpdatePhotoFaceRequestView<'a> {
                 )?;
                 view.face_id = ::buffa::types::borrow_str(&mut cur)?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.expected_group_id = ::buffa::types::borrow_str(&mut cur)?;
+            }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -9406,6 +9417,17 @@ impl<'a> ::buffa::MessageView<'a> for UpdatePhotoFaceRequestView<'a> {
                     ),
                 );
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.change = Some(
+                    super::super::__buffa::view::oneof::update_photo_face_request::Change::Ungroup(
+                        ::buffa::types::borrow_str(&mut cur)?,
+                    ),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -9437,6 +9459,7 @@ impl<'a> ::buffa::MessageView<'a> for UpdatePhotoFaceRequestView<'a> {
             entry_id: self.entry_id.to_string(),
             expected_revision: self.expected_revision.to_string(),
             face_id: self.face_id.to_string(),
+            expected_group_id: self.expected_group_id.to_string(),
             change: self
                 .change
                 .as_ref()
@@ -9467,6 +9490,13 @@ impl<'a> ::buffa::MessageView<'a> for UpdatePhotoFaceRequestView<'a> {
                     ) => {
                         super::super::__buffa::oneof::update_photo_face_request::Change::Hidden(
                             *v,
+                        )
+                    }
+                    super::super::__buffa::view::oneof::update_photo_face_request::Change::Ungroup(
+                        v,
+                    ) => {
+                        super::super::__buffa::oneof::update_photo_face_request::Change::Ungroup(
+                            v.to_string(),
                         )
                     }
                 }),
@@ -9514,7 +9544,17 @@ impl<'a> ::buffa::ViewEncode<'a> for UpdatePhotoFaceRequestView<'a> {
                 ) => {
                     size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
                 }
+                super::super::__buffa::view::oneof::update_photo_face_request::Change::Ungroup(
+                    x,
+                ) => {
+                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
+                }
             }
+        }
+        if !self.expected_group_id.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.expected_group_id) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -9558,7 +9598,15 @@ impl<'a> ::buffa::ViewEncode<'a> for UpdatePhotoFaceRequestView<'a> {
                 ) => {
                     ::buffa::types::put_bool_field(7u32, *x, buf);
                 }
+                super::super::__buffa::view::oneof::update_photo_face_request::Change::Ungroup(
+                    x,
+                ) => {
+                    ::buffa::types::put_string_field(8u32, x, buf);
+                }
             }
+        }
+        if !self.expected_group_id.is_empty() {
+            ::buffa::types::put_string_field(9u32, &self.expected_group_id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -9590,6 +9638,9 @@ impl<'__a> ::serde::Serialize for UpdatePhotoFaceRequestView<'__a> {
         if !::buffa::json_helpers::skip_if::is_empty_str(self.face_id) {
             __map.serialize_entry("faceId", self.face_id)?;
         }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.expected_group_id) {
+            __map.serialize_entry("expectedGroupId", self.expected_group_id)?;
+        }
         if let ::core::option::Option::Some(ref __ov) = self.change {
             match __ov {
                 super::super::__buffa::view::oneof::update_photo_face_request::Change::GroupName(
@@ -9611,6 +9662,11 @@ impl<'__a> ::serde::Serialize for UpdatePhotoFaceRequestView<'__a> {
                     v,
                 ) => {
                     __map.serialize_entry("hidden", v)?;
+                }
+                super::super::__buffa::view::oneof::update_photo_face_request::Change::Ungroup(
+                    v,
+                ) => {
+                    __map.serialize_entry("ungroup", v)?;
                 }
             }
         }
@@ -9723,6 +9779,13 @@ impl UpdatePhotoFaceRequestOwnedView {
     #[must_use]
     pub fn face_id(&self) -> &'_ str {
         self.0.reborrow().face_id
+    }
+    /// When set for group_name, reject a rename if the selected face left this group.
+    ///
+    /// Field 9: `expected_group_id`
+    #[must_use]
+    pub fn expected_group_id(&self) -> &'_ str {
+        self.0.reborrow().expected_group_id
     }
     /// Oneof `change`.
     #[must_use]

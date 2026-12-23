@@ -10,5 +10,6 @@ pub mod update_photo_face_request {
         MoveToGroup(&'a str),
         Separate(bool),
         Hidden(bool),
+        Ungroup(&'a str),
     }
 }

@@ -4,6 +4,7 @@
   import { type Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { PhotoFace, UpdatePhotoFaceRequest } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
+  import './face-tile.css';
 
   let { client, entry, faces, groups, imageUrl, imageWidth, imageHeight, activeId = $bindable(''), onChange }: {
     client: FileClient;
@@ -103,16 +104,16 @@
   }
 </script>
 
-<div class="face-grid" aria-label="Detected faces">
+<div class="face-tile-grid" aria-label="Detected faces">
   {#each faces as face, index (face.faceId)}
-    <button type="button" class="face-tile" class:current={face.faceId === activeId} class:hidden-face={face.hidden}
+    <button type="button" class="face-tile" class:hidden-face={face.hidden}
       aria-label={`Face ${index + 1}${face.groupName ? `, ${face.groupName}` : ', ungrouped'}${face.hidden ? ', hidden' : ''}`}
       aria-pressed={face.faceId === activeId} disabled={!!request} onclick={() => { activeId = face.faceId; }}>
-      <span class="face-picture">
+      <span class="face-tile-picture">
         {#if !face.sourceLabel && imageUrl && imageWidth && imageHeight}
           {@const crop = paddedCrop(face)}
           {@const clip = `${clipId}-face-${index}`}
-          <svg viewBox={`0 0 ${crop.width} ${crop.height}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          <svg class="face-tile-crop" viewBox={`0 0 ${crop.width} ${crop.height}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
             <defs><clipPath id={clip}><rect width={crop.width} height={crop.height} /></clipPath></defs>
             <image href={imageUrl} x={-crop.x} y={-crop.y} width={imageWidth} height={imageHeight} clip-path={`url(#${clip})`} />
           </svg>
@@ -122,7 +123,9 @@
           <span aria-hidden="true">{index + 1}</span>
         {/if}
       </span>
-      {#if face.groupName}<span class="face-name" title={face.groupName}>{face.groupName}</span>{/if}
+      {#if face.groupName}
+        <span class="face-tile-caption"><span class="face-tile-name" title={face.groupName}>{face.groupName}</span></span>
+      {/if}
     </button>
   {/each}
 </div>
@@ -160,19 +163,12 @@
 {/if}
 
 <style>
-  .face-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 5rem), 1fr)); align-items: start; gap: .6rem; }
-  .face-tile { display: grid; min-width: 0; padding: .2rem; }
-  .face-picture { display: grid; place-items: center; overflow: hidden; aspect-ratio: 4 / 5; border-radius: .25rem; background: var(--drive-bg); }
-  .face-picture svg, .face-picture img { display: block; width: 100%; height: 100%; }
-  .face-picture img { object-fit: contain; }
-  .face-tile.current { outline: 2px solid var(--drive-accent); outline-offset: 2px; }
   .hidden-face { opacity: .55; }
-  .face-name { padding: .25rem .15rem .1rem; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   form { display: grid; gap: .6rem; margin-top: 1rem; }
   h3 { margin: 0; font-size: .95rem; }
   label { display: grid; min-width: 0; gap: .25rem; }
-  input, select, button { max-width: 100%; padding: .38rem .5rem; color: var(--drive-text); background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; font: inherit; }
-  button { cursor: pointer; }
-  button:focus-visible { outline: 2px solid var(--drive-accent); outline-offset: 2px; }
+  input, select, form button { max-width: 100%; padding: .38rem .5rem; color: var(--drive-text); background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; font: inherit; }
+  form button { cursor: pointer; }
+  form button:focus-visible { outline: 2px solid var(--drive-accent); outline-offset: 2px; }
   p { flex: 1 0 100%; margin: 0; color: var(--drive-text); }
 </style>

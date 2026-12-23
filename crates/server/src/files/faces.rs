@@ -470,10 +470,11 @@ pub(super) fn animal_types(conn: &Connection, id: &str, revision: &str) -> Resul
 }
 
 pub(super) enum Correction {
-    Name(String),
+    Name(String, String),
     Move(String),
     Separate,
     Hidden(bool),
+    Ungroup(String),
 }
 
 fn face_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Face> {
@@ -535,7 +536,12 @@ pub(super) fn correct(
         .find(|face| face.id == id)
         .ok_or(Error::NotFound)?;
     match correction {
-        Correction::Name(name) => {
+        Correction::Name(name, expected_group_id) => {
+            if !expected_group_id.is_empty() && parse_id(&expected_group_id)? != face.group_id {
+                return Err(Error::Conflict(
+                    "face group changed. Reopen it before editing",
+                ));
+            }
             face.name = if name.trim().is_empty() {
                 String::new()
             } else {
@@ -574,6 +580,16 @@ pub(super) fn correct(
             face.hidden = false;
         }
         Correction::Hidden(hidden) => face.hidden = hidden,
+        Correction::Ungroup(group) => {
+            if parse_id(&group)? != face.group_id || face.name.is_empty() {
+                return Err(Error::Conflict(
+                    "face group changed. Reopen it before editing",
+                ));
+            }
+            ungroup(&tx, &mut face, vault_unlocked)?;
+            tx.commit()?;
+            return Ok(face);
+        }
     }
     face.manual = true;
     tx.execute(
@@ -583,6 +599,44 @@ pub(super) fn correct(
     record_change(&tx, entry, Action::Modified)?;
     tx.commit()?;
     Ok(face)
+}
+
+fn ungroup(conn: &Connection, selected: &mut Face, vault_unlocked: bool) -> Result<()> {
+    let sql = format!(
+        "SELECT f.id, f.entry_id FROM photo_faces f JOIN entries e ON e.id=f.entry_id
+         JOIN search_state s ON s.entry_id=f.entry_id
+         WHERE f.group_id=?1 AND e.area=0 AND f.revision=s.revision
+           AND (?2 OR {VISIBLE_ENTRY})"
+    );
+    let mut statement = conn.prepare(&sql)?;
+    let members = statement
+        .query_map(params![selected.group_id, vault_unlocked], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !members.iter().any(|(id, _)| id == &selected.id) {
+        return Err(Error::Conflict(
+            "face group changed. Reopen it before editing",
+        ));
+    }
+
+    let mut entries = HashSet::new();
+    let mut update =
+        conn.prepare_cached("UPDATE photo_faces SET group_id=?2, manual=1 WHERE id=?1")?;
+    for (id, entry) in members {
+        let group = new_group(conn)?;
+        update.execute(params![id, group])?;
+        if id == selected.id {
+            selected.group_id = group;
+            selected.name.clear();
+            selected.manual = true;
+        }
+        entries.insert(entry);
+    }
+    for entry in entries {
+        record_change(conn, &entry, Action::Modified)?;
+    }
+    Ok(())
 }
 
 type Prototype = (String, Vec<f32>);
@@ -834,7 +888,7 @@ mod tests {
             &b.id,
             "r1",
             &split.id,
-            Correction::Name("Maya".into()),
+            Correction::Name("Maya".into(), String::new()),
             false,
         )
         .unwrap();
@@ -851,6 +905,75 @@ mod tests {
         assert_eq!(replaced.len(), 1);
         assert_ne!(replaced[0].id, split.id);
         assert!(replaced[0].name.is_empty());
+    }
+
+    #[test]
+    fn ungroups_current_faces_atomically_with_vault_visibility() {
+        let catalog = Catalog::open(std::path::Path::new(":memory:")).unwrap();
+        let conn = catalog.connection();
+        let first = fixture(conn, "first");
+        let second = fixture(conn, "second");
+        let private = fixture(conn, "private");
+        for (index, job) in [&first, &second, &private].into_iter().enumerate() {
+            save(
+                conn,
+                job,
+                "v1",
+                Some(&[index as u8; 32]),
+                vec![detection(0, 0.1)],
+            )
+            .unwrap();
+        }
+        let representative = list(conn, &first.id, "r1").unwrap().pop().unwrap();
+        let group = representative.group_id;
+        correct(
+            conn,
+            &first.id,
+            "r1",
+            &representative.id,
+            Correction::Name("Maya".into(), group.clone()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(list(conn, &second.id, "r1").unwrap()[0].group_id, group);
+        assert_eq!(list(conn, &private.id, "r1").unwrap()[0].group_id, group);
+        conn.execute("UPDATE entries SET hidden=1 WHERE id=?1", [&private.id])
+            .unwrap();
+        conn.execute(
+            "UPDATE photo_faces SET hidden=1 WHERE entry_id=?1",
+            [&second.id],
+        )
+        .unwrap();
+
+        let split = correct(
+            conn,
+            &first.id,
+            "r1",
+            &representative.id,
+            Correction::Ungroup(group.clone()),
+            false,
+        )
+        .unwrap();
+        let other = list(conn, &second.id, "r1").unwrap().pop().unwrap();
+        assert_ne!(split.group_id, group);
+        assert_ne!(other.group_id, group);
+        assert_ne!(split.group_id, other.group_id);
+        assert!(split.name.is_empty() && other.name.is_empty());
+        assert!(split.manual && other.manual && other.hidden);
+        let locked = list(conn, &private.id, "r1").unwrap().pop().unwrap();
+        assert_eq!(locked.group_id, group);
+        assert_eq!(locked.name, "Maya");
+        assert!(matches!(
+            correct(
+                conn,
+                &first.id,
+                "r1",
+                &representative.id,
+                Correction::Name("Changed".into(), group),
+                false,
+            ),
+            Err(Error::Conflict(_))
+        ));
     }
 
     #[test]
@@ -876,7 +999,7 @@ mod tests {
             &job.id,
             "r1",
             &face.id,
-            Correction::Name("Maya".into()),
+            Correction::Name("Maya".into(), String::new()),
             false,
         )
         .unwrap();

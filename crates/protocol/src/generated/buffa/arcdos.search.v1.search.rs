@@ -6095,6 +6095,16 @@ pub struct UpdatePhotoFaceRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub face_id: ::buffa::alloc::string::String,
+    /// When set for group_name, reject a rename if the selected face left this group.
+    ///
+    /// Field 9: `expected_group_id`
+    #[serde(
+        rename = "expectedGroupId",
+        alias = "expected_group_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub expected_group_id: ::buffa::alloc::string::String,
     #[serde(flatten)]
     pub change: ::core::option::Option<
         __buffa::oneof::update_photo_face_request::Change,
@@ -6109,6 +6119,7 @@ impl ::core::fmt::Debug for UpdatePhotoFaceRequest {
             .field("entry_id", &self.entry_id)
             .field("expected_revision", &self.expected_revision)
             .field("face_id", &self.face_id)
+            .field("expected_group_id", &self.expected_group_id)
             .field("change", &self.change)
             .finish()
     }
@@ -6165,7 +6176,15 @@ impl ::buffa::Message for UpdatePhotoFaceRequest {
                 __buffa::oneof::update_photo_face_request::Change::Hidden(_x) => {
                     size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
                 }
+                __buffa::oneof::update_photo_face_request::Change::Ungroup(x) => {
+                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
+                }
             }
+        }
+        if !self.expected_group_id.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.expected_group_id) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -6200,7 +6219,13 @@ impl ::buffa::Message for UpdatePhotoFaceRequest {
                 __buffa::oneof::update_photo_face_request::Change::Hidden(x) => {
                     ::buffa::types::put_bool_field(7u32, *x, buf);
                 }
+                __buffa::oneof::update_photo_face_request::Change::Ungroup(x) => {
+                    ::buffa::types::put_string_field(8u32, x, buf);
+                }
             }
+        }
+        if !self.expected_group_id.is_empty() {
+            ::buffa::types::put_string_field(9u32, &self.expected_group_id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6280,6 +6305,24 @@ impl ::buffa::Message for UpdatePhotoFaceRequest {
                     ),
                 );
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                self.change = ::core::option::Option::Some(
+                    __buffa::oneof::update_photo_face_request::Change::Ungroup(
+                        ::buffa::types::decode_string(buf)?,
+                    ),
+                );
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.expected_group_id, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -6292,6 +6335,7 @@ impl ::buffa::Message for UpdatePhotoFaceRequest {
         self.expected_revision.clear();
         self.face_id.clear();
         self.change = ::core::option::Option::None;
+        self.expected_group_id.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -6329,6 +6373,9 @@ impl<'de> ::serde::Deserialize<'de> for UpdatePhotoFaceRequest {
                     ::buffa::alloc::string::String,
                 > = None;
                 let mut __f_face_id: ::core::option::Option<
+                    ::buffa::alloc::string::String,
+                > = None;
+                let mut __f_expected_group_id: ::core::option::Option<
                     ::buffa::alloc::string::String,
                 > = None;
                 let mut __oneof_change: ::core::option::Option<
@@ -6374,6 +6421,24 @@ impl<'de> ::serde::Deserialize<'de> for UpdatePhotoFaceRequest {
                         }
                         "faceId" | "face_id" => {
                             __f_face_id = Some({
+                                struct _S;
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
+                                    type Value = ::buffa::alloc::string::String;
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
+                                        self,
+                                        d: D,
+                                    ) -> ::core::result::Result<
+                                        ::buffa::alloc::string::String,
+                                        D::Error,
+                                    > {
+                                        ::buffa::json_helpers::proto_string::deserialize(d)
+                                    }
+                                }
+                                map.next_value_seed(_S)?
+                            });
+                        }
+                        "expectedGroupId" | "expected_group_id" => {
+                            __f_expected_group_id = Some({
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::alloc::string::String;
@@ -6484,6 +6549,32 @@ impl<'de> ::serde::Deserialize<'de> for UpdatePhotoFaceRequest {
                                 );
                             }
                         }
+                        "ungroup" => {
+                            let v: ::core::option::Option<
+                                ::buffa::alloc::string::String,
+                            > = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            ::buffa::alloc::string::String,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_change.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'change'",
+                                        ),
+                                    );
+                                }
+                                __oneof_change = Some(
+                                    __buffa::oneof::update_photo_face_request::Change::Ungroup(
+                                        v,
+                                    ),
+                                );
+                            }
+                        }
                         _ => {
                             map.next_value::<::serde::de::IgnoredAny>()?;
                         }
@@ -6498,6 +6589,9 @@ impl<'de> ::serde::Deserialize<'de> for UpdatePhotoFaceRequest {
                 }
                 if let ::core::option::Option::Some(v) = __f_face_id {
                     __r.face_id = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_expected_group_id {
+                    __r.expected_group_id = v;
                 }
                 __r.change = __oneof_change;
                 Ok(__r)

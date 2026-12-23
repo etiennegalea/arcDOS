@@ -114,6 +114,7 @@ for (const source of ['files', 'photo info', 'photos', 'fullscreen'] as const) {
     await expect(grid.locator('svg image')).toHaveCount(2);
     const namedFace = grid.getByRole('button', { name: 'Face 1, Maya', exact: true });
     const crop = namedFace.locator('svg');
+    await expect(namedFace).toHaveCSS('border-top-width', '0px');
     await expect(crop).toHaveAttribute('preserveAspectRatio', 'xMidYMid meet');
     await expect(crop.locator('image')).toHaveAttribute('x', '0');
     const cropBounds = await crop.boundingBox();
@@ -124,6 +125,8 @@ for (const source of ['files', 'photo info', 'photos', 'fullscreen'] as const) {
     const newFace = grid.getByRole('button', { name: 'Face 2, ungrouped', exact: true });
     await expect(newFace).toHaveText('');
     await newFace.click();
+    await expect(newFace).toHaveAttribute('aria-pressed', 'true');
+    await expect(newFace).toHaveCSS('outline-style', 'none');
     const form = preview.getByRole('form', { name: 'Face corrections' });
     await expect(form).toBeVisible();
     await form.getByLabel('Group name', { exact: true }).fill('Alex');

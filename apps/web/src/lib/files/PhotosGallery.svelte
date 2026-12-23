@@ -20,6 +20,7 @@
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { PhotoFace, VectorFile } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
+  import ContextMenu, { type MenuAnchor } from './ContextMenu.svelte';
   import { searchableFileTypes } from './file-types';
   import Icon from './Icon.svelte';
   import LoadingSpinner from './LoadingSpinner.svelte';
@@ -28,6 +29,7 @@
   import PhotoSubjectCover from './PhotoSubjectCover.svelte';
   import Preview from './Preview.svelte';
   import type { GifPlayback } from './thumbnail-frame';
+  import './face-tile.css';
 
   type Photo = VectorFile & PhotoEntry;
   let { client, subjectSection, onSubjectChange, items = $bindable<PhotoEntry[]>([]), busy = $bindable(false), previewEntry,
@@ -81,6 +83,13 @@
   let peopleValue = $state('');
   let peopleError = $state('');
   let peopleRequest = $state.raw<AbortController>();
+  let groupMenu = $state.raw<(MenuAnchor & { group: NamedGroup })>();
+  let groupEdit = $state.raw<{ group: NamedGroup; action: 'rename' | 'ungroup' }>();
+  let groupDialog = $state<HTMLDialogElement>();
+  let groupName = $state('');
+  let groupError = $state('');
+  let groupRequest = $state.raw<AbortController>();
+  const groupDialogTitle = $props.id();
   let metadataRequest: AbortController | undefined;
   let refreshAfterLoad = false;
 
@@ -94,18 +103,13 @@
   const visiblePhotos = $derived(photos.filter(({ entry }) => visibility === 'all' ||
     (visibility === 'open' ? !entry.hidden : vaultUnlocked && entry.hidden)));
   const faceGroups = $derived(summarizeFaces(visiblePhotos));
-  const animalGroups = $derived(subjectSection === 'pets' ? summarizeAnimals(visiblePhotos) : []);
-  const subjects = $derived(subjectSection === 'pets' ? animalGroups : faceGroups);
-  const subject = $derived(subjectSection ? subjects.find((group) => group.id === subjectId) : undefined);
+  const availableSubjects = $derived(subjectSection === 'pets' ? summarizeAnimals(visiblePhotos) : faceGroups);
+  const subject = $derived(subjectSection ? availableSubjects.find((group) => group.id === subjectId) : undefined);
   const formats = $derived(unique(photos.map((photo) => extension(photo.entry.name))));
-  const filtered = $derived.by(() => {
+  const hasFilters = $derived(Boolean(category || person || faceGroup || format || mediaType));
+  const matchingPhotos = $derived.by(() => {
+    if (!hasFilters && !terms.length) return visiblePhotos;
     return visiblePhotos.filter((photo) => {
-      if (subjectSection) {
-        if (!subject) return false;
-        return subjectSection === 'people'
-          ? photo.faces.some((face) => !face.hidden && face.groupId === subject.id)
-          : photo.animalTypes.includes(subject.id);
-      }
       if (category === 'unclassified' ? photo.imageTopic : category && category !== `topic:${fold(photo.imageTopic)}`) return false;
       const visibleFaces = photo.faces.filter((face) => !face.hidden);
       if (faceGroup === 'any' ? !visibleFaces.length : faceGroup && !visibleFaces.some((face) => face.groupId === faceGroup)) return false;
@@ -115,9 +119,23 @@
       if (format && suffix !== format) return false;
       if (mediaType && (mediaType === 'images' ? !imageExtensions.includes(suffix) : !videoExtensions.includes(suffix))) return false;
       if (!terms.length || visualIds.has(photo.entry.entryId)) return true;
-      const metadata = fold([photo.path, photo.imageTopic, ...photo.tags, ...names].join(' '));
+      const metadata = fold([photo.path, photo.imageTopic, ...photo.tags, ...names, ...photo.animalTypes].join(' '));
       return terms.every((term) => metadata.includes(term));
-    }).map(({ entry, date }) => ({ entry, date }));
+    });
+  });
+  const subjects = $derived.by(() => {
+    if (!subjectSection || matchingPhotos === visiblePhotos) return availableSubjects;
+    if (subjectSection === 'pets') return summarizeAnimals(matchingPhotos);
+    const labels = new Map(faceGroups.map(({ id, label }) => [id, label]));
+    return summarizeFaces(matchingPhotos).map((group) => ({ ...group, label: labels.get(group.id) ?? group.label }));
+  });
+  const filtered = $derived.by(() => {
+    const selected = subject;
+    const matches = !subjectSection ? matchingPhotos : !selected ? [] : matchingPhotos.filter((photo) =>
+      subjectSection === 'people'
+        ? photo.faces.some((face) => !face.hidden && face.groupId === selected.id)
+        : photo.animalTypes.includes(selected.id));
+    return matches.map(({ entry, date }) => ({ entry, date }));
   });
   const mediaCount = $derived(filtered.some(({ entry }) => videoExtensions.includes(extension(entry.name))) ? 'media item' : 'photo');
   const resetKey = $derived(JSON.stringify([query, category, person, faceGroup, format, mediaType, visibility, includeVisual, refreshCount, subjectSection, subjectId]));
@@ -125,6 +143,9 @@
   $effect(() => { items = filtered; });
   $effect(() => { void previewEntry?.entryId; untrack(resetPreview); });
   $effect(() => { void subjectSection; subjectId = ''; subjectLimit = 24; });
+  $effect(() => {
+    if (groupDialog && !groupDialog.open) groupDialog.showModal();
+  });
 
   function fold(value: string) {
     return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -145,6 +166,57 @@
   }
 
   type SubjectGroup = { id: string; label: string; photos: number; entry: Entry; faceId?: string; named?: boolean };
+  type NamedGroup = SubjectGroup & { faceId: string };
+
+  function isNamedPerson(group: SubjectGroup): group is NamedGroup {
+    return subjectSection === 'people' && !!group.named && !!group.faceId;
+  }
+
+  function openGroupMenu(group: SubjectGroup, event: (KeyboardEvent | MouseEvent) & { currentTarget: HTMLButtonElement }) {
+    if (!isNamedPerson(group) || groupRequest) return;
+    if (event instanceof KeyboardEvent && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    event.preventDefault();
+    groupMenu = {
+      group, anchor: event.currentTarget,
+      point: event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : undefined
+    };
+  }
+
+  function editGroup(group: NamedGroup, action: 'rename' | 'ungroup') {
+    groupMenu = undefined;
+    groupName = group.label;
+    groupError = '';
+    groupEdit = { group, action };
+  }
+
+  async function saveGroup(event: SubmitEvent) {
+    event.preventDefault();
+    if (!groupEdit || groupRequest) return;
+    const { group, action } = groupEdit;
+    const name = groupName.trim();
+    if (action === 'rename' && !name) return;
+    const request = new AbortController();
+    groupRequest = request;
+    groupError = '';
+    try {
+      const { face } = await client.search.updatePhotoFace({
+        entryId: group.entry.entryId,
+        expectedRevision: group.entry.revision,
+        faceId: group.faceId,
+        expectedGroupId: action === 'rename' ? group.id : '',
+        change: action === 'rename' ? { case: 'groupName', value: name } : { case: 'ungroup', value: group.id }
+      }, rpcOptions(request.signal));
+      if (request.signal.aborted) return;
+      if (!face) throw new Error('The server did not return the corrected face.');
+      groupEdit = undefined;
+      if (action === 'rename') updateFace(face, true);
+      else refresh();
+    } catch (error) {
+      if (!request.signal.aborted) groupError = fileError(error);
+    } finally {
+      if (groupRequest === request) groupRequest = undefined;
+    }
+  }
 
   function summarizeFaces(items: Photo[]): SubjectGroup[] {
     const groups = new SvelteMap<string, { name: string; photos: number; entry: Entry; faceId: string }>();
@@ -198,7 +270,7 @@
     visualIds = noSelection;
     searching = false;
     searchError = false;
-    if (subjectSection || !enabled || !text || !terms.length) return;
+    if (!enabled || !text || !terms.length) return;
     const request = new AbortController();
     searching = true;
     const timer = setTimeout(async () => {
@@ -349,26 +421,19 @@
 
   onDestroy(() => {
     peopleRequest?.abort();
+    groupRequest?.abort();
     metadataRequest?.abort();
   });
 </script>
 
 {#snippet controls()}
-  {#if subjectSection}
-    {#if subject}
-      <button class="subject-back" type="button" onclick={() => selectSubject('')}>
-        <Icon name="back" size={16} />{subjectSection === 'people' ? 'All people' : 'All pets'}
-      </button>
-    {/if}
-    {@render visibilityControl()}
-  {:else}
-    <label class="photo-search">
-      <Icon name="search" size={17} />
-      <input type="search" bind:this={field} bind:value={query} maxlength="256" aria-label="Search photos" placeholder="Search" />
-    </label>
-    <button class="drive-semantic-toggle photo-match" type="button" aria-label="Match image content" title="Match image content"
-      aria-pressed={includeVisual} onclick={() => { includeVisual = !includeVisual; }}><Icon name="sparkles" size={18} /></button>
-  <MobileOptions label="Photo filters" always active={Boolean(category || person || faceGroup || format || mediaType)}>
+  <label class="photo-search">
+    <Icon name="search" size={17} />
+    <input type="search" bind:this={field} bind:value={query} maxlength="256" aria-label="Search photos" placeholder="Search" />
+  </label>
+  <button class="drive-semantic-toggle photo-match" type="button" aria-label="Match image content" title="Match image content"
+    aria-pressed={includeVisual} onclick={() => { includeVisual = !includeVisual; }}><Icon name="sparkles" size={18} /></button>
+  <MobileOptions label="Photo filters" always active={hasFilters || visibility !== 'all'}>
   <div class="controls">
     <label class="filter">
       Category
@@ -415,7 +480,6 @@
     </label>
   </div>
   </MobileOptions>
-  {/if}
 {/snippet}
 
 {#snippet visibilityControl()}
@@ -450,17 +514,25 @@
     <p class="gallery-error" role="alert">{loadError} <button type="button" onclick={refresh}>Try again</button></p>
   {/if}
   {#if subjectSection && !subject}
-    {#if !pending && !subjects.length && !loadError}
-      <p class="drive-placeholder">{subjectSection === 'people' ? 'No people detected in this view.' : 'No animals detected in this view.'}</p>
+    {#if !pending && !searching && !subjects.length && !loadError}
+      <p class="drive-placeholder">{availableSubjects.length ? (subjectSection === 'people' ? 'No people match these filters.' : 'No pets match these filters.')
+        : (subjectSection === 'people' ? 'No people detected in this view.' : 'No animals detected in this view.')}</p>
     {:else}
       <div class="subject-gallery" aria-label={subjectSection === 'people' ? 'Detected people' : 'Detected animals'}>
-        <ul class="subject-grid">
+        <ul class="subject-grid face-tile-grid">
           {#each subjects.slice(0, subjectLimit) as group (group.id)}
+            {@const count = group.photos.toLocaleString()}
             <li>
-              <button type="button" onclick={() => selectSubject(group.id)}>
+              <button type="button" class="face-tile" aria-label={`${group.label}, ${count} ${group.photos === 1 ? 'file' : 'files'}`}
+                aria-haspopup={isNamedPerson(group) ? 'menu' : undefined}
+                onclick={() => selectSubject(group.id)}
+                oncontextmenu={(event) => openGroupMenu(group, event)}
+                onkeydown={(event) => openGroupMenu(group, event)}>
                 <PhotoSubjectCover {client} entry={group.entry} faceId={group.faceId} />
-                <span class="subject-label" title={group.label}>{group.label}</span>
-                <span class="subject-count">{group.photos.toLocaleString()} {group.photos === 1 ? 'file' : 'files'}</span>
+                <span class="face-tile-caption with-count">
+                  <span class="face-tile-count">{count}</span>
+                  <span class="face-tile-name" title={group.label}>{group.label}</span>
+                </span>
               </button>
             </li>
           {/each}
@@ -471,7 +543,14 @@
       </div>
     {/if}
   {:else}
-    {#if subject}<h2 class="subject-title">{subject.label}</h2>{/if}
+    {#if subject}
+      <div class="subject-heading">
+        <button class="subject-back" type="button" onclick={() => selectSubject('')}>
+          <Icon name="back" size={16} />{subjectSection === 'people' ? 'All people' : 'All pets'}
+        </button>
+        <h2>{subject.label}</h2>
+      </div>
+    {/if}
     {#if !filtered.length && !pending && !searching && !loadError}
       <p class="drive-placeholder">{photos.length ? 'No photos match these filters.' : 'No photos have been discovered in this workspace.'}</p>
     {/if}
@@ -522,19 +601,52 @@
 
 {@render children({ controls, gallery, preview: mediaPreview, footer, key: resetKey, canSelectDays: !pending && !loadError && (!subjectSection || !!subject) })}
 
+{#if groupMenu}
+  {#key groupMenu}
+    {@const group = groupMenu.group}
+    <ContextMenu target={groupMenu} label={`Actions for ${group.label}`} onDismiss={() => { groupMenu = undefined; }}>
+      {#snippet children(close)}
+        <button type="button" role="menuitem" tabindex="-1" onclick={() => { close(); editGroup(group, 'rename'); }}>
+          <Icon name="rename" size={16} /> Rename
+        </button>
+        <button type="button" role="menuitem" tabindex="-1" onclick={() => { close(); editGroup(group, 'ungroup'); }}>
+          <Icon name="scissors" size={16} /> Ungroup
+        </button>
+      {/snippet}
+    </ContextMenu>
+  {/key}
+{/if}
+
+{#if groupEdit}
+  <dialog class="drive-dialog" bind:this={groupDialog} aria-labelledby={groupDialogTitle}
+    oncancel={(event) => { event.preventDefault(); if (!groupRequest) groupEdit = undefined; }}>
+    <form onsubmit={saveGroup}>
+      <h2 id={groupDialogTitle}>{groupEdit.action === 'rename' ? 'Rename face group' : 'Ungroup faces'}</h2>
+      {#if groupEdit.action === 'rename'}
+        <label for={`${groupDialogTitle}-name`}>Group name</label>
+        <input id={`${groupDialogTitle}-name`} bind:value={groupName} type="text" maxlength="48" required disabled={!!groupRequest} />
+      {:else}
+        <p>Separate the faces you can access in “{groupEdit.group.label}” into individual unnamed entries?</p>
+      {/if}
+      {#if groupError}<p class="drive-gate-error" role="alert">{groupError}</p>{/if}
+      <div class="drive-dialog-actions">
+        <button type="button" disabled={!!groupRequest} onclick={() => { groupEdit = undefined; }}>Cancel</button>
+        <button type="submit" class="drive-primary" disabled={!!groupRequest || (groupEdit.action === 'rename' && !groupName.trim())}>
+          {groupRequest ? 'Working…' : groupEdit.action === 'rename' ? 'Save name' : 'Ungroup'}
+        </button>
+      </div>
+    </form>
+  </dialog>
+{/if}
+
 <style>
   .gallery { display: flex; flex: 1; min-height: 0; flex-direction: column; }
   .subject-gallery { overflow: auto; padding: 1rem .25rem; }
-  .subject-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: .75rem; list-style: none; padding: 0; margin: 0 0 .75rem; }
+  .subject-grid { list-style: none; padding: 0; margin: 0 0 .75rem; }
   .subject-grid li { min-width: 0; }
-  .subject-grid button { display: grid; width: 100%; padding: 0 0 .55rem; gap: .2rem; text-align: left; background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .55rem; overflow: hidden; cursor: pointer; }
-  .subject-grid button:hover { background: var(--drive-hover); }
-  .subject-grid button:focus-visible { outline: 2px solid var(--drive-accent); outline-offset: 2px; }
-  .subject-label, .subject-count { padding-inline: .5rem; }
-  .subject-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
-  .subject-count { color: var(--drive-muted); font-size: .75rem; }
   .subject-back { display: inline-flex; gap: .35rem; align-items: center; padding: .4rem .55rem; background: var(--drive-surface); border: 1px solid var(--drive-border); border-radius: .4rem; cursor: pointer; }
-  .subject-title { margin: .5rem .25rem; font-size: 1rem; }
+  .subject-heading { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: .55rem; margin: .5rem .25rem; }
+  .subject-heading h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; min-width: 0; }
   .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; align-items: end; }
   .photo-search {
     box-sizing: border-box;

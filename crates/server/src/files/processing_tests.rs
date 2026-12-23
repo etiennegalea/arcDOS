@@ -137,7 +137,7 @@ fn face_pause_keeps_detections_names_and_blocks_new_or_inflight_scans() {
             &photo.id,
             &photo.revision,
             &original.id,
-            Correction::Name("Maya".into()),
+            Correction::Name("Maya".into(), String::new()),
         )
         .unwrap();
     store

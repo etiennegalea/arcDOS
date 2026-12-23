@@ -339,3 +339,9 @@ Run the pinned OpenCV Zoo NanoDet detector in the private worker on the same bou
 Keep the face queue and eligible progress counts aligned on source size, format, visibility and inherited pause settings. Report exclusion counts for open files and an authorized per-file scan status in the Faces tab. Keep the queue cursor across healthy worker probes so slow inputs cannot repeatedly send the scanner back to the beginning of the catalog. Log the first failure for a source revision and model with its format and a category, without file names or contents.
 
 Use the pinned Pillow HEIF integration in the existing resource-limited decoder child. Decode the oriented primary HEIC/HEIF image, enforce the source pixel and file size limits, and pass a reduced JPEG to the existing inference pipeline. Existing eligible HEIF files enter the background queue automatically. [Pillow HEIF documentation](https://pillow-heif.readthedocs.io/en/latest/options.html)
+
+## ADR 042 · Edit named face groups from Photos
+
+**Status** Accepted. Extends ADR 040.
+
+Use the existing face correction RPC with a revision-checked representative and the expected group ID. The server separates current members the caller can access in a single transaction, keeps the detections and their visibility, and marks the new memberships as manual. Locked vault members stay in their existing group. Photos reloads its authorized gallery after the operation.
