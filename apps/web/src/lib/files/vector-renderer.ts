@@ -66,6 +66,8 @@ export function createVectorRenderer(
   let points: Point[] = [];
   let mediaPoints: Point[] = [];
   let hovering = false;
+  let legendGroup: string | undefined;
+  let groups: string[] = [];
   let highlighted: Point | undefined;
   let thumbnailLoader: FileClient | undefined;
   let thumbnailsEnabled = true;
@@ -358,15 +360,16 @@ export function createVectorRenderer(
 
   function setColors(mode: ColorMode) {
     const colors = new Map<string, Color>();
-    const attribute = cloud.geometry.getAttribute('color') ?? new Float32BufferAttribute(points.length * 3, 3);
-    points.forEach(({ file }, index) => {
+    const attribute = cloud.geometry.getAttribute('color') ?? new Float32BufferAttribute(points.length * 4, 4);
+    groups = points.map(({ file }, index) => {
       const group = colorGroup(file, mode);
       let color = colors.get(group);
       if (!color) {
         color = new Color(groupColor(group, mode));
         colors.set(group, color);
       }
-      attribute.setXYZ(index, color.r, color.g, color.b);
+      attribute.setXYZW(index, color.r, color.g, color.b, legendGroup === undefined || group === legendGroup ? 1 : 0.32);
+      return group;
     });
     cloud.geometry.setAttribute('color', attribute);
     attribute.needsUpdate = true;
@@ -437,12 +440,18 @@ export function createVectorRenderer(
       }
       requestRender();
     },
-    highlight(point: Point | undefined, neighbors: Point[], hover: boolean) {
+    highlight(point: Point | undefined, neighbors: Point[], hover: boolean, group?: string) {
+      if (group !== legendGroup) {
+        legendGroup = group;
+        const colors = cloud.geometry.getAttribute('color');
+        groups.forEach((value, index) => colors.setW(index, group === undefined || value === group ? 1 : 0.32));
+        colors.needsUpdate = true;
+      }
       highlighted = point;
       hovering = hover && !!point;
       cloud.material.opacity = hovering ? 0.38 : 1;
-      connections.material.uniforms.opacity.value = hovering ? 0.12 : 0.22;
-      thumbnails.setHighlighted(point?.id, hovering);
+      connections.material.uniforms.opacity.value = hovering || group !== undefined ? 0.12 : 0.22;
+      thumbnails.setHighlighted(point?.id, hovering, group);
       scheduleThumbnails();
       if (neighbors.length * 2 > links.geometry.getAttribute('position').count) {
         links.geometry.dispose();

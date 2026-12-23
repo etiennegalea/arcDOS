@@ -987,6 +987,14 @@ test.describe('workspace file map', () => {
     const legendToggle = map.getByRole('button', { name: /^(Hide|Show) legend$/ });
     await expect(legend).toBeVisible();
     await expect(legend.locator('small')).toHaveCount(0);
+    const dotSnapshot = async () => createHash('sha256').update(
+      await canvas.screenshot({ style: '.legend { opacity: 0 !important; }' })
+    ).digest('hex');
+    const allGroups = await dotSnapshot();
+    await legend.getByText('.txt', { exact: true }).hover();
+    await expect.poll(dotSnapshot).not.toBe(allGroups);
+    await legendToggle.hover();
+    await expect.poll(dotSnapshot).toBe(allGroups);
     {
       const row = map.getByRole('list', { name: 'Map files' }).getByRole('button', { name: /report.txt/ });
       await row.hover();
@@ -1329,6 +1337,17 @@ test('shows picture and movie thumbnails in the file grid and File map', async (
   await search.getByRole('searchbox').hover();
   expect(bounds.height).toBeGreaterThan(page.viewportSize()!.height / 2);
   await expect.poll(() => mediaPixels(graph)).toBeGreaterThan(400);
+  const searchLegend = search.getByRole('list', { name: 'Color legend' });
+  await searchLegend.getByText('Images').hover();
+  await expect.poll(() => mediaPixels(graph)).toBeLessThan(400);
+  await search.getByRole('searchbox').hover();
+  await expect.poll(() => mediaPixels(graph)).toBeGreaterThan(400);
+  const viewport = search.locator('.map-viewport');
+  await expect(viewport).not.toHaveClass(/light-canvas/);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(viewport).toHaveClass(/light-canvas/);
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await expect(viewport).not.toHaveClass(/light-canvas/);
 });
 
 test('keeps search matches scrollable and opens results on mobile', async ({ page, baseURL }) => {

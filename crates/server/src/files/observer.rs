@@ -369,9 +369,9 @@ impl Worker {
             let binary = self.extractor.is_some()
                 && extract_client::format(&job.path).is_some()
                 && self.with_store(|store| {
-                    Ok(store.get(&job.id).is_ok_and(|entry| {
-                        !entry.hidden && !entry.trashed() && entry.revision == job.revision
-                    }))
+                    Ok(store
+                        .get(&job.id)
+                        .is_ok_and(|entry| !entry.trashed() && entry.revision == job.revision))
                 })?;
             if binary && !documents.is_empty() {
                 self.write_index(std::mem::take(&mut documents))?;

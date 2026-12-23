@@ -7,7 +7,6 @@
   import Icon from './Icon.svelte';
   import MobileOptions from './MobileOptions.svelte';
   import PaneResize from './PaneResize.svelte';
-  import VectorLegend from './VectorLegend.svelte';
   import VectorPlot, { type PlotStatus } from './VectorPlot.svelte';
   import type { IndexedPoint } from './vector-connections.worker';
   import { colorGroup, colorModes, groupColor, layoutFiles, projectedConnections, projectedNeighbors, spaceLabel, supportsImageTopic, type ColorMode, type Connection, type Point } from './vector-map';
@@ -38,7 +37,6 @@
   let vaultOnly = $state(false);
   let compact = $state(false);
   let autoRotate = $state(true);
-  let lightCanvas = $state(false);
   let bodyWidth = $state(0);
   let sidebarWidth = $state<number>();
   let measuredSidebarWidth = $state(0);
@@ -105,20 +103,8 @@
   $effect(() => { busy = loading || calculating || savingTopic; });
 
   onMount(() => {
-    const root = document.documentElement;
-    const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
-    function syncTheme() {
-      const theme = root.dataset.theme;
-      lightCanvas = theme === 'light' || (theme !== 'dark' && !systemDark.matches);
-    }
-    syncTheme();
-    const observer = new MutationObserver(syncTheme);
-    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-    systemDark.addEventListener('change', syncTheme);
     dialog.showModal();
     return () => {
-      observer.disconnect();
-      systemDark.removeEventListener('change', syncTheme);
       topicRequest?.abort();
       dialog.close();
     };
@@ -359,11 +345,10 @@
     <div class="map-body" bind:clientWidth={bodyWidth}
       style:--map-sidebar-width={sidebarWidth === undefined ? undefined : `${sidebarWidth}px`}
       style:--map-sidebar-max={`${sidebarMaximum}px`}>
-      <div class="map-viewport" class:light-canvas={lightCanvas} aria-busy={loading}>
-        <VectorPlot bind:this={plot} bind:status={plotStatus} label={topicMode ? 'Interactive three-dimensional image topics graph' : 'Interactive three-dimensional file embedding graph'}
-          points={visible} thumbnailClient={client} {showThumbnails} colorMode={pointColor} {autoRotate} {connections} {lightCanvas}
+      <VectorPlot toggleableLegend busy={loading} bind:this={plot} bind:status={plotStatus} label={topicMode ? 'Interactive three-dimensional image topics graph' : 'Interactive three-dimensional file embedding graph'}
+          points={visible} thumbnailClient={client} {showThumbnails} colorMode={pointColor} {autoRotate} {connections}
           hovering={!!hovered} activePoint={hovered ?? selected} activeNeighbors={hovered && hovered.id !== selectedId ? [] : neighbors}
-          shown={!loading && !error} onHover={(id) => { hoveredId = id; }} onSelect={selectNode} />
+          shown={!loading && !error} onHover={(id) => { hoveredId = id; }} onSelect={selectNode}>
         {#if loading}
           <p class="canvas-message" role="status">{loaded ? `Loading files… ${loaded.toLocaleString()} found` : 'Loading files…'}</p>
         {:else if error}
@@ -378,10 +363,8 @@
           <p class="canvas-message" role="status">3D rendering is unavailable in this browser. You can still browse the file list.</p>
         {:else if !plotReady}
           <p class="canvas-message" role="status">Starting 3D view…</p>
-        {:else}
-          <VectorLegend toggleable points={visible} mode={pointColor} />
         {/if}
-      </div>
+      </VectorPlot>
       <PaneResize panel="map-sidebar" width={measuredSidebarWidth} minimum={sidebarMinimum} maximum={sidebarMaximum}
         onResize={(width) => { sidebarWidth = width; }} />
       <aside id="drive-map-sidebar" class="map-files" aria-label="Files in map" bind:offsetWidth={measuredSidebarWidth}>
@@ -529,18 +512,6 @@
     display: grid;
     min-height: 0;
     grid-template-columns: minmax(0, 1fr) var(--map-sidebar-track);
-  }
-  .map-viewport { position: relative; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 48% 42%, #1c2b43 0%, #111b2c 46%, #0a111d 88%); color: #e2e8f0; }
-  .light-canvas {
-    --plot-overlay: #f9fbfff5;
-    --plot-border: #8da1bfaa;
-    --plot-text: #1b2a41;
-    --legend-shadow: 0 1px 3px white;
-    --plot-muted: #495e7d;
-    --plot-hover: #dfe9f8;
-    --plot-focus: #315a93;
-    background: radial-gradient(ellipse at 48% 42%, #fafcff 0%, #eaf0f9 52%, #d8e2f1 100%);
-    color: var(--plot-text);
   }
   .canvas-message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 0.5rem; margin: 0; padding: 1.5rem; text-align: center; }
   .canvas-message p { margin: 0; }

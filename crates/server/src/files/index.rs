@@ -381,7 +381,7 @@ pub(super) fn schedule_extraction(conn: &Connection) -> Result<()> {
     conn.execute(
         &format!("INSERT INTO index_jobs (entry_id)
          SELECT e.id FROM entries e JOIN search_state s ON s.entry_id=e.id
-         WHERE e.area=0 AND ({VISIBLE_ENTRY}) AND ({INDEXING_ALLOWED}) AND (s.extraction_version IS NULL OR s.extraction_version<>?1)
+         WHERE e.area=0 AND ({INDEXING_ALLOWED}) AND (s.extraction_version IS NULL OR s.extraction_version<>?1)
            AND (lower(e.path) GLOB '*.pdf' OR lower(e.path) GLOB '*.docx' OR lower(e.path) GLOB '*.xlsx')
          ON CONFLICT(entry_id) DO NOTHING"),
         [extract_client::VERSION],

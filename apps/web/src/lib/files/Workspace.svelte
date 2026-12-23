@@ -1184,7 +1184,7 @@
         {#if photos}{@render photos.gallery(canvas)}{:else}{@render canvas()}{/if}
 
         <footer class="drive-footer" class:drive-photo-footer={Boolean(photos)}>
-          <IndexingStatus {client} bind:busy={indexingBusy} onSettled={() => photosGallery?.refreshMetadata()} />
+          <IndexingStatus {client} {vaultUnlocked} bind:busy={indexingBusy} onSettled={() => photosGallery?.refreshMetadata()} />
           {#if photos}
             {@render photos.footer(selection.length)}
           {:else}

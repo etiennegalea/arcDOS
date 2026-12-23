@@ -353,3 +353,11 @@ Use the existing face correction RPC with a revision-checked representative and 
 Run the pinned quantized Florence-2 encoder and decoder in the existing private CPU worker. A bounded background queue reads live eligible rasters through the confined root and checks visibility, indexing settings, path and revision before publishing. Store the generated description and region labels, source revision, and model identity in the workspace catalog. Index the descriptions separately from native content and manual tags. Keyword retrieval preserves native ranking and adds deduplicated caption hits. CLIP stays available for image similarity and File map links.
 
 Report Florence-2 progress through the existing indexing snapshot. Persist terminal per-image outcomes alongside the caption so the outcome follows the same source revision and model checks. Re-evaluate old empty caption records whose outcomes were ambiguous, and preserve searchable captions. An independent background count refresh keeps the footer usable during inference. Exclude vaulted photos and refresh visibility for locked reads after vault changes.
+
+## ADR 044 · Process vaulted content in the background
+
+**Status** Accepted. Updates vault eligibility in ADR 030, ADR 035–037, ADR 039, ADR 041 and ADR 043.
+
+Include vaulted files in the queues for extraction, text and image embeddings, Florence-2 captions, and face and animal scans. Continue to enforce inherited processing rules, input limits, current source revisions, and confined reads. The existing background passes pick up files with missing results for the current model.
+
+Check vault access when returning search hits, map positions, image links, face groups, and indexing progress. Compute locked progress from visible files. Automatic face matching for open files uses prototypes from open photos. Vaulted photos may match prototypes from either scope.

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { colorGroup, colorLabel, groupColor, type ColorMode, type Point } from './vector-map';
 
-  let { points, mode = 'extension', toggleable = false }: { points: Point[]; mode?: ColorMode; toggleable?: boolean } = $props();
+  let { points, mode = 'extension', toggleable = false, onHover }: { points: Point[]; mode?: ColorMode; toggleable?: boolean; onHover: (group?: string) => void } = $props();
   const listId = $props.id();
   const rowHeight = 21;
   const overscan = 3;
@@ -28,6 +28,7 @@
     void expanded;
     if (list) list.scrollTop = 0;
     scrollTop = 0;
+    return () => onHover();
   });
 </script>
 
@@ -38,12 +39,13 @@
         onclick={() => { expanded = !expanded; }}>{expanded ? 'Hide legend' : 'Show legend'}</button>
     {/if}
     <ul id={listId} aria-label="Color legend" hidden={!expanded} bind:this={list} bind:clientHeight={height}
-      style:--legend-row-height={`${rowHeight}px`} onscroll={(event) => { scrollTop = event.currentTarget.scrollTop; }}>
+      style:--legend-row-height={`${rowHeight}px`} onscroll={(event) => { onHover(); scrollTop = event.currentTarget.scrollTop; }}>
       {#if expanded}
         {#if first}<li class="spacer" aria-hidden="true" style:height={`${first * rowHeight}px`}></li>{/if}
         {#each legend.slice(first, end) as [group], index (group)}
           {@const label = colorLabel(group, mode)}
-          <li aria-posinset={first + index + 1} aria-setsize={legend.length}>
+          <li onpointerenter={() => onHover(group)} onpointerleave={() => onHover()}
+            aria-posinset={first + index + 1} aria-setsize={legend.length}>
             <span class="swatch" aria-hidden="true" style:--swatch={groupColor(group, mode)}></span>
             <span class="label" title={label}>{label}</span>
           </li>
@@ -82,6 +84,8 @@
   button:focus-visible { outline: 2px solid var(--plot-focus, #b5cfff); outline-offset: 1px; }
   ul { min-height: 0; padding: 0 0.25rem; border: 0; background: transparent; color: var(--plot-text, white); text-shadow: var(--legend-shadow, 0 1px 3px #000); overflow: auto; overscroll-behavior: contain; list-style: none; }
   li { display: flex; box-sizing: border-box; height: var(--legend-row-height); min-width: 0; align-items: center; gap: 0.4rem; }
+  li:hover { background: var(--plot-overlay, #101a2cea); border-radius: 0.25rem; }
+  li:hover .swatch { outline: 1px solid currentColor; outline-offset: 2px; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .swatch { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--swatch); }
 </style>

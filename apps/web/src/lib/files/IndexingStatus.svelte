@@ -6,8 +6,8 @@
   const activePollMs = 2_000;
   const idlePollMs = 30_000;
 
-  let { client, onSettled, busy = $bindable(false) }: {
-    client: FileClient; onSettled?: () => void; busy?: boolean;
+  let { client, vaultUnlocked, onSettled, busy = $bindable(false) }: {
+    client: FileClient; vaultUnlocked: boolean; onSettled?: () => void; busy?: boolean;
   } = $props();
   let snapshot = $state.raw<GetIndexingStatusResponse | null>(null);
   let unavailable = $state(false);
@@ -209,7 +209,7 @@
   {#if faces}
     <span class="face-worker">Face worker: {faceWorker}</span>
     {#if faces.countsReady}
-      <span>{faceTotal.toLocaleString()} eligible {faceTotal === 1n ? 'file' : 'files'} · Open only</span>
+      <span>{faceTotal.toLocaleString()} eligible {faceTotal === 1n ? 'file' : 'files'} · {vaultUnlocked ? 'Vault included' : 'Open only'}</span>
       <div class="scan-counts" aria-label="Face scanning counts">
         <span>{faces.processedFiles.toLocaleString()} processed</span>
         <span>{faces.pendingFiles.toLocaleString()} pending</span>

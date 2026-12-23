@@ -176,7 +176,7 @@ fn queue_totals_and_details_agree_on_scan_exclusions() {
     assert_eq!(
         store.face_progress(MODEL, 1000).unwrap(),
         FaceCounts {
-            pending: 2,
+            pending: 3,
             oversized: 1,
             empty: 1,
             paused: 1,
@@ -184,6 +184,9 @@ fn queue_totals_and_details_agree_on_scan_exclusions() {
             ..Default::default()
         }
     );
+    store.with_vault_access(false, |store| {
+        assert_eq!(store.face_progress(MODEL, 1000).unwrap().pending, 2);
+    });
     let mut jobs = Vec::new();
     let mut after = String::new();
     while let Some(next) = store.next_face_job(&after, MODEL, 1000).unwrap() {
@@ -191,7 +194,10 @@ fn queue_totals_and_details_agree_on_scan_exclusions() {
         jobs.push(next.path);
     }
     jobs.sort();
-    assert_eq!(jobs, ["new.heic", "paused-backup/photo.jpg"]);
+    assert_eq!(
+        jobs,
+        ["hidden/photo.jpg", "new.heic", "paused-backup/photo.jpg"]
+    );
     let snapshot = FaceSnapshot {
         model: Some(MODEL.into()),
         max_file_bytes: 1000,
@@ -199,7 +205,7 @@ fn queue_totals_and_details_agree_on_scan_exclusions() {
     };
     for (path, status) in [
         ("new.heic", ScanStatus::Pending),
-        ("hidden/photo.jpg", ScanStatus::Vaulted),
+        ("hidden/photo.jpg", ScanStatus::Pending),
         ("paused/photo.jpg", ScanStatus::Paused),
         ("limit.jpg", ScanStatus::Oversized),
         ("empty.jpg", ScanStatus::Empty),
@@ -236,5 +242,47 @@ fn queue_totals_and_details_agree_on_scan_exclusions() {
     store
         .set_processing_options(&visible.id, &visible.revision, Some(true), None)
         .unwrap();
-    assert_eq!(store.face_progress(MODEL, 1000).unwrap().pending, 1);
+    assert_eq!(store.face_progress(MODEL, 1000).unwrap().pending, 2);
+}
+
+#[test]
+fn vaulted_faces_are_scanned_without_labeling_public_photos_from_private_groups() {
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path()).unwrap();
+    for name in ["vaulted.jpg", "also-vaulted.jpg", "public.jpg"] {
+        fs::write(data.path().join("files").join(name), name).unwrap();
+    }
+    let vaulted = entry(&store, "vaulted.jpg");
+    let other = entry(&store, "also-vaulted.jpg");
+    store
+        .set_entries_hidden(&[vaulted.id.clone(), other.id.clone()], true)
+        .unwrap();
+    store
+        .save_face_scan(&job(&vaulted), MODEL, Some(&[1; 32]), vec![face(0.1)])
+        .unwrap();
+    store
+        .save_face_scan(&job(&other), MODEL, Some(&[2; 32]), vec![face(0.1)])
+        .unwrap();
+    let private_faces = store
+        .photo_faces(&vaulted.id, &vaulted.revision, true)
+        .unwrap();
+    let other_faces = store.photo_faces(&other.id, &other.revision, true).unwrap();
+    assert_eq!(private_faces.0[0].group_id, other_faces.0[0].group_id);
+
+    let public = entry(&store, "public.jpg");
+    store
+        .save_face_scan(&job(&public), MODEL, Some(&[3; 32]), vec![face(0.1)])
+        .unwrap();
+    store.with_vault_access(false, |store| {
+        assert!(matches!(
+            store.photo_faces(&vaulted.id, &vaulted.revision, true),
+            Err(Error::NotFound)
+        ));
+        let public_faces = store
+            .photo_faces(&public.id, &public.revision, true)
+            .unwrap();
+        assert_ne!(private_faces.0[0].group_id, public_faces.0[0].group_id);
+        assert_eq!(store.face_progress(MODEL, 1000).unwrap().processed, 1);
+    });
+    assert_eq!(store.face_progress(MODEL, 1000).unwrap().processed, 3);
 }

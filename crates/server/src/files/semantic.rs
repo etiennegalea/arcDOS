@@ -867,7 +867,7 @@ impl IndexDb {
         let sql = format!(
             "SELECT s.entry_id, s.revision,
                     (e.area=0 AND e.path=s.indexed_path AND s.indexed_revision=s.revision
-                     AND ({VISIBLE_ENTRY}) AND ({INDEXING_ALLOWED})) IS TRUE,
+                     AND ({INDEXING_ALLOWED})) IS TRUE,
                     s.content_sha256, e.path, s.extension
              FROM search_state s JOIN entries e ON e.id=s.entry_id
              WHERE s.entry_id>?1 ORDER BY s.entry_id LIMIT ?2"
@@ -954,7 +954,7 @@ impl IndexDb {
                SELECT 1 FROM search_state s JOIN entries e ON e.id=s.entry_id
                WHERE s.entry_id=?1 AND e.area=0 AND e.path=s.indexed_path AND e.path=?4
                  AND s.revision=?2 AND s.indexed_revision=?2 AND s.content_sha256 IS ?3
-                 AND ({VISIBLE_ENTRY}) AND ({INDEXING_ALLOWED})
+                 AND ({INDEXING_ALLOWED})
              )"
         );
         Ok(self.catalog.prepare_cached(&sql)?.query_row(
@@ -1122,7 +1122,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_entries_are_not_sent_for_new_embeddings() {
+    fn vaulted_entries_are_embedded_and_filtered_from_locked_search() {
         let data = tempfile::tempdir().unwrap();
         let store = Store::open(data.path()).unwrap();
         fs::create_dir(data.path().join("files/private")).unwrap();
@@ -1150,12 +1150,27 @@ mod tests {
         store
             .set_entries_hidden(std::slice::from_ref(&folder.id), true)
             .unwrap();
-        assert!(!db.is_current(&selected).unwrap());
-        assert!(!db.save(selected, vec![vec![1.0, 0.0]]).unwrap());
+        assert!(db.is_current(&selected).unwrap());
         db.after.clear();
-        assert!(db.next().unwrap().0.is_none());
-        store.set_entries_hidden(&[folder.id], false).unwrap();
-        assert_eq!(db.next().unwrap().0.unwrap().texts, ["orchard"]);
+        let hidden = db.next().unwrap().0.unwrap();
+        assert_eq!(hidden.texts, ["orchard"]);
+        let id = hidden.id.clone();
+        assert!(db.save(hidden, vec![vec![1.0, 0.0]]).unwrap());
+        let state = data.path().join("state");
+        let snapshot = db.snapshot().unwrap();
+        assert_eq!(
+            snapshot.rank(&state, &[1.0, 0.0], 1, true).unwrap()[0]
+                .0
+                .source
+                .file_id,
+            id
+        );
+        assert!(
+            snapshot
+                .rank(&state, &[1.0, 0.0], 1, false)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

@@ -218,7 +218,7 @@ impl search_service::SearchService for FileApi {
         let access = self.rpc_vault_access(&ctx);
         if !access.validate()?
             && let Some(((total, pending, waiting), visible_faces, visible_captions)) = self
-                .run_with_access(access, move |store| {
+                .run_with_access(access.clone(), move |store| {
                     let Some(native) = store.visible_indexing_progress()? else {
                         return Ok(None);
                     };
@@ -242,12 +242,15 @@ impl search_service::SearchService for FileApi {
             if let Some(counts) = visible_faces {
                 faces.counts = counts;
                 faces.counts_ready = true;
+                faces.active = faces.worker == ScanWorkerStatus::Ready
+                    && (counts.pending > 0 || counts.failed > 0);
             }
             if let Some(counts) = visible_captions {
                 captions.counts = Some(counts);
-                captions.active &= counts.pending > 0;
+                captions.active = captions.worker == ScanWorkerStatus::Ready && counts.pending > 0;
             }
         }
+        access.validate()?;
         let caption_counts = captions.counts.unwrap_or_default();
         Response::ok(search_pb::GetIndexingStatusResponse {
             scanning: progress.scanning,
@@ -522,7 +525,6 @@ impl search_service::SearchService for FileApi {
             ScanStatus::Processed => search_pb::FaceScanStatus::Processed,
             ScanStatus::Failed => search_pb::FaceScanStatus::Failed,
             ScanStatus::Paused => search_pb::FaceScanStatus::Paused,
-            ScanStatus::Vaulted => search_pb::FaceScanStatus::Vaulted,
             ScanStatus::Oversized => search_pb::FaceScanStatus::Oversized,
             ScanStatus::Empty => search_pb::FaceScanStatus::Empty,
             ScanStatus::Unsupported => search_pb::FaceScanStatus::Unsupported,

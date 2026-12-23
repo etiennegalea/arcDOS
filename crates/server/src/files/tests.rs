@@ -432,11 +432,24 @@ async fn search_rpc_json(
     payload: Value,
     authorized: bool,
 ) -> (StatusCode, Value) {
+    search_rpc_with_vault(app, procedure, payload, authorized, None).await
+}
+
+async fn search_rpc_with_vault(
+    app: &Router,
+    procedure: &str,
+    payload: Value,
+    authorized: bool,
+    vault: Option<&str>,
+) -> (StatusCode, Value) {
     let mut request = Request::post(procedure)
         .header(header::CONTENT_TYPE, "application/json")
         .header("connect-protocol-version", "1");
     if authorized {
         request = request.header(header::AUTHORIZATION, format!("Bearer {FILE_TOKEN}"));
+    }
+    if let Some(vault) = vault {
+        request = request.header(super::SESSION_HEADER, vault);
     }
     let response = app
         .clone()
@@ -840,6 +853,151 @@ async fn caption_progress_distinguishes_pending_skipped_and_failed_photos() {
     })
     .await
     .expect("only the supported photo should complete");
+    service.abort();
+}
+
+#[tokio::test]
+async fn vaulted_photo_captions_and_vectors_are_available_only_to_unlocked_requests() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use crate::{WorkspaceConfig, hash_workspace_password, workspaces};
+
+    let fixture = tempdir().unwrap();
+    let data = fixture.path().join("data");
+    let web = fixture.path().join("web");
+    let token_file = fixture.path().join("token");
+    let hash_file = fixture.path().join("vault.hash");
+    let files = data.join("files");
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("portrait.jpg"), b"vaulted photo").unwrap();
+    fs::write(&token_file, FILE_TOKEN).unwrap();
+    let password = "test vault password for image backfill";
+    fs::write(&hash_file, hash_workspace_password(password).unwrap()).unwrap();
+    fs::set_permissions(&hash_file, fs::Permissions::from_mode(0o600)).unwrap();
+    {
+        let store = super::store::Store::open(&data).unwrap();
+        let photo = store.get_path("", &["portrait.jpg".into()]).unwrap();
+        store.set_entries_hidden(&[photo.id], true).unwrap();
+    }
+    let (registry, gate) = workspaces::router_and_gate(
+        &web,
+        &data,
+        WorkspaceConfig {
+            password_hash_file: Some(hash_file),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let initial = router(
+        registry,
+        Access::development(&web, &data, &token_file).unwrap(),
+    );
+    let (status, session) = search_rpc_json(
+        &initial,
+        "/arcdos.files.v1.WorkspaceService/UnlockWorkspace",
+        json!({"password":password}),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    let token = session["sessionToken"].as_str().unwrap();
+    tokio::task::spawn_blocking(move || drop(initial))
+        .await
+        .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let worker = AiClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        AI_TOKEN,
+    )
+    .unwrap();
+    let fake = Router::new()
+        .route(
+            "/healthz",
+            get(|| async {
+                Json(
+                    json!({"ready":true, "embedding":{"model":"words","dimensions":2},
+                "image_embedding":{"model":"pixels","dimensions":2},
+                "image_caption_model":"captions-v1"}),
+                )
+            }),
+        )
+        .route(
+            "/v1/caption-image",
+            post(|bytes: Bytes| async move {
+                assert_eq!(bytes.as_ref(), b"vaulted photo");
+                Json(json!({"model":"captions-v1","caption":"a turquoise raincoat"}))
+            }),
+        )
+        .route(
+            "/v1/embed-image",
+            post(|bytes: Bytes| async move {
+                assert_eq!(bytes.as_ref(), b"vaulted photo");
+                Json(json!({"model":"pixels","vectors":[[1.0,0.0]]}))
+            }),
+        )
+        .route(
+            "/v1/embed-image-query",
+            post(|Json(body): Json<Value>| async move {
+                let vectors = vec![[1.0, 0.0]; body["texts"].as_array().unwrap().len()];
+                Json(json!({"model":"pixels","vectors":vectors}))
+            }),
+        );
+    let service = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let app = router(
+        super::build_workspace(&web, &data, Some(worker), gate)
+            .unwrap()
+            .router,
+        Access::development(&web, &data, &token_file).unwrap(),
+    );
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let (status, unlocked) = search_rpc_with_vault(
+                &app,
+                SEARCH,
+                json!({"query":"turquoise raincoat"}),
+                true,
+                Some(token),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{unlocked}");
+            if unlocked["hits"][0]["position"]["space"] == "VECTOR_SPACE_IMAGE" {
+                assert_eq!(unlocked["hits"][0]["entry"]["hidden"], true);
+                let (status, keyword) = search_rpc_with_vault(
+                    &app,
+                    SEARCH,
+                    json!({"query":"turquoise raincoat","semanticEnabled":false}),
+                    true,
+                    Some(token),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "{keyword}");
+                if keyword["hits"][0]["path"] == "portrait.jpg" {
+                    let (status, progress) =
+                        search_rpc_with_vault(&app, INDEXING_STATUS, json!({}), true, Some(token))
+                            .await;
+                    assert_eq!(status, StatusCode::OK, "{progress}");
+                    if progress["captionScanning"]["processedFiles"] == "1" {
+                        break;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("vaulted photo should gain captions and an embedding");
+
+    let (_, locked) =
+        search_rpc_json(&app, SEARCH, json!({"query":"turquoise raincoat"}), true).await;
+    assert!(locked["hits"].is_null() || locked["hits"].as_array().is_some_and(Vec::is_empty));
+    let (_, map) = search_rpc_json(&app, VECTOR_FILES, json!({}), true).await;
+    assert!(map["files"].is_null() || map["files"].as_array().is_some_and(Vec::is_empty));
+    let (_, map) = search_rpc_with_vault(&app, VECTOR_FILES, json!({}), true, Some(token)).await;
+    assert_eq!(map["files"][0]["position"]["space"], "VECTOR_SPACE_IMAGE");
+    let progress = indexing_snapshot(&app).await;
+    assert!(progress.caption_scanning.counts_ready);
+    assert_eq!(progress.caption_scanning.processed_files, 0);
     service.abort();
 }
 

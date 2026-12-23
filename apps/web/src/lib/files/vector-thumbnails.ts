@@ -27,14 +27,16 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
   let visibleIds = new Set<string>();
   let load: FileClient | undefined;
   let colorMode: ColorMode = 'extension';
+  let legendGroup: string | undefined;
   let dimOthers = false;
   let highlightedId: string | undefined;
 
   function display(tile: Tile, point: Point) {
-    const color = point.id === highlightedId ? '#e5f0ff' : groupColor(colorGroup(point.file, colorMode), colorMode);
+    const group = colorGroup(point.file, colorMode);
+    const color = point.id === highlightedId ? '#e5f0ff' : groupColor(group, colorMode);
     const vaulted = point.file.entry?.hidden === true;
     if (tile.color !== color || tile.vaulted !== vaulted) paintTile(tile, color, vaulted);
-    tile.object.material.opacity = dimOthers && point.id !== highlightedId ? 0.38 : 1;
+    tile.object.material.opacity = legendGroup !== undefined && legendGroup !== group ? 0.32 : dimOthers && point.id !== highlightedId ? 0.38 : 1;
     tile.object.position.set(...point.position);
     tile.object.visible = true;
     visibleIds.add(point.id);
@@ -119,8 +121,9 @@ export function createVectorThumbnails(scene: Scene, redraw: () => void) {
       colorMode = mode;
       displayVisible();
     },
-    setHighlighted(id: string | undefined, dim: boolean) {
-      if (highlightedId === id && dimOthers === dim) return;
+    setHighlighted(id: string | undefined, dim: boolean, group?: string) {
+      if (highlightedId === id && dimOthers === dim && legendGroup === group) return;
+      legendGroup = group;
       dimOthers = dim;
       highlightedId = id;
       displayVisible();

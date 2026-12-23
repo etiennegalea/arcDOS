@@ -118,7 +118,7 @@ async fn refresh_counts(path: &Path, progress: &IndexingProgress) {
     loop {
         if let Some(model) = progress.caption_snapshot().model {
             let query_model = model.clone();
-            let counts = catalog(path, move |conn| Ok(counts(conn, &query_model)?)).await;
+            let counts = catalog(path, move |conn| Ok(counts(conn, &query_model, true)?)).await;
             progress.caption_counts(&model, counts.ok());
         }
         sleep(Duration::from_secs(2)).await;
@@ -146,7 +146,7 @@ fn next_job(conn: &Connection, after: &str, model: &str) -> Result<Option<Job>> 
         "SELECT e.id, e.path, s.revision FROM search_state s JOIN entries e ON e.id=s.entry_id
          LEFT JOIN image_captions c ON c.entry_id=e.id
          WHERE e.id>?1 AND e.area=0 AND s.entry_kind=1 AND ({INDEXED}) AND ({SUPPORTED})
-           AND ({VISIBLE_ENTRY}) AND ({INDEXING_ALLOWED}) AND s.size_bytes BETWEEN 1 AND ?3
+           AND ({INDEXING_ALLOWED}) AND s.size_bytes BETWEEN 1 AND ?3
            AND (c.entry_id IS NULL OR c.revision<>s.revision OR c.model<>?2)
          ORDER BY e.id LIMIT 1"
     );
@@ -161,7 +161,11 @@ fn next_job(conn: &Connection, after: &str, model: &str) -> Result<Option<Job>> 
         .optional()?)
 }
 
-pub(super) fn counts(conn: &Connection, model: &str) -> rusqlite::Result<CaptionCounts> {
+pub(super) fn counts(
+    conn: &Connection,
+    model: &str,
+    vault_unlocked: bool,
+) -> rusqlite::Result<CaptionCounts> {
     let sql = format!(
         "WITH candidates AS (
            SELECT CASE
@@ -171,7 +175,7 @@ pub(super) fn counts(conn: &Connection, model: &str) -> rusqlite::Result<Caption
                   END AS outcome
            FROM search_state s JOIN entries e ON e.id=s.entry_id
            LEFT JOIN image_captions c ON c.entry_id=e.id AND c.revision=s.revision AND c.model=?1
-           WHERE e.area=0 AND s.entry_kind=1 AND ({VISIBLE_ENTRY})
+           WHERE e.area=0 AND s.entry_kind=1 AND (?4 OR {VISIBLE_ENTRY})
              AND s.extension IN (SELECT value FROM json_each(?2))
          )
          SELECT count(*) FILTER (WHERE outcome=0), count(*) FILTER (WHERE outcome IS NULL),
@@ -182,7 +186,8 @@ pub(super) fn counts(conn: &Connection, model: &str) -> rusqlite::Result<Caption
         params![
             model,
             serde_json::json!(PHOTO_EXTENSIONS).to_string(),
-            MAX_IMAGE_BYTES as i64
+            MAX_IMAGE_BYTES as i64,
+            vault_unlocked
         ],
         |row| {
             Ok(CaptionCounts {
@@ -199,7 +204,7 @@ fn is_current(conn: &Connection, job: &Job) -> Result<bool> {
     let sql = format!(
         "SELECT EXISTS(SELECT 1 FROM search_state s JOIN entries e ON e.id=s.entry_id
           WHERE e.id=?1 AND e.path=?2 AND s.revision=?3 AND e.area=0 AND ({INDEXED})
-            AND ({VISIBLE_ENTRY}) AND ({INDEXING_ALLOWED}))"
+            AND ({INDEXING_ALLOWED}))"
     );
     Ok(
         conn.query_row(&sql, params![job.id, job.path, job.revision], |row| {

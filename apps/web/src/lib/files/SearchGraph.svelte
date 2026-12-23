@@ -4,7 +4,6 @@
   import Icon from './Icon.svelte';
   import MobileOptions from './MobileOptions.svelte';
   import type { FileClient } from './client';
-  import VectorLegend from './VectorLegend.svelte';
   import VectorPlot, { type PlotStatus } from './VectorPlot.svelte';
   import { colorModes, layoutFiles, type ColorMode, type Connection } from './vector-map';
 
@@ -55,16 +54,13 @@
     <button type="button" disabled={!ready} onclick={() => plot?.reset()}>Reset view</button>
     </MobileOptions>
   </figcaption>
-  <div class="plot">
-    <VectorPlot bind:this={plot} bind:status={plotStatus} label="Interactive three-dimensional search result graph"
+  <VectorPlot bind:this={plot} bind:status={plotStatus} label="Interactive three-dimensional search result graph"
       {points} {thumbnailClient} {colorMode} {autoRotate} connections={showConnections ? connections : undefined} {activePoint} {activeNeighbors}
-      {onHover} onSelect={openPoint} />
-    {#if ready}
-      <VectorLegend {points} mode={colorMode} />
-    {:else}
+      {onHover} onSelect={openPoint}>
+    {#if !ready}
       <p role="status">{plotStatus === 'unavailable' ? '3D rendering is unavailable in this browser.' : 'Starting 3D view…'}</p>
     {/if}
-  </div>
+  </VectorPlot>
 </figure>
 
 <style>
@@ -76,6 +72,5 @@
   button:hover:enabled { background: var(--drive-hover); }
   button[aria-pressed='true'] { border-color: var(--drive-accent); background: var(--drive-selected); }
   button:disabled { opacity: 0.5; }
-  .plot { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 48% 42%, #1c2b43 0%, #111b2c 46%, #0a111d 88%); }
-  .plot p { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 0.75rem; color: #d3dded; font-size: 0.8rem; text-align: center; }
+  p { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 0.75rem; font-size: 0.8rem; text-align: center; }
 </style>

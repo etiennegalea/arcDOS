@@ -739,11 +739,20 @@ impl Store {
         model: &str,
         max_file_bytes: u64,
     ) -> Result<super::progress::FaceCounts> {
-        faces::progress(self.catalog.connection(), model, max_file_bytes)
+        faces::progress(
+            self.catalog.connection(),
+            model,
+            max_file_bytes,
+            self.vault_unlocked(),
+        )
     }
 
     pub fn caption_progress(&self, model: &str) -> Result<super::progress::CaptionCounts> {
-        Ok(captions::counts(self.catalog.connection(), model)?)
+        Ok(captions::counts(
+            self.catalog.connection(),
+            model,
+            self.vault_unlocked(),
+        )?)
     }
 
     pub fn fail_face_scan(&self, job: &Job, model: &str) -> Result<bool> {
@@ -751,7 +760,7 @@ impl Store {
     }
 
     pub fn current_face_job(&self, job: &Job) -> Result<bool> {
-        self.with_vault_access(false, |store| {
+        self.with_vault_access(true, |store| {
             let current = store.current_search_entry(&job.id, Some(&job.revision))?;
             Ok(current.is_some_and(|entry| {
                 entry.location.path == job.path && !entry.processing.face_matching_disabled

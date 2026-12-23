@@ -6,6 +6,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU16, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use axum::{
@@ -22,7 +23,9 @@ use tempfile::TempDir;
 use tokio::{net::TcpListener, task::JoinHandle};
 
 use super::{Document, Job, search_expression};
-use crate::files::{extract_client::ExtractClient, store::Store};
+use crate::files::{
+    extract_client::ExtractClient, observer::Observer, progress::IndexingProgress, store::Store,
+};
 
 const TOKEN: &str = "fixture-extraction-token-0000000000000000";
 const SOURCE: &[u8] = b"synthetic binary document fixture";
@@ -244,6 +247,49 @@ async fn backfills_existing_documents_preserving_ids_tags_and_passage_locations(
     assert_eq!(worker.calls.load(Ordering::SeqCst), 3);
     fixture.store.schedule_extraction().unwrap();
     assert_eq!(fixture.pending_count(), 0);
+}
+
+#[tokio::test]
+async fn observer_backfills_vaulted_documents_and_only_exposes_text_when_unlocked() {
+    let worker = FakeWorker::start().await;
+    let fixture = Fixture::new();
+    let job = fixture.add("private.pdf");
+    fixture.metadata_only();
+    fixture.store.set_entries_hidden(&[job.id], true).unwrap();
+    let store = Arc::new(tokio::sync::Mutex::new(fixture.store));
+    let observer = Observer::start(
+        fixture.data.path().join("files"),
+        store.clone(),
+        Some(ExtractClient::new(&worker.origin, TOKEN).unwrap()),
+        IndexingProgress::new(),
+    )
+    .unwrap();
+    let query = search_expression("quasar").unwrap();
+    let indexed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            {
+                let store = store.lock().await;
+                let count = |store: &Store| {
+                    store
+                        .search(&query, &Default::default(), 10)
+                        .unwrap()
+                        .0
+                        .len()
+                };
+                if count(&store) == 1 {
+                    assert_eq!(store.with_vault_access(false, count), 0);
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    tokio::task::spawn_blocking(move || drop(observer))
+        .await
+        .unwrap();
+    indexed.expect("extracted text should be indexed while the document is vaulted");
+    assert_eq!(worker.calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

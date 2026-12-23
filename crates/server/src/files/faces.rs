@@ -241,13 +241,13 @@ async fn scan(
             }
             ImageRead::Ready(bytes, digest) => {
                 let guard = store.clone().lock_owned().await;
-                let (job, visible) = spawn_blocking(move || {
-                    let visible = guard.current_face_job(&job)?;
-                    Ok::<_, Error>((job, visible))
+                let (job, current) = spawn_blocking(move || {
+                    let current = guard.current_face_job(&job)?;
+                    Ok::<_, Error>((job, current))
                 })
                 .await
                 .map_err(|_| Error::Inconsistent)??;
-                if !visible {
+                if !current {
                     continue;
                 }
                 let extension =
@@ -303,7 +303,7 @@ pub(super) fn next_job(
            AND s.size_bytes>0 AND s.size_bytes<?4
            AND s.extension IN (SELECT value FROM json_each(?3))
            AND (scan.digest IS NULL OR scan.revision<>s.revision OR scan.model<>?2)
-           AND ({VISIBLE_ENTRY}) AND ({FACES_ALLOWED})
+           AND ({FACES_ALLOWED})
          ORDER BY e.id LIMIT 1"
     );
     Ok(conn
@@ -330,7 +330,12 @@ fn sql_size(bytes: u64) -> Result<i64> {
     i64::try_from(bytes).map_err(|_| Error::Inconsistent)
 }
 
-pub(super) fn progress(conn: &Connection, model: &str, max_file_bytes: u64) -> Result<FaceCounts> {
+pub(super) fn progress(
+    conn: &Connection,
+    model: &str,
+    max_file_bytes: u64,
+    vault_unlocked: bool,
+) -> Result<FaceCounts> {
     let sql = format!(
         "WITH candidates AS (
            SELECT CASE
@@ -347,7 +352,7 @@ pub(super) fn progress(conn: &Connection, model: &str, max_file_bytes: u64) -> R
            FROM entries e JOIN search_state s ON s.entry_id=e.id
            LEFT JOIN face_scans scan ON scan.entry_id=e.id
            LEFT JOIN face_scan_failures failure ON failure.entry_id=e.id
-           WHERE e.area=0 AND s.entry_kind=1 AND s.size_bytes IS NOT NULL AND ({VISIBLE_ENTRY})
+           WHERE e.area=0 AND s.entry_kind=1 AND s.size_bytes IS NOT NULL AND (?5 OR {VISIBLE_ENTRY})
              AND (s.extension IN (SELECT value FROM json_each(?3))
                   OR s.extension IN (SELECT value FROM json_each(?4)))
          )
@@ -367,6 +372,7 @@ pub(super) fn progress(conn: &Connection, model: &str, max_file_bytes: u64) -> R
             sql_size(max_file_bytes)?,
             serde_json::to_string(EXTENSIONS)?,
             serde_json::to_string(&PHOTO_EXTENSIONS)?,
+            vault_unlocked,
         ],
         |row| {
             Ok(FaceCounts {
@@ -389,7 +395,6 @@ pub(super) enum ScanStatus {
     Processed,
     Failed,
     Paused,
-    Vaulted,
     Oversized,
     Empty,
     Unsupported,
@@ -402,9 +407,6 @@ pub(super) fn scan_status(
 ) -> Result<ScanStatus> {
     if !supports_file(&file.name, file.entry.kind) {
         return Ok(ScanStatus::Unsupported);
-    }
-    if file.hidden {
-        return Ok(ScanStatus::Vaulted);
     }
     if file.processing.face_matching_disabled {
         return Ok(ScanStatus::Paused);
@@ -435,7 +437,7 @@ pub(super) fn fail(conn: &Connection, job: &Job, model: &str) -> Result<bool> {
             "INSERT INTO face_scan_failures (entry_id, revision, model)
          SELECT e.id, s.revision, ?4 FROM entries e JOIN search_state s ON s.entry_id=e.id
          WHERE e.id=?1 AND e.path=?2 AND s.revision=?3 AND e.area=0
-           AND ({VISIBLE_ENTRY}) AND ({FACES_ALLOWED})
+           AND ({FACES_ALLOWED})
          ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision, model=excluded.model
          WHERE face_scan_failures.revision<>excluded.revision OR face_scan_failures.model<>excluded.model"
         ),
@@ -723,13 +725,18 @@ fn regroup(
 type Prototype = (String, Vec<f32>);
 
 fn prototypes(conn: &Connection, model: &str, entry: &str) -> Result<Vec<Prototype>> {
+    // A public photo can only join a group represented by another public photo.
     let sql = format!(
-        "SELECT g.id, sample.embedding
+        "WITH source AS (
+           SELECT NOT ({VISIBLE_ENTRY}) AS hidden FROM entries e WHERE e.id=?2 AND e.area=0
+         )
+         SELECT g.id, sample.embedding
          FROM face_groups g JOIN photo_faces sample ON sample.ordinal=(
            SELECT f.ordinal FROM photo_faces f
            JOIN entries e ON e.id=f.entry_id JOIN search_state s ON s.entry_id=e.id
            WHERE f.group_id=g.id AND f.model=?1 AND f.hidden=0 AND f.entry_id<>?2
-             AND e.area=0 AND s.revision=f.revision AND ({VISIBLE_ENTRY})
+             AND e.area=0 AND s.revision=f.revision
+             AND ((SELECT hidden FROM source) OR ({VISIBLE_ENTRY}))
            ORDER BY f.ordinal LIMIT 1
          )
          ORDER BY (g.name<>'') DESC, g.id LIMIT ?3"
@@ -1167,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_photos_are_skipped_and_their_groups_require_unlocking() {
+    fn moving_to_a_vaulted_only_group_requires_unlocking() {
         let catalog = Catalog::open(std::path::Path::new(":memory:")).unwrap();
         let conn = catalog.connection();
         let public = fixture(conn, "public");
@@ -1183,11 +1190,6 @@ mod tests {
         .unwrap();
         conn.execute("UPDATE entries SET hidden=1 WHERE id=?1", [&private.id])
             .unwrap();
-        assert_eq!(
-            next_job(conn, "", "v2", 1000).unwrap().unwrap().id,
-            public.id
-        );
-        assert!(next_job(conn, &public.id, "v2", 1000).unwrap().is_none());
         let public_face = list(conn, &public.id, "r1").unwrap().pop().unwrap();
         let private_face = list(conn, &private.id, "r1").unwrap().pop().unwrap();
         assert!(matches!(
