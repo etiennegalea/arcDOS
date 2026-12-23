@@ -44,10 +44,6 @@
   const layouts = ['List', 'Split', 'Map'] as const;
   const preference = 'arcdos.search.layout';
   let layout = $state<Layout>('Split');
-  let mapMounted = $state(false);
-  let bodyWidth = $state(0);
-  let mapWidth = $state<number>();
-  const track = $derived(Math.min(Math.max(320, mapWidth ?? Math.round(bodyWidth * 0.4)), Math.max(320, bodyWidth - 300)));
   function chooseLayout(next: Layout) {
     layout = next;
     hoveredId = focusedId = '';
@@ -208,6 +204,23 @@
       || event.clientY < bounds.top || event.clientY >= bounds.bottom;
   }
 
+  let pendingPreview = $state('');
+  $effect(() => {
+    const id = pendingPreview;
+    if (!id) return;
+    if (hasPreview) { pendingPreview = ''; return; }
+    // Keep the row under the pointer until a possible second click.
+    const timer = setTimeout(() => { selectedId = id; pendingPreview = ''; }, 250);
+    return () => clearTimeout(timer);
+  });
+
+  function clickHit(entry: Entry, event: MouseEvent, singleClick: boolean | undefined) {
+    pendingPreview = '';
+    if (!event.detail || singleClick) openHit(entry);
+    else if (!hasPreview && event.detail === 1 && (event as PointerEvent).pointerType === 'mouse') pendingPreview = entry.entryId;
+    else selectedId = entry.entryId;
+  }
+
   function openHit(entry: Entry) {
     modal.close();
     onOpen(entry);
@@ -339,10 +352,17 @@
       && (!vaultOnly || file.entry?.hidden)
       && (topicMode ? supportsImageTopic(file) : space === undefined || (file.position?.space ?? VectorSpace.UNSPECIFIED) === space));
   });
+  const hasPreview = $derived(!!selectedId && rows.some(row => row.entry?.entryId === selectedId));
+  let bodyWidth = $state(0);
+  let mapWidth = $state<number>();
+  const maximumMapWidth = $derived(Math.max(300, Math.floor(bodyWidth * (hasPreview ? .72 : 1)) - 300));
+  const track = $derived(Math.min(Math.max(300, mapWidth ?? Math.round(bodyWidth * (hasPreview ? .38 : .4))), maximumMapWidth));
+  let sheetHeight = $state(52);
   const showMap = $derived(layout !== 'List' && !waiting && !failure && !!rows.length);
-  $effect(() => { if (showMap) mapMounted = true; });
+
   $effect(() => {
     void rows;
+    pendingPreview = '';
     limit = 80;
     if (results) results.scrollTop = 0;
   });
@@ -491,8 +511,9 @@
           {#if topicMode}<button type="button" onclick={() => { view = 'embeddings'; batchMode = false; batchIds = []; }}>Show all types</button>{/if}
         </p>
       {/if}
-      <div class="search-matches" class:split={layout === 'Split'} bind:clientWidth={bodyWidth}
-        style:--map-sidebar-track={track + 'px'} hidden={waiting || !!failure || !rows.length}>
+      <div class="search-matches" class:split={layout === 'Split'} class:with-preview={hasPreview}
+        bind:clientWidth={bodyWidth}
+        style:--sheet={sheetHeight + '%'} style:--map-sidebar-track={track + 'px'} hidden={waiting || !!failure || !rows.length}>
         <div class="list-pane" hidden={layout === 'Map'}>
           <ol aria-label="Search matches" bind:this={results} onscroll={(event) => {
             const list = event.currentTarget;
@@ -501,7 +522,7 @@
             {#each rows.slice(0, limit) as hit (hit.entry?.entryId)}
               {#if hit.entry}
                 {@const entry = hit.entry}
-                {@const singleClick = openWithOneClick ?? false}
+                {@const singleClick = entry.kind === EntryKind.DIRECTORY && openWithOneClick}
                 <li data-entry-id={entry.entryId} class:highlighted={(activeId || selectedId) === entry.entryId}
                   onpointerenter={() => { hoveredId = entry.entryId; }} onpointerleave={() => { hoveredId = ''; }}
                   onfocusin={() => { focusedId = entry.entryId; }} onfocusout={() => { focusedId = ''; }}
@@ -513,7 +534,7 @@
                   {/if}
                   <div class="hit">
                     <button class="hit-open" type="button" aria-label={entry.name} aria-haspopup="menu"
-                      onclick={(event) => { selectedId = entry.entryId; if (event.detail === 0 || (singleClick && event.detail === 1)) openHit(entry); }}
+                      onclick={(event) => clickHit(entry, event, singleClick)}
                       ondblclick={singleClick ? undefined : () => openHit(entry)}
                       onkeydown={(event) => contextMenuKey(entry, event)}>
                       <span class="hit-icon">
@@ -551,18 +572,14 @@
           </ol>
         </div>
         {#if layout === 'Split'}
-          <PaneResize panel="map-sidebar" width={track} minimum={320} maximum={Math.max(320, bodyWidth - 300)}
+          <PaneResize panel="map-sidebar" width={track} minimum={300} maximum={maximumMapWidth}
             onResize={(width) => { mapWidth = width; }} />
         {/if}
-        <div class="map-pane" role="figure" aria-label="Embedding graph" id="drive-map-sidebar" hidden={!showMap}>
-          {#if mapMounted}
-            <SearchGraph {client} {rows} {links} {showMap} {activeId} bind:selectedId bind:view
+        <SearchGraph {client} {rows} {links} {showMap} {activeId} bind:sheetHeight bind:selectedId bind:view
               bind:batchIds bind:batchMode bind:editingTopics bind:busy={graphBusy}
               onHover={(id) => { hoveredId = id; revealMatch(id); }} onReveal={revealMatch}
               onOpen={openHit} onMenu={(entry, anchor) => { entryMenu = { entry, anchor }; }}
               onTopicsChanged={updateTopics} onBatch={() => { if (layout === 'Map') chooseLayout('Split'); }} />
-          {/if}
-        </div>
       </div>
     </div>
     <footer class="search-footer">
@@ -589,7 +606,7 @@
   .search-heading, .search-toolbar, .search-query { display: flex; align-items: center; gap: 0.65rem; }
   .search-heading { justify-content: space-between; }
   .search-toolbar { gap: 0.4rem; }
-  .filter-toggle { height: 2rem; }
+  .filter-toggle, .search-toolbar .drive-semantic-toggle { height: 2.4rem; }
   .filter-toggle.filter-active { border-color: var(--drive-accent); background: var(--drive-selected); }
   .search-heading-actions, .search-map { display: flex; flex: none; align-items: center; gap: 0.35rem; }
   .search-map { min-height: 2rem; padding: 0.25rem 0.45rem; border: 1px solid var(--drive-border); border-radius: 0.4rem; background: var(--drive-surface); color: var(--drive-text); font-size: 0.8rem; }
@@ -607,7 +624,7 @@
   .search-query {
     flex: 1;
     min-width: 0;
-    padding: 0.38rem 0.48rem 0.38rem 0.68rem;
+    padding: 0.29rem 0.48rem 0.38rem 0.68rem;
     border: 1px solid var(--drive-border);
     border-radius: 0.55rem;
     background: var(--drive-bg);
@@ -672,10 +689,15 @@
   .search-body > p { margin: 0.38rem 0.4rem 0.65rem; color: var(--drive-muted); }
   .search-body > .drive-gate-error { color: var(--drive-error); }
   .search-matches { position: relative; display: grid; flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-  .search-matches.split { grid-template-columns: minmax(0, 1fr) var(--map-sidebar-track); }
-  .list-pane, .map-pane { display: flex; min-height: 0; min-width: 0; }
-  .split .list-pane { padding-right: 1rem; }
-  .map-pane { position: relative; border-radius: .6rem; border: 1px solid var(--drive-border); overflow: hidden; container-type: inline-size; }
+  .search-matches.split { grid-template-columns: var(--map-sidebar-track) minmax(0, 1fr); }
+  .search-matches.with-preview { grid-template-columns: minmax(0, 1fr) 28%; }
+  .search-matches.split.with-preview { grid-template-columns: var(--map-sidebar-track) minmax(0, 1fr) 28%; }
+  .list-pane { display: flex; min-height: 0; min-width: 0; }
+  .split .list-pane { margin-left: 1rem; }
+  .with-preview .list-pane { margin-right: .875rem; }
+  .with-preview ol { padding-right: .45rem; }
+  .with-preview .hit-open { min-height: 4.875rem; }
+  .with-preview .hit-open strong { font-size: .94rem; }
   [hidden] { display: none; }
   .layouts { display: flex; align-items: center; gap: .28rem; }
   .layouts { border-radius: .5rem; border: 1px solid var(--drive-border); padding: 2px; background: var(--drive-bg); }
@@ -730,10 +752,23 @@
 
   .search-footer kbd { padding: 0.04rem 0.25rem; border: 1px solid var(--drive-border); border-radius: 0.2rem; }
 
+  @container (min-width: 761px) and (max-width: 980px) {
+    .search-matches.split.with-preview { grid-template-columns: minmax(0, 1fr) 39%; grid-template-rows: 1fr 1fr; }
+    .split.with-preview .list-pane { margin-left: 0; }
+    .split.with-preview :global(.map-sidebar) { display: none; }
+    .split.with-preview :global(.selection) { grid-area: 1 / 2 / 3 / 3; }
+  }
   @container (max-width: 760px) {
-     .split .list-pane { padding: 0 0 .5rem; }
+    .list-pane, .split .list-pane, .with-preview .list-pane { margin: 0; }
     .split :global(.map-sidebar) { display: none; }
+    .search-matches.with-preview { grid-template: minmax(0, 1fr) var(--sheet) / minmax(0, 1fr); }
     .search-matches.split { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); }
+    .search-matches.split.with-preview { grid-template: minmax(0, 1fr) minmax(0, 1fr) var(--sheet) / minmax(0, 1fr); }
+    .search-body { padding: .45rem .45rem 0; }
+    .search-controls { padding: .7rem; gap: .7rem; }
+    .search-footer { padding-block: .35rem; }
+    .layouts button { min-height: 2rem; }
+    .search-query { padding-block: .25rem; }
   }
   @container (max-width: 630px) {
     .search-footer > :not(.match-count) { display: none; }

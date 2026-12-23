@@ -19,6 +19,7 @@
     modal?: boolean;
     photoFullscreen?: boolean;
     infoOnly?: boolean;
+    inlineDetails?: Snippet<[string, number]>;
     path?: string;
     extraDetails?: Snippet;
     imageOverlay?: Snippet;
@@ -29,8 +30,8 @@
     editOnOpen?: boolean;
     onSaveText?: (entry: Entry, text: string, signal: AbortSignal) => Promise<void>;
     onClose: () => void;
-    onDownload: (entry: Entry) => void;
-    onOpenFolder: (entry: Entry) => void;
+    onDownload?: (entry: Entry) => void;
+    onOpenFolder?: (entry: Entry) => void;
     onOpenFile?: (entry: Entry) => void;
   }
 
@@ -40,9 +41,10 @@
     | { kind: 'pdf'; blob: Blob }
     | { kind: 'loading' | 'folder' };
 
-  let { entry, client, load, busy = $bindable(false), modal = false, photoFullscreen = false, infoOnly = false, path,
+  let { entry, client, load, busy = $bindable(false), modal = false, photoFullscreen = false, infoOnly = false, inlineDetails, path,
     extraDetails, imageOverlay, onFaceChange, gifPlayback = 'hover', previous, next, editOnOpen = false,
     onSaveText, onClose, onDownload, onOpenFolder, onOpenFile }: Props = $props();
+  let pageCount = $state(0);
   let panel = $state<HTMLElement>();
   let dialog = $state<HTMLDialogElement>();
   let photoDetailsOpen = $state(false);
@@ -309,6 +311,7 @@
   }
 
   onMount(() => {
+    if (inlineDetails) return;
     function escape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], :popover-open')) return;
       event.preventDefault();
@@ -323,6 +326,7 @@
 
   $effect(() => {
     const selected = entry;
+    pageCount = 0;
     const metadataOnly = infoOnly;
     const activeClient = client;
     const startEditing = editOnOpen && !!onSaveText;
@@ -381,7 +385,7 @@
         return;
       }
       const media = previewMedia(selected.name);
-      if (metadataOnly) {
+      if (metadataOnly || (inlineDetails && media?.kind === 'image' && selected.sizeBytes > BigInt(media.limit))) {
         if (media?.kind !== 'image') {
           preview = { kind: 'unavailable', message: '' };
           return;
@@ -578,7 +582,7 @@
         </button>
       {/if}
     {:else if preview.kind === 'pdf'}
-      <PdfPreview blob={preview.blob} name={entry.name} />
+      <PdfPreview fit={!!inlineDetails} bind:pageCount blob={preview.blob} name={entry.name} />
     {:else if preview.kind === 'audio'}
       <audio src={preview.url} aria-label={entry.name} controls preload="metadata" onerror={playbackError}></audio>
     {:else if preview.kind === 'video'}
@@ -591,12 +595,12 @@
 {#snippet footer()}
   <footer>
     {#if entry.kind === EntryKind.DIRECTORY}
-      <button type="button" class="download" disabled={entry.trashed} onclick={() => onOpenFolder(entry)}>Open folder</button>
+      <button type="button" class="download" disabled={entry.trashed} onclick={() => onOpenFolder?.(entry)}>Open folder</button>
     {:else}
       {#if infoOnly && onOpenFile}
         <button type="button" class="open-file" disabled={entry.trashed} onclick={() => onOpenFile?.(entry)}>Open file</button>
       {/if}
-      <button type="button" class="download" disabled={entry.trashed} onclick={() => onDownload(entry)}>Download</button>
+      <button type="button" class="download" disabled={entry.trashed} onclick={() => onDownload?.(entry)}>Download</button>
     {/if}
   </footer>
 {/snippet}
@@ -643,7 +647,10 @@
   {@render footer()}
 {/snippet}
 
-{#if isModal}
+{#if inlineDetails}
+  <div class="inline-media">{@render mediaContent()}</div>
+  {@render inlineDetails(sizeLabel(), pageCount)}
+{:else if isModal}
   <dialog class="preview preview-modal" class:photo-fullscreen={photoFullscreen} class:info-panel={infoOnly}
     class:photo-details-open={photoDetailsOpen} bind:this={dialog} aria-labelledby={titleId}
     onkeydown={keyboard}
@@ -778,6 +785,9 @@
   }
 
   .content { position: relative; }
+  .inline-media { display: flex; flex: 1; min-height: 0; container-type: size; }
+  .inline-media .content { grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; }
+  .inline-media :is(img, video) { max-height: 100cqh; }
   .photo-fullscreen .reading-text {
     justify-items: stretch;
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);

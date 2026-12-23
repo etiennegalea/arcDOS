@@ -24,7 +24,7 @@
 
   function move(event: PointerEvent) {
     if (drag?.pointerId !== event.pointerId) return;
-    drag.lastWidth = bounded(drag.width + drag.x - event.clientX);
+    drag.lastWidth = bounded(drag.width + (panel === 'map-sidebar' ? 1 : -1) * (event.clientX - drag.x));
     onResize(drag.lastWidth);
   }
 
@@ -36,10 +36,11 @@
   }
 
   function resizeByKey(event: KeyboardEvent) {
+    const step = panel === 'map-sidebar' ? -16 : 16;
     let next: number;
     switch (event.key) {
-      case 'ArrowLeft': next = width + 16; break;
-      case 'ArrowRight': next = width - 16; break;
+      case 'ArrowLeft': next = width + step; break;
+      case 'ArrowRight': next = width - step; break;
       case 'Home': next = minimum; break;
       case 'End': next = maximum; break;
       default: return;
@@ -67,7 +68,7 @@
     touch-action: none;
   }
   .preview { right: var(--drive-preview-track); transform: translateX(50%); }
-  .map-sidebar { right: var(--map-sidebar-track); transform: translateX(-30%); }
+  .map-sidebar { left: var(--map-sidebar-track); transform: translateX(30%); }
   .map-sidebar::before { background: var(--drive-border); height: 2.5rem; margin-block: auto; }
   div::before {
     position: absolute;

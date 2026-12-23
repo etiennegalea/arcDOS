@@ -6,6 +6,7 @@
   } = $props();
 
   const paths: Readonly<Record<string, string>> = {
+    open: 'M14 4H20V10M20 4L10 14M10 5H4V20H19V14',
     folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
     'folder-plus': 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v7m-3.5-3.5h7',
     file: 'M6 3h8l4 4v14H6zM14 3v5h4',

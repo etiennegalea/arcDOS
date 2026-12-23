@@ -1,3 +1,4 @@
+import { samplePdf } from './sample-pdf';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
@@ -1097,10 +1098,10 @@ test.describe('workspace file map', () => {
     const handle = (await splitter.boundingBox())!;
     await page.mouse.move(handle.x + handle.width / 2, handle.y + 25);
     await page.mouse.down();
-    await page.mouse.move(handle.x + handle.width / 2 - 48, handle.y + 25, { steps: 4 });
+    await page.mouse.move(handle.x + handle.width / 2 + 48, handle.y + 25, { steps: 4 });
     await page.mouse.up();
     await expect(splitter).toHaveAttribute('aria-valuenow', String(initialSidebar + 48));
-    await splitter.press('ArrowRight');
+    await splitter.press('ArrowLeft');
     await expect(splitter).toHaveAttribute('aria-valuenow', String(initialSidebar + 32));
     await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(initialSidebar + 32);
 
@@ -2217,6 +2218,7 @@ test('keeps one workspace, query, camera and selection across List, Split and Ma
         y: Math.sin(index * 2.4) * Math.sqrt(index), z: Math.sin(index) }
     };
   });
+  await page.route('**/api/files/v1/2/content', route => route.fulfill({ contentType: 'application/pdf', body: samplePdf() }));
   let catalogs = 0;
   let searches = 0;
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', route => {
@@ -2244,15 +2246,29 @@ test('keeps one workspace, query, camera and selection across List, Split and Ma
   await expect(dialog.getByText('42 matches')).toBeVisible();
   const row = layout('Coastal survey report.pdf');
   await row.hover();
-  const canvas = dialog.locator('canvas');
+  const canvas = dialog.locator('.map-pane canvas');
   await expect(canvas).toHaveCSS('opacity', '1');
   await row.click();
+  const preview = dialog.getByRole('region', { name: 'Selected file' });
+  await expect(preview.getByRole('img', { name: /page 1/ })).toBeVisible();
+  expect((await canvas.boundingBox())!.x).toBeLessThan((await row.boundingBox())!.x);
+  expect((await row.boundingBox())!.x).toBeLessThan((await preview.boundingBox())!.x);
+  await preview.getByRole('button', { name: 'Next PDF page' }).click();
+  await expect(preview.getByRole('img', { name: /page 2/ })).toBeVisible();
   await layout('Map').click();
   await expect(dialog.getByRole('region', { name: 'Selected file' })).toContainText('Coastal survey report.pdf');
+  // Compare camera positions independently of asynchronous PDF thumbnails.
+  await layout('Thumbnails').click();
   await canvas.press('ArrowLeft');
   await input.focus();
   await expect(input).toBeInViewport();
-  const before = await canvas.screenshot();
+  const mapSnapshot = async () => {
+    const { x, y, width, height } = (await canvas.boundingBox())!;
+    // Exclude the toolbar, whose hover state depends on the last layout action.
+    const pixels = await page.screenshot({ clip: { x, y: y + 60, width, height: height - 60 } });
+    return createHash('sha256').update(pixels).digest('hex');
+  };
+  const before = await mapSnapshot();
   await layout('List').click();
   await expect(canvas).toBeHidden();
   await expect(row).toBeVisible();
@@ -2262,7 +2278,22 @@ test('keeps one workspace, query, camera and selection across List, Split and Ma
   await expect(input).toHaveValue('coastal survey');
   await expect(dialog.getByRole('region', { name: 'Selected file' })).toContainText('Coastal survey report.pdf');
   await expect(canvas).toHaveCSS('opacity', '1');
-  expect(createHash('sha256').update(await canvas.screenshot()).digest('hex')).toBe(createHash('sha256').update(before).digest('hex'));
+  await expect.poll(mapSnapshot).toBe(before);
+  await page.setViewportSize({ width: 430, height: 932 });
+  await expect(preview.getByRole('img', { name: /page 2/ })).toBeInViewport();
+  expect((await canvas.boundingBox())!.y).toBeLessThan((await preview.boundingBox())!.y);
+  await expect(preview.getByRole('navigation', { name: 'PDF pages' })).toBeHidden();
+  const grip = (await preview.getByRole('button', { name: 'Resize file preview' }).boundingBox())!;
+  const height = (await preview.boundingBox())!.height;
+  await page.mouse.move(grip.x + 10, grip.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 10, grip.y - 65);
+  await page.mouse.up();
+  await expect.poll(async () => (await preview.boundingBox())!.height).toBeGreaterThan(height + 50);
+  await preview.getByRole('button', { name: 'Previous PDF page' }).click();
+  await expect(preview.getByRole('img', { name: /page 1/ })).toBeVisible();
+  await layout('Dismiss selection').click();
+  await expect(preview).toBeHidden();
   await layout('Clear search').click();
   await expect(dialog.getByText('42 files')).toBeVisible();
   expect([catalogs, searches]).toEqual([1, 1]);

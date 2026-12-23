@@ -3,7 +3,7 @@
 
   let { points, lightCanvas, mode = 'extension', toggleable = false, onHover }: { points: Point[]; lightCanvas: boolean; mode?: ColorMode; toggleable?: boolean; onHover: (group?: string) => void } = $props();
   const listId = $props.id();
-  const rowHeight = 21;
+  const rowHeight = 25;
   const overscan = 3;
   let expanded = $state(true);
   let list = $state<HTMLUListElement>();
@@ -64,10 +64,11 @@
     flex-direction: column-reverse;
     align-items: flex-start;
     gap: 0.25rem;
-    max-width: min(14rem, calc(100% - 1.5rem));
+    width: max-content;
+    max-width: calc(100% - 1.5rem);
     max-height: min(14rem, 45%);
     color: var(--plot-text, #d3dded);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     pointer-events: none;
   }
   ul, button {
@@ -83,9 +84,12 @@
   button:hover { background: var(--plot-hover, #263650); }
   button:focus-visible { outline: 2px solid var(--plot-focus, #b5cfff); outline-offset: 1px; }
   ul { min-height: 0; padding: 0 0.25rem; border: 0; background: transparent; color: var(--plot-text, white); text-shadow: var(--legend-shadow, 0 1px 3px #000); overflow: auto; overscroll-behavior: contain; list-style: none; }
-  li { display: flex; box-sizing: border-box; height: var(--legend-row-height); min-width: 0; align-items: center; gap: 0.4rem; }
+  li { width: max-content; min-width: 100%; display: flex; box-sizing: border-box; height: var(--legend-row-height); align-items: center; gap: 0.4rem; }
   li:hover { background: var(--plot-overlay, #101a2cea); border-radius: 0.25rem; }
   li:hover .swatch { outline: 1px solid currentColor; outline-offset: 2px; }
-  .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .swatch { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--swatch); }
+  .label { white-space: nowrap; }
+  .swatch { flex: none; width: 0.625rem; height: 0.625rem; border-radius: 50%; background: var(--swatch); }
+  @container (max-width: 440px) {
+    .legend { padding: .3rem .6rem; background: var(--plot-overlay, #101a2cf5); border-radius: .55rem; font-size: .75rem; }
+  }
 </style>
