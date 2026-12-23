@@ -99,6 +99,7 @@ fn counts_track_current_model_failures_retries_source_changes_and_restart() {
         pending: 1,
         failed: 1,
         detected: 2,
+        ..Default::default()
     };
     assert_eq!(store.face_progress(MODEL, 1000).unwrap(), expected);
     drop(store);
@@ -121,7 +122,8 @@ fn counts_track_current_model_failures_retries_source_changes_and_restart() {
             processed: 3,
             pending: 1,
             failed: 0,
-            detected: 2
+            detected: 2,
+            ..Default::default()
         }
     );
     fs::write(files.join("people.jpg"), "changed synthetic image").unwrap();
@@ -133,13 +135,16 @@ fn counts_track_current_model_failures_retries_source_changes_and_restart() {
             processed: 2,
             pending: 2,
             failed: 0,
-            detected: 0
+            detected: 0,
+            ..Default::default()
         }
     );
 }
 
 #[test]
-fn counts_exclude_hidden_paused_unsupported_empty_oversize_and_trashed_files() {
+fn queue_totals_and_details_agree_on_scan_exclusions() {
+    use super::super::{faces::ScanStatus, progress::FaceSnapshot};
+
     let data = tempfile::tempdir().unwrap();
     let store = Store::open(data.path()).unwrap();
     let files = data.path().join("files");
@@ -158,6 +163,8 @@ fn counts_exclude_hidden_paused_unsupported_empty_oversize_and_trashed_files() {
         ("limit.jpg", vec![1; 1000]),
         ("empty.jpg", Vec::new()),
         ("note.txt", vec![1]),
+        ("drawing.svg", vec![1]),
+        ("new.heic", vec![1]),
         ("trashed.jpg", vec![1]),
     ] {
         fs::write(files.join(name), bytes).unwrap();
@@ -169,9 +176,60 @@ fn counts_exclude_hidden_paused_unsupported_empty_oversize_and_trashed_files() {
     assert_eq!(
         store.face_progress(MODEL, 1000).unwrap(),
         FaceCounts {
-            pending: 1,
+            pending: 2,
+            oversized: 1,
+            empty: 1,
+            paused: 1,
+            unsupported: 1,
             ..Default::default()
         }
+    );
+    let mut jobs = Vec::new();
+    let mut after = String::new();
+    while let Some(next) = store.next_face_job(&after, MODEL, 1000).unwrap() {
+        after.clone_from(&next.id);
+        jobs.push(next.path);
+    }
+    jobs.sort();
+    assert_eq!(jobs, ["new.heic", "paused-backup/photo.jpg"]);
+    let snapshot = FaceSnapshot {
+        model: Some(MODEL.into()),
+        max_file_bytes: 1000,
+        ..Default::default()
+    };
+    for (path, status) in [
+        ("new.heic", ScanStatus::Pending),
+        ("hidden/photo.jpg", ScanStatus::Vaulted),
+        ("paused/photo.jpg", ScanStatus::Paused),
+        ("limit.jpg", ScanStatus::Oversized),
+        ("empty.jpg", ScanStatus::Empty),
+        ("drawing.svg", ScanStatus::Unsupported),
+    ] {
+        let file = entry(&store, path);
+        assert_eq!(
+            store
+                .face_scan_status(&file.id, &file.revision, &snapshot)
+                .unwrap(),
+            status,
+            "{path}"
+        );
+    }
+    let file = entry(&store, "new.heic");
+    store.fail_face_scan(&job(&file), MODEL).unwrap();
+    assert_eq!(
+        store
+            .face_scan_status(&file.id, &file.revision, &snapshot)
+            .unwrap(),
+        ScanStatus::Failed
+    );
+    store
+        .save_face_scan(&job(&file), MODEL, Some(&[1; 32]), Vec::new())
+        .unwrap();
+    assert_eq!(
+        store
+            .face_scan_status(&file.id, &file.revision, &snapshot)
+            .unwrap(),
+        ScanStatus::Processed
     );
     // Indexing and face processing remain independent.
     let visible = entry(&store, "paused-backup");

@@ -8,6 +8,10 @@ pub(super) struct FaceCounts {
     pub pending: u64,
     pub failed: u64,
     pub detected: u64,
+    pub unsupported: u64,
+    pub oversized: u64,
+    pub empty: u64,
+    pub paused: u64,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -253,6 +257,7 @@ mod tests {
             pending: 2,
             failed: 1,
             detected: 7,
+            ..Default::default()
         };
         progress.face_counts(Some(counts));
         progress.face_active(true);

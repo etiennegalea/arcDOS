@@ -339,6 +339,219 @@ impl ::buffa::Enumeration for VectorSpace {
         ]
     }
 }
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(i32)]
+pub enum FaceScanStatus {
+    FACE_SCAN_STATUS_UNSPECIFIED = 0i32,
+    FACE_SCAN_STATUS_PENDING = 1i32,
+    FACE_SCAN_STATUS_PROCESSED = 2i32,
+    FACE_SCAN_STATUS_FAILED = 3i32,
+    FACE_SCAN_STATUS_PAUSED = 4i32,
+    FACE_SCAN_STATUS_VAULTED = 5i32,
+    FACE_SCAN_STATUS_OVERSIZED = 6i32,
+    FACE_SCAN_STATUS_EMPTY = 7i32,
+    FACE_SCAN_STATUS_UNSUPPORTED = 8i32,
+}
+impl FaceScanStatus {
+    ///Idiomatic alias for [`Self::FACE_SCAN_STATUS_UNSPECIFIED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unspecified: Self = Self::FACE_SCAN_STATUS_UNSPECIFIED;
+    ///Idiomatic alias for [`Self::FACE_SCAN_STATUS_PENDING`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Pending: Self = Self::FACE_SCAN_STATUS_PENDING;
+    ///Idiomatic alias for [`Self::FACE_SCAN_STATUS_PROCESSED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Processed: Self = Self::FACE_SCAN_STATUS_PROCESSED;
+    ///Idiomatic alias for [`Self::FACE_SCAN_STATUS_FAILED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Failed: Self = Self::FACE_SCAN_STATUS_FAILED;
+    ///Idiomatic alias for [`Self::FACE_SCAN_STATUS_PAUSED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Paused: Self = Self::FACE_SCAN_STATUS_PAUSED;
+    ///Idiomatic alias for [`Self::FACE_SCAN_STATUS_VAULTED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Vaulted: Self = Self::FACE_SCAN_STATUS_VAULTED;
+    ///Idiomatic alias for [`Self::FACE_SCAN_STATUS_OVERSIZED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Oversized: Self = Self::FACE_SCAN_STATUS_OVERSIZED;
+    ///Idiomatic alias for [`Self::FACE_SCAN_STATUS_EMPTY`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Empty: Self = Self::FACE_SCAN_STATUS_EMPTY;
+    ///Idiomatic alias for [`Self::FACE_SCAN_STATUS_UNSUPPORTED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unsupported: Self = Self::FACE_SCAN_STATUS_UNSUPPORTED;
+}
+impl ::core::default::Default for FaceScanStatus {
+    fn default() -> Self {
+        Self::FACE_SCAN_STATUS_UNSPECIFIED
+    }
+}
+impl ::serde::Serialize for FaceScanStatus {
+    fn serialize<S: ::serde::Serializer>(
+        &self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        s.serialize_str(::buffa::Enumeration::proto_name(self))
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for FaceScanStatus {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl ::serde::de::Visitor<'_> for _V {
+            type Value = FaceScanStatus;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str(
+                    concat!(
+                        "a string, integer, or null for ", stringify!(FaceScanStatus)
+                    ),
+                )
+            }
+            fn visit_str<E: ::serde::de::Error>(
+                self,
+                v: &str,
+            ) -> ::core::result::Result<FaceScanStatus, E> {
+                <FaceScanStatus as ::buffa::Enumeration>::from_proto_name(v)
+                    .ok_or_else(|| { ::serde::de::Error::unknown_variant(v, &[]) })
+            }
+            fn visit_i64<E: ::serde::de::Error>(
+                self,
+                v: i64,
+            ) -> ::core::result::Result<FaceScanStatus, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <FaceScanStatus as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_u64<E: ::serde::de::Error>(
+                self,
+                v: u64,
+            ) -> ::core::result::Result<FaceScanStatus, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <FaceScanStatus as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_unit<E: ::serde::de::Error>(
+                self,
+            ) -> ::core::result::Result<FaceScanStatus, E> {
+                ::core::result::Result::Ok(::core::default::Default::default())
+            }
+        }
+        d.deserialize_any(_V)
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for FaceScanStatus {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+impl ::buffa::Enumeration for FaceScanStatus {
+    fn from_i32(value: i32) -> ::core::option::Option<Self> {
+        match value {
+            0i32 => ::core::option::Option::Some(Self::FACE_SCAN_STATUS_UNSPECIFIED),
+            1i32 => ::core::option::Option::Some(Self::FACE_SCAN_STATUS_PENDING),
+            2i32 => ::core::option::Option::Some(Self::FACE_SCAN_STATUS_PROCESSED),
+            3i32 => ::core::option::Option::Some(Self::FACE_SCAN_STATUS_FAILED),
+            4i32 => ::core::option::Option::Some(Self::FACE_SCAN_STATUS_PAUSED),
+            5i32 => ::core::option::Option::Some(Self::FACE_SCAN_STATUS_VAULTED),
+            6i32 => ::core::option::Option::Some(Self::FACE_SCAN_STATUS_OVERSIZED),
+            7i32 => ::core::option::Option::Some(Self::FACE_SCAN_STATUS_EMPTY),
+            8i32 => ::core::option::Option::Some(Self::FACE_SCAN_STATUS_UNSUPPORTED),
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn to_i32(&self) -> i32 {
+        *self as i32
+    }
+    fn proto_name(&self) -> &'static str {
+        match self {
+            Self::FACE_SCAN_STATUS_UNSPECIFIED => "FACE_SCAN_STATUS_UNSPECIFIED",
+            Self::FACE_SCAN_STATUS_PENDING => "FACE_SCAN_STATUS_PENDING",
+            Self::FACE_SCAN_STATUS_PROCESSED => "FACE_SCAN_STATUS_PROCESSED",
+            Self::FACE_SCAN_STATUS_FAILED => "FACE_SCAN_STATUS_FAILED",
+            Self::FACE_SCAN_STATUS_PAUSED => "FACE_SCAN_STATUS_PAUSED",
+            Self::FACE_SCAN_STATUS_VAULTED => "FACE_SCAN_STATUS_VAULTED",
+            Self::FACE_SCAN_STATUS_OVERSIZED => "FACE_SCAN_STATUS_OVERSIZED",
+            Self::FACE_SCAN_STATUS_EMPTY => "FACE_SCAN_STATUS_EMPTY",
+            Self::FACE_SCAN_STATUS_UNSUPPORTED => "FACE_SCAN_STATUS_UNSUPPORTED",
+        }
+    }
+    fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
+        match name {
+            "FACE_SCAN_STATUS_UNSPECIFIED" => {
+                ::core::option::Option::Some(Self::FACE_SCAN_STATUS_UNSPECIFIED)
+            }
+            "FACE_SCAN_STATUS_PENDING" => {
+                ::core::option::Option::Some(Self::FACE_SCAN_STATUS_PENDING)
+            }
+            "FACE_SCAN_STATUS_PROCESSED" => {
+                ::core::option::Option::Some(Self::FACE_SCAN_STATUS_PROCESSED)
+            }
+            "FACE_SCAN_STATUS_FAILED" => {
+                ::core::option::Option::Some(Self::FACE_SCAN_STATUS_FAILED)
+            }
+            "FACE_SCAN_STATUS_PAUSED" => {
+                ::core::option::Option::Some(Self::FACE_SCAN_STATUS_PAUSED)
+            }
+            "FACE_SCAN_STATUS_VAULTED" => {
+                ::core::option::Option::Some(Self::FACE_SCAN_STATUS_VAULTED)
+            }
+            "FACE_SCAN_STATUS_OVERSIZED" => {
+                ::core::option::Option::Some(Self::FACE_SCAN_STATUS_OVERSIZED)
+            }
+            "FACE_SCAN_STATUS_EMPTY" => {
+                ::core::option::Option::Some(Self::FACE_SCAN_STATUS_EMPTY)
+            }
+            "FACE_SCAN_STATUS_UNSUPPORTED" => {
+                ::core::option::Option::Some(Self::FACE_SCAN_STATUS_UNSUPPORTED)
+            }
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn values() -> &'static [Self] {
+        &[
+            Self::FACE_SCAN_STATUS_UNSPECIFIED,
+            Self::FACE_SCAN_STATUS_PENDING,
+            Self::FACE_SCAN_STATUS_PROCESSED,
+            Self::FACE_SCAN_STATUS_FAILED,
+            Self::FACE_SCAN_STATUS_PAUSED,
+            Self::FACE_SCAN_STATUS_VAULTED,
+            Self::FACE_SCAN_STATUS_OVERSIZED,
+            Self::FACE_SCAN_STATUS_EMPTY,
+            Self::FACE_SCAN_STATUS_UNSUPPORTED,
+        ]
+    }
+}
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -1960,6 +2173,48 @@ pub struct FaceScanningProgress {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub counts_ready: bool,
+    /// Exclusion counts cover visible photo, video and supported document formats.
+    ///
+    /// Field 8: `unsupported_files`
+    #[serde(
+        rename = "unsupportedFiles",
+        alias = "unsupported_files",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub unsupported_files: u64,
+    /// Field 9: `oversized_files`
+    #[serde(
+        rename = "oversizedFiles",
+        alias = "oversized_files",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub oversized_files: u64,
+    /// Field 10: `empty_files`
+    #[serde(
+        rename = "emptyFiles",
+        alias = "empty_files",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub empty_files: u64,
+    /// Field 11: `paused_files`
+    #[serde(
+        rename = "pausedFiles",
+        alias = "paused_files",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub paused_files: u64,
+    /// Field 12: `max_file_bytes`
+    #[serde(
+        rename = "maxFileBytes",
+        alias = "max_file_bytes",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub max_file_bytes: u64,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1974,6 +2229,11 @@ impl ::core::fmt::Debug for FaceScanningProgress {
             .field("worker_status", &self.worker_status)
             .field("active", &self.active)
             .field("counts_ready", &self.counts_ready)
+            .field("unsupported_files", &self.unsupported_files)
+            .field("oversized_files", &self.oversized_files)
+            .field("empty_files", &self.empty_files)
+            .field("paused_files", &self.paused_files)
+            .field("max_file_bytes", &self.max_file_bytes)
             .finish()
     }
 }
@@ -2031,6 +2291,26 @@ impl ::buffa::Message for FaceScanningProgress {
         if self.counts_ready {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.unsupported_files != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.unsupported_files) as u64;
+        }
+        if self.oversized_files != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.oversized_files) as u64;
+        }
+        if self.empty_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.empty_files) as u64;
+        }
+        if self.paused_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.paused_files) as u64;
+        }
+        if self.max_file_bytes != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.max_file_bytes) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2064,6 +2344,21 @@ impl ::buffa::Message for FaceScanningProgress {
         }
         if self.counts_ready {
             ::buffa::types::put_bool_field(7u32, self.counts_ready, buf);
+        }
+        if self.unsupported_files != 0u64 {
+            ::buffa::types::put_uint64_field(8u32, self.unsupported_files, buf);
+        }
+        if self.oversized_files != 0u64 {
+            ::buffa::types::put_uint64_field(9u32, self.oversized_files, buf);
+        }
+        if self.empty_files != 0u64 {
+            ::buffa::types::put_uint64_field(10u32, self.empty_files, buf);
+        }
+        if self.paused_files != 0u64 {
+            ::buffa::types::put_uint64_field(11u32, self.paused_files, buf);
+        }
+        if self.max_file_bytes != 0u64 {
+            ::buffa::types::put_uint64_field(12u32, self.max_file_bytes, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2129,6 +2424,41 @@ impl ::buffa::Message for FaceScanningProgress {
                 )?;
                 self.counts_ready = ::buffa::types::decode_bool(buf)?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.unsupported_files = ::buffa::types::decode_uint64(buf)?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.oversized_files = ::buffa::types::decode_uint64(buf)?;
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.empty_files = ::buffa::types::decode_uint64(buf)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.paused_files = ::buffa::types::decode_uint64(buf)?;
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.max_file_bytes = ::buffa::types::decode_uint64(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2144,6 +2474,11 @@ impl ::buffa::Message for FaceScanningProgress {
         self.worker_status = ::buffa::EnumValue::from(0);
         self.active = false;
         self.counts_ready = false;
+        self.unsupported_files = 0u64;
+        self.oversized_files = 0u64;
+        self.empty_files = 0u64;
+        self.paused_files = 0u64;
+        self.max_file_bytes = 0u64;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5471,6 +5806,30 @@ pub struct GetPhotoFacesResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub scan_complete: bool,
+    /// Field 4: `scan_status`
+    #[serde(
+        rename = "scanStatus",
+        alias = "scan_status",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
+    )]
+    pub scan_status: ::buffa::EnumValue<FaceScanStatus>,
+    /// Field 5: `worker_status`
+    #[serde(
+        rename = "workerStatus",
+        alias = "worker_status",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
+    )]
+    pub worker_status: ::buffa::EnumValue<FaceWorkerStatus>,
+    /// Field 6: `max_file_bytes`
+    #[serde(
+        rename = "maxFileBytes",
+        alias = "max_file_bytes",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub max_file_bytes: u64,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5481,6 +5840,9 @@ impl ::core::fmt::Debug for GetPhotoFacesResponse {
             .field("faces", &self.faces)
             .field("groups", &self.groups)
             .field("scan_complete", &self.scan_complete)
+            .field("scan_status", &self.scan_status)
+            .field("worker_status", &self.worker_status)
+            .field("max_file_bytes", &self.max_file_bytes)
             .finish()
     }
 }
@@ -5530,6 +5892,22 @@ impl ::buffa::Message for GetPhotoFacesResponse {
         if self.scan_complete {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        {
+            let val = self.scan_status.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        {
+            let val = self.worker_status.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if self.max_file_bytes != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.max_file_bytes) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5558,6 +5936,21 @@ impl ::buffa::Message for GetPhotoFacesResponse {
         }
         if self.scan_complete {
             ::buffa::types::put_bool_field(3u32, self.scan_complete, buf);
+        }
+        {
+            let val = self.scan_status.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(4u32, val, buf);
+            }
+        }
+        {
+            let val = self.worker_status.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(5u32, val, buf);
+            }
+        }
+        if self.max_file_bytes != 0u64 {
+            ::buffa::types::put_uint64_field(6u32, self.max_file_bytes, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5603,6 +5996,31 @@ impl ::buffa::Message for GetPhotoFacesResponse {
                 )?;
                 self.scan_complete = ::buffa::types::decode_bool(buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.scan_status = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.worker_status = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.max_file_bytes = ::buffa::types::decode_uint64(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -5614,6 +6032,9 @@ impl ::buffa::Message for GetPhotoFacesResponse {
         self.faces.clear();
         self.groups.clear();
         self.scan_complete = false;
+        self.scan_status = ::buffa::EnumValue::from(0);
+        self.worker_status = ::buffa::EnumValue::from(0);
+        self.max_file_bytes = 0u64;
         self.__buffa_unknown_fields.clear();
     }
 }

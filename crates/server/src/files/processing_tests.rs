@@ -80,7 +80,10 @@ fn folder_rules_keep_cached_search_and_resume_new_or_changed_files() {
             .0
             .is_empty()
     );
-    let face_job = store.next_face_job("", "face-model").unwrap().unwrap();
+    let face_job = store
+        .next_face_job("", "face-model", 1000)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         face_job.id, photo.id,
         "face matching remains independent of content indexing"
@@ -108,7 +111,7 @@ fn face_pause_keeps_detections_names_and_blocks_new_or_inflight_scans() {
     let store = Store::open(data.path()).unwrap();
     fs::write(data.path().join("files/photo.jpg"), "synthetic image").unwrap();
     let photo = lookup(&store, "photo.jpg");
-    let job = store.next_face_job("", "faces-v1").unwrap().unwrap();
+    let job = store.next_face_job("", "faces-v1", 1000).unwrap().unwrap();
     let mut vector = vec![0.0; super::super::ai_client::FACE_DIMENSIONS];
     vector[0] = 1.0;
     store
@@ -140,7 +143,7 @@ fn face_pause_keeps_detections_names_and_blocks_new_or_inflight_scans() {
     store
         .set_processing_options(&photo.id, &photo.revision, None, Some(true))
         .unwrap();
-    assert!(store.next_face_job("", "faces-v2").unwrap().is_none());
+    assert!(store.next_face_job("", "faces-v2", 1000).unwrap().is_none());
     assert!(!store.current_face_job(&job).unwrap());
     store
         .save_face_scan(&job, "faces-v2", Some(&[2; 32]), Vec::new())
@@ -156,7 +159,7 @@ fn face_pause_keeps_detections_names_and_blocks_new_or_inflight_scans() {
     store
         .set_processing_options(&photo.id, &photo.revision, None, Some(false))
         .unwrap();
-    assert!(store.next_face_job("", "faces-v2").unwrap().is_some());
+    assert!(store.next_face_job("", "faces-v2", 1000).unwrap().is_some());
 }
 
 #[test]

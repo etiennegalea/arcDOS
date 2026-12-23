@@ -331,3 +331,11 @@ Show a compact wrapping summary and a separate face progress bar in the existing
 Use the current authorized Photos pages to group face results by opaque group ID. Sort named groups first, then by the number of distinct matching files. Fetch representative face crops on demand through the existing revision-checked RPC and skip its workspace-wide group list for those requests. Selecting a card filters the gallery to files containing that group.
 
 Run the pinned OpenCV Zoo NanoDet detector in the private worker on the same bounded inputs as human detection. Retain distinct animal types per source revision and apply the existing face scan visibility, pause and size rules. Including the detector version in the worker's scan identity schedules a backfill of eligible files. Photos groups these results by animal type. Face processing continues when the animal model is unavailable. Reuse the pinned artifact preparation helper with the upstream checksum and download no models at runtime. [OpenCV NanoDet model card](https://huggingface.co/opencv/object_detection_nanodet)
+
+## ADR 041 · Explain face scan exclusions and decode HEIF photos
+
+**Status** Accepted. Extends ADR 036 and ADR 039.
+
+Keep the face queue and eligible progress counts aligned on source size, format, visibility and inherited pause settings. Report exclusion counts for open files and an authorized per-file scan status in the Faces tab. Keep the queue cursor across healthy worker probes so slow inputs cannot repeatedly send the scanner back to the beginning of the catalog. Log the first failure for a source revision and model with its format and a category, without file names or contents.
+
+Use the pinned Pillow HEIF integration in the existing resource-limited decoder child. Decode the oriented primary HEIC/HEIF image, enforce the source pixel and file size limits, and pass a reduced JPEG to the existing inference pipeline. Existing eligible HEIF files enter the background queue automatically. [Pillow HEIF documentation](https://pillow-heif.readthedocs.io/en/latest/options.html)

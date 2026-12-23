@@ -724,8 +724,13 @@ impl Store {
         Ok(people)
     }
 
-    pub fn next_face_job(&self, after: &str, model: &str) -> Result<Option<Job>> {
-        faces::next_job(self.catalog.connection(), after, model)
+    pub fn next_face_job(
+        &self,
+        after: &str,
+        model: &str,
+        max_file_bytes: u64,
+    ) -> Result<Option<Job>> {
+        faces::next_job(self.catalog.connection(), after, model, max_file_bytes)
     }
 
     pub fn face_progress(
@@ -736,7 +741,7 @@ impl Store {
         faces::progress(self.catalog.connection(), model, max_file_bytes)
     }
 
-    pub fn fail_face_scan(&self, job: &Job, model: &str) -> Result<()> {
+    pub fn fail_face_scan(&self, job: &Job, model: &str) -> Result<bool> {
         faces::fail(self.catalog.connection(), job, model)
     }
 
@@ -769,10 +774,8 @@ impl Store {
         omit_groups: bool,
     ) -> Result<faces::PhotoFaces> {
         let entry = self.live_entry(id, revision)?;
-        if !faces::supports_file(&entry.name, entry.entry.kind) {
-            return Err(Error::Invalid(
-                "face detection requires a supported image, document, or video",
-            ));
+        if entry.entry.kind != Kind::File {
+            return Err(Error::Invalid("face details require a file"));
         }
         let conn = self.catalog.connection();
         let faces = faces::list(conn, &entry.id, &entry.revision)?;
@@ -819,6 +822,16 @@ impl Store {
             }
         }
         Ok((faces, groups, scanned))
+    }
+
+    pub fn face_scan_status(
+        &self,
+        id: &str,
+        revision: &str,
+        snapshot: &super::progress::FaceSnapshot,
+    ) -> Result<faces::ScanStatus> {
+        let entry = self.live_entry(id, revision)?;
+        faces::scan_status(self.catalog.connection(), &entry, snapshot)
     }
 
     pub fn correct_photo_face(

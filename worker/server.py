@@ -16,7 +16,7 @@ from typing import Protocol
 from .embeddings import OnnxEmbedder
 from .face_embeddings import FaceEmbedder, FaceModelError
 from .animal_detection import AnimalDetector, MODEL_FILE as ANIMAL_MODEL_FILE, MODEL_VERSION as ANIMAL_MODEL_VERSION
-from .face_media import DOCUMENT_FORMATS, VIDEO_FORMATS, embed_media, file_limit
+from .face_media import DOCUMENT_FORMATS, HEIF_FORMATS, VIDEO_FORMATS, embed_media, file_limit
 from .image_embeddings import ClipEmbedder, UnsupportedImage
 
 
@@ -190,7 +190,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
             if self.server.animals is not None:
                 def detect_animals(image):
                     animals.update(self.server.animals.detect(image))
-            if kind in DOCUMENT_FORMATS or kind in VIDEO_FORMATS:
+            if kind in DOCUMENT_FORMATS or kind in VIDEO_FORMATS or kind in HEIF_FORMATS:
                 result["faces"] = embed_media(data, kind, encoder, detect_animals)
             else:
                 result["faces"] = encoder.embed_faces(data)

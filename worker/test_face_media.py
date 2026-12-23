@@ -39,6 +39,19 @@ def office(kind="docx"):
 
 
 class FaceMediaTest(unittest.TestCase):
+    def test_decodes_heic_and_heif_inputs_to_an_inference_frame(self):
+        from pillow_heif import from_pillow
+
+        encoded = io.BytesIO()
+        from_pillow(Image.new("RGB", (96, 64), "orange")).save(encoded)
+        for kind in ("heic", "heif"):
+            with self.subTest(kind=kind):
+                [(image, label)] = run_frames(encoded.getvalue(), kind)
+                self.assertEqual(label, "")
+                with Image.open(io.BytesIO(image)) as decoded:
+                    self.assertEqual(decoded.format, "JPEG")
+                    self.assertEqual(decoded.size, (96, 64))
+
     def test_face_encoder_returns_a_small_jpeg_crop_without_model_artifacts(self):
         import numpy as np
 

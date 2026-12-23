@@ -13,7 +13,7 @@ use super::{
     Error, Result,
     ai_client::{AiClient, AiError, FACE_DIMENSIONS, FaceScan},
     catalog::{Action, VISIBLE_ENTRY, record_change},
-    index::{Job, normalized_photo_people},
+    index::{Job, PHOTO_EXTENSIONS, normalized_photo_people},
     processing::FACES_ALLOWED,
     progress::{FaceCounts, FaceWorkerStatus, IndexingProgress},
     semantic::{ImageRead, read_bounded_file},
@@ -29,7 +29,7 @@ const MODEL_POLL: Duration = Duration::from_secs(30);
 pub(super) const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "avif", "pdf", "docx", "xlsx",
     "pptx", "odt", "ods", "odp", "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "mpeg", "mpg",
-    "ts",
+    "ts", "heic", "heif",
 ];
 
 pub(super) fn supports_file(name: &str, kind: arcdos_filesystem::Kind) -> bool {
@@ -83,14 +83,22 @@ impl FaceScanner {
     ) -> Self {
         progress.face_worker(FaceWorkerStatus::Checking);
         Self(tokio::spawn(async move {
+            let mut last_model = String::new();
+            let mut after = String::new();
             loop {
                 match worker.face_model().await {
                     Ok(Some(model)) => {
+                        if model != last_model {
+                            after.clear();
+                            last_model.clone_from(&model);
+                        }
                         progress.face_model(
                             scan_model(&model, worker.face_max_file_bytes()),
                             worker.face_max_file_bytes(),
                         );
-                        if let Err(error) = scan(&root, &store, &worker, &model, &progress).await {
+                        if let Err(error) =
+                            scan(&root, &store, &worker, &model, &progress, &mut after).await
+                        {
                             tracing::debug!(%error, "photo face scan will retry");
                             progress.face_active(false);
                             progress.face_counts(None);
@@ -136,11 +144,21 @@ async fn refresh_progress(store: &Arc<Mutex<Store>>, progress: &IndexingProgress
     }
 }
 
-async fn record_failure(store: &Arc<Mutex<Store>>, job: Job, model: String) -> Result<()> {
+async fn record_failure(
+    store: &Arc<Mutex<Store>>,
+    job: Job,
+    model: String,
+    reason: &str,
+) -> Result<()> {
+    let extension = super::index::file_extension(&job.path, arcdos_filesystem::Kind::File);
     let guard = store.clone().lock_owned().await;
-    spawn_blocking(move || guard.fail_face_scan(&job, &model))
+    let recorded = spawn_blocking(move || guard.fail_face_scan(&job, &model))
         .await
-        .map_err(|_| Error::Inconsistent)?
+        .map_err(|_| Error::Inconsistent)??;
+    if recorded {
+        tracing::warn!(%extension, %reason, "Face scan failed and will retry");
+    }
+    Ok(())
 }
 
 async fn infer_faces(
@@ -167,10 +185,10 @@ async fn scan(
     worker: &AiClient,
     model: &str,
     progress: &IndexingProgress,
+    after: &mut String,
 ) -> Result<()> {
     let scan_model = scan_model(model, worker.face_max_file_bytes());
     let deadline = Instant::now() + MODEL_POLL;
-    let mut after = String::new();
     let mut next_progress = Instant::now();
     while Instant::now() < deadline {
         if Instant::now() >= next_progress {
@@ -180,7 +198,8 @@ async fn scan(
         let resume = after.clone();
         let model_key = scan_model.clone();
         let guard = store.clone().lock_owned().await;
-        let job = spawn_blocking(move || guard.next_face_job(&resume, &model_key))
+        let max_file_bytes = worker.face_max_file_bytes();
+        let job = spawn_blocking(move || guard.next_face_job(&resume, &model_key, max_file_bytes))
             .await
             .map_err(|_| Error::Inconsistent)??;
         let Some(job) = job else {
@@ -203,13 +222,23 @@ async fn scan(
             Ok(image) => image,
             Err(error) => {
                 tracing::debug!(%error, "face source read will retry");
-                record_failure(store, job, scan_model.clone()).await?;
+                record_failure(store, job, scan_model.clone(), "could not read source file")
+                    .await?;
                 continue;
             }
         };
         let (digest, detections, job) = match image {
             ImageRead::Stale => continue,
-            ImageRead::Unsupported => (None, FaceScan::default(), job),
+            ImageRead::Unsupported => {
+                record_failure(
+                    store,
+                    job,
+                    scan_model.clone(),
+                    "source could not be opened for scanning",
+                )
+                .await?;
+                continue;
+            }
             ImageRead::Ready(bytes, digest) => {
                 let guard = store.clone().lock_owned().await;
                 let (job, visible) = spawn_blocking(move || {
@@ -235,7 +264,13 @@ async fn scan(
                         if matches!(error, AiError::Unavailable) {
                             progress.face_worker(FaceWorkerStatus::Unavailable);
                         } else {
-                            record_failure(store, job, scan_model.clone()).await?;
+                            let reason = match error {
+                                AiError::InvalidInput => {
+                                    "worker could not decode the file within its limits"
+                                }
+                                _ => "invalid response from the face worker",
+                            };
+                            record_failure(store, job, scan_model.clone(), reason).await?;
                         }
                         sleep(Duration::from_secs(2)).await;
                         continue;
@@ -254,21 +289,32 @@ async fn scan(
     Ok(())
 }
 
-pub(super) fn next_job(conn: &Connection, after: &str, model: &str) -> Result<Option<Job>> {
+pub(super) fn next_job(
+    conn: &Connection,
+    after: &str,
+    model: &str,
+    max_file_bytes: u64,
+) -> Result<Option<Job>> {
     let sql = format!(
         "SELECT e.id, e.path, s.revision
          FROM entries e JOIN search_state s ON s.entry_id=e.id
          LEFT JOIN face_scans scan ON scan.entry_id=e.id
          WHERE e.area=0 AND e.id>?1 AND s.entry_kind=1
+           AND s.size_bytes>0 AND s.size_bytes<?4
            AND s.extension IN (SELECT value FROM json_each(?3))
-           AND (scan.entry_id IS NULL OR scan.revision<>s.revision OR scan.model<>?2)
+           AND (scan.digest IS NULL OR scan.revision<>s.revision OR scan.model<>?2)
            AND ({VISIBLE_ENTRY}) AND ({FACES_ALLOWED})
          ORDER BY e.id LIMIT 1"
     );
     Ok(conn
         .prepare_cached(&sql)?
         .query_row(
-            params![after, model, serde_json::to_string(EXTENSIONS)?],
+            params![
+                after,
+                model,
+                serde_json::to_string(EXTENSIONS)?,
+                sql_size(max_file_bytes)?
+            ],
             |row| {
                 Ok(Job {
                     id: row.get(0)?,
@@ -280,28 +326,47 @@ pub(super) fn next_job(conn: &Connection, after: &str, model: &str) -> Result<Op
         .optional()?)
 }
 
+fn sql_size(bytes: u64) -> Result<i64> {
+    i64::try_from(bytes).map_err(|_| Error::Inconsistent)
+}
+
 pub(super) fn progress(conn: &Connection, model: &str, max_file_bytes: u64) -> Result<FaceCounts> {
     let sql = format!(
-        "SELECT coalesce(sum(done),0), coalesce(sum(NOT done AND NOT failed),0),
-                coalesce(sum(NOT done AND failed),0), coalesce(sum(CASE WHEN done THEN faces ELSE 0 END),0)
-         FROM (
-           SELECT (scan.revision=s.revision AND scan.model=?1) IS TRUE AS done,
+        "WITH candidates AS (
+           SELECT CASE
+                    WHEN s.extension NOT IN (SELECT value FROM json_each(?3)) THEN 'unsupported'
+                    WHEN NOT ({FACES_ALLOWED}) THEN 'paused'
+                    WHEN s.size_bytes=0 THEN 'empty'
+                    WHEN s.size_bytes>=?2 THEN 'oversized'
+                    ELSE 'eligible'
+                  END AS eligibility,
+                  (scan.revision=s.revision AND scan.model=?1 AND scan.digest IS NOT NULL) IS TRUE AS done,
                   (failure.revision=s.revision AND failure.model=?1) IS TRUE AS failed,
                   (SELECT count(*) FROM photo_faces f WHERE f.entry_id=e.id
                      AND f.revision=s.revision AND f.hidden=0) AS faces
            FROM entries e JOIN search_state s ON s.entry_id=e.id
            LEFT JOIN face_scans scan ON scan.entry_id=e.id
            LEFT JOIN face_scan_failures failure ON failure.entry_id=e.id
-           WHERE e.area=0 AND s.entry_kind=1 AND s.size_bytes>0 AND s.size_bytes<?2
-             AND s.extension IN (SELECT value FROM json_each(?3))
-             AND ({VISIBLE_ENTRY}) AND ({FACES_ALLOWED})
-         )"
+           WHERE e.area=0 AND s.entry_kind=1 AND s.size_bytes IS NOT NULL AND ({VISIBLE_ENTRY})
+             AND (s.extension IN (SELECT value FROM json_each(?3))
+                  OR s.extension IN (SELECT value FROM json_each(?4)))
+         )
+         SELECT count(*) FILTER (WHERE eligibility='eligible' AND done),
+                count(*) FILTER (WHERE eligibility='eligible' AND NOT done AND NOT failed),
+                count(*) FILTER (WHERE eligibility='eligible' AND NOT done AND failed),
+                coalesce(sum(CASE WHEN eligibility='eligible' AND done THEN faces ELSE 0 END),0),
+                count(*) FILTER (WHERE eligibility='unsupported'),
+                count(*) FILTER (WHERE eligibility='oversized'),
+                count(*) FILTER (WHERE eligibility='empty'),
+                count(*) FILTER (WHERE eligibility='paused')
+         FROM candidates"
     );
     Ok(conn.prepare_cached(&sql)?.query_row(
         params![
             model,
-            i64::try_from(max_file_bytes).map_err(|_| Error::Inconsistent)?,
-            serde_json::to_string(EXTENSIONS)?
+            sql_size(max_file_bytes)?,
+            serde_json::to_string(EXTENSIONS)?,
+            serde_json::to_string(&PHOTO_EXTENSIONS)?,
         ],
         |row| {
             Ok(FaceCounts {
@@ -309,23 +374,74 @@ pub(super) fn progress(conn: &Connection, model: &str, max_file_bytes: u64) -> R
                 pending: row.get::<_, i64>(1)? as u64,
                 failed: row.get::<_, i64>(2)? as u64,
                 detected: row.get::<_, i64>(3)? as u64,
+                unsupported: row.get::<_, i64>(4)? as u64,
+                oversized: row.get::<_, i64>(5)? as u64,
+                empty: row.get::<_, i64>(6)? as u64,
+                paused: row.get::<_, i64>(7)? as u64,
             })
         },
     )?)
 }
 
-pub(super) fn fail(conn: &Connection, job: &Job, model: &str) -> Result<()> {
-    conn.execute(
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ScanStatus {
+    Pending,
+    Processed,
+    Failed,
+    Paused,
+    Vaulted,
+    Oversized,
+    Empty,
+    Unsupported,
+}
+
+pub(super) fn scan_status(
+    conn: &Connection,
+    file: &super::store::Resource,
+    snapshot: &super::progress::FaceSnapshot,
+) -> Result<ScanStatus> {
+    if !supports_file(&file.name, file.entry.kind) {
+        return Ok(ScanStatus::Unsupported);
+    }
+    if file.hidden {
+        return Ok(ScanStatus::Vaulted);
+    }
+    if file.processing.face_matching_disabled {
+        return Ok(ScanStatus::Paused);
+    }
+    if file.entry.size == 0 {
+        return Ok(ScanStatus::Empty);
+    }
+    if snapshot.max_file_bytes > 0 && file.entry.size >= snapshot.max_file_bytes {
+        return Ok(ScanStatus::Oversized);
+    }
+    let (done, failed): (bool, bool) = conn.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM face_scans WHERE entry_id=?1 AND revision=?2 AND digest IS NOT NULL
+                       AND (?3 IS NULL OR model=?3)),
+                EXISTS(SELECT 1 FROM face_scan_failures WHERE entry_id=?1 AND revision=?2 AND model=?3)"
+    )?.query_row(params![file.id, file.revision, snapshot.model], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(if done {
+        ScanStatus::Processed
+    } else if failed {
+        ScanStatus::Failed
+    } else {
+        ScanStatus::Pending
+    })
+}
+
+pub(super) fn fail(conn: &Connection, job: &Job, model: &str) -> Result<bool> {
+    let changed = conn.execute(
         &format!(
             "INSERT INTO face_scan_failures (entry_id, revision, model)
          SELECT e.id, s.revision, ?4 FROM entries e JOIN search_state s ON s.entry_id=e.id
          WHERE e.id=?1 AND e.path=?2 AND s.revision=?3 AND e.area=0
            AND ({VISIBLE_ENTRY}) AND ({FACES_ALLOWED})
-         ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision, model=excluded.model"
+         ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision, model=excluded.model
+         WHERE face_scan_failures.revision<>excluded.revision OR face_scan_failures.model<>excluded.model"
         ),
         params![job.id, job.path, job.revision, model],
     )?;
-    Ok(())
+    Ok(changed != 0)
 }
 
 #[derive(Clone)]
@@ -668,8 +784,8 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO search_state (entry_id, revision, indexed_revision, indexed_path, entry_kind, extension)
-             VALUES (?1,'r1','r1',?2,1,'jpg')", params![id,path]
+            "INSERT INTO search_state (entry_id, revision, indexed_revision, indexed_path, entry_kind, extension, size_bytes)
+             VALUES (?1,'r1','r1',?2,1,'jpg',100)", params![id,path]
         ).unwrap();
         Job {
             id,
@@ -787,8 +903,11 @@ mod tests {
         .unwrap();
         conn.execute("UPDATE entries SET hidden=1 WHERE id=?1", [&private.id])
             .unwrap();
-        assert_eq!(next_job(conn, "", "v2").unwrap().unwrap().id, public.id);
-        assert!(next_job(conn, &public.id, "v2").unwrap().is_none());
+        assert_eq!(
+            next_job(conn, "", "v2", 1000).unwrap().unwrap().id,
+            public.id
+        );
+        assert!(next_job(conn, &public.id, "v2", 1000).unwrap().is_none());
         let public_face = list(conn, &public.id, "r1").unwrap().pop().unwrap();
         let private_face = list(conn, &private.id, "r1").unwrap().pop().unwrap();
         assert!(matches!(

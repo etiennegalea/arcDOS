@@ -115,6 +115,12 @@ message FaceScanningProgress {
   bool active = 6;
   // False until the current model's counters have been read successfully.
   bool counts_ready = 7;
+  // Exclusion counts cover visible photo, video and supported document formats.
+  uint64 unsupported_files = 8;
+  uint64 oversized_files = 9;
+  uint64 empty_files = 10;
+  uint64 paused_files = 11;
+  uint64 max_file_bytes = 12;
 }
 
 message SetTagsRequest {
@@ -268,6 +274,21 @@ message GetPhotoFacesResponse {
   repeated PhotoFaceGroup groups = 2;
   // A background scan has finished for this file revision, even if no faces were found.
   bool scan_complete = 3;
+  FaceScanStatus scan_status = 4;
+  FaceWorkerStatus worker_status = 5;
+  uint64 max_file_bytes = 6;
+}
+
+enum FaceScanStatus {
+  FACE_SCAN_STATUS_UNSPECIFIED = 0;
+  FACE_SCAN_STATUS_PENDING = 1;
+  FACE_SCAN_STATUS_PROCESSED = 2;
+  FACE_SCAN_STATUS_FAILED = 3;
+  FACE_SCAN_STATUS_PAUSED = 4;
+  FACE_SCAN_STATUS_VAULTED = 5;
+  FACE_SCAN_STATUS_OVERSIZED = 6;
+  FACE_SCAN_STATUS_EMPTY = 7;
+  FACE_SCAN_STATUS_UNSUPPORTED = 8;
 }
 
 message UpdatePhotoFaceRequest {

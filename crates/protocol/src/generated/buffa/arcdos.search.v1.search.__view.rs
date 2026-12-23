@@ -2654,6 +2654,18 @@ pub struct FaceScanningProgressView<'a> {
     ///
     /// Field 7: `counts_ready`
     pub counts_ready: bool,
+    /// Exclusion counts cover visible photo, video and supported document formats.
+    ///
+    /// Field 8: `unsupported_files`
+    pub unsupported_files: u64,
+    /// Field 9: `oversized_files`
+    pub oversized_files: u64,
+    /// Field 10: `empty_files`
+    pub empty_files: u64,
+    /// Field 11: `paused_files`
+    pub paused_files: u64,
+    /// Field 12: `max_file_bytes`
+    pub max_file_bytes: u64,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for FaceScanningProgressView<'a> {
@@ -2737,6 +2749,41 @@ impl<'a> ::buffa::MessageView<'a> for FaceScanningProgressView<'a> {
                 )?;
                 view.counts_ready = ::buffa::types::decode_bool(&mut cur)?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.unsupported_files = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.oversized_files = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.empty_files = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.paused_files = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.max_file_bytes = ::buffa::types::decode_uint64(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -2772,6 +2819,11 @@ impl<'a> ::buffa::MessageView<'a> for FaceScanningProgressView<'a> {
             worker_status: self.worker_status,
             active: self.active,
             counts_ready: self.counts_ready,
+            unsupported_files: self.unsupported_files,
+            oversized_files: self.oversized_files,
+            empty_files: self.empty_files,
+            paused_files: self.paused_files,
+            max_file_bytes: self.max_file_bytes,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -2810,6 +2862,26 @@ impl<'a> ::buffa::ViewEncode<'a> for FaceScanningProgressView<'a> {
         if self.counts_ready {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.unsupported_files != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.unsupported_files) as u64;
+        }
+        if self.oversized_files != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.oversized_files) as u64;
+        }
+        if self.empty_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.empty_files) as u64;
+        }
+        if self.paused_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.paused_files) as u64;
+        }
+        if self.max_file_bytes != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.max_file_bytes) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2844,6 +2916,21 @@ impl<'a> ::buffa::ViewEncode<'a> for FaceScanningProgressView<'a> {
         }
         if self.counts_ready {
             ::buffa::types::put_bool_field(7u32, self.counts_ready, buf);
+        }
+        if self.unsupported_files != 0u64 {
+            ::buffa::types::put_uint64_field(8u32, self.unsupported_files, buf);
+        }
+        if self.oversized_files != 0u64 {
+            ::buffa::types::put_uint64_field(9u32, self.oversized_files, buf);
+        }
+        if self.empty_files != 0u64 {
+            ::buffa::types::put_uint64_field(10u32, self.empty_files, buf);
+        }
+        if self.paused_files != 0u64 {
+            ::buffa::types::put_uint64_field(11u32, self.paused_files, buf);
+        }
+        if self.max_file_bytes != 0u64 {
+            ::buffa::types::put_uint64_field(12u32, self.max_file_bytes, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2902,6 +2989,41 @@ impl<'__a> ::serde::Serialize for FaceScanningProgressView<'__a> {
         }
         if self.counts_ready {
             __map.serialize_entry("countsReady", &self.counts_ready)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.unsupported_files) {
+            __map
+                .serialize_entry(
+                    "unsupportedFiles",
+                    &::buffa::json_helpers::ProtoJson(&self.unsupported_files),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.oversized_files) {
+            __map
+                .serialize_entry(
+                    "oversizedFiles",
+                    &::buffa::json_helpers::ProtoJson(&self.oversized_files),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.empty_files) {
+            __map
+                .serialize_entry(
+                    "emptyFiles",
+                    &::buffa::json_helpers::ProtoJson(&self.empty_files),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.paused_files) {
+            __map
+                .serialize_entry(
+                    "pausedFiles",
+                    &::buffa::json_helpers::ProtoJson(&self.paused_files),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.max_file_bytes) {
+            __map
+                .serialize_entry(
+                    "maxFileBytes",
+                    &::buffa::json_helpers::ProtoJson(&self.max_file_bytes),
+                )?;
         }
         __map.end()
     }
@@ -3034,6 +3156,33 @@ impl FaceScanningProgressOwnedView {
     #[must_use]
     pub fn counts_ready(&self) -> bool {
         self.0.reborrow().counts_ready
+    }
+    /// Exclusion counts cover visible photo, video and supported document formats.
+    ///
+    /// Field 8: `unsupported_files`
+    #[must_use]
+    pub fn unsupported_files(&self) -> u64 {
+        self.0.reborrow().unsupported_files
+    }
+    /// Field 9: `oversized_files`
+    #[must_use]
+    pub fn oversized_files(&self) -> u64 {
+        self.0.reborrow().oversized_files
+    }
+    /// Field 10: `empty_files`
+    #[must_use]
+    pub fn empty_files(&self) -> u64 {
+        self.0.reborrow().empty_files
+    }
+    /// Field 11: `paused_files`
+    #[must_use]
+    pub fn paused_files(&self) -> u64 {
+        self.0.reborrow().paused_files
+    }
+    /// Field 12: `max_file_bytes`
+    #[must_use]
+    pub fn max_file_bytes(&self) -> u64 {
+        self.0.reborrow().max_file_bytes
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<FaceScanningProgressView<'static>>>
@@ -8698,6 +8847,12 @@ pub struct GetPhotoFacesResponseView<'a> {
     ///
     /// Field 3: `scan_complete`
     pub scan_complete: bool,
+    /// Field 4: `scan_status`
+    pub scan_status: ::buffa::EnumValue<super::super::FaceScanStatus>,
+    /// Field 5: `worker_status`
+    pub worker_status: ::buffa::EnumValue<super::super::FaceWorkerStatus>,
+    /// Field 6: `max_file_bytes`
+    pub max_file_bytes: u64,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for GetPhotoFacesResponseView<'a> {
@@ -8736,6 +8891,31 @@ impl<'a> ::buffa::MessageView<'a> for GetPhotoFacesResponseView<'a> {
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 view.scan_complete = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.scan_status = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.worker_status = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.max_file_bytes = ::buffa::types::decode_uint64(&mut cur)?;
             }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -8814,6 +8994,9 @@ impl<'a> ::buffa::MessageView<'a> for GetPhotoFacesResponseView<'a> {
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             scan_complete: self.scan_complete,
+            scan_status: self.scan_status,
+            worker_status: self.worker_status,
+            max_file_bytes: self.max_file_bytes,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -8843,6 +9026,22 @@ impl<'a> ::buffa::ViewEncode<'a> for GetPhotoFacesResponseView<'a> {
         }
         if self.scan_complete {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        {
+            let val = self.scan_status.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        {
+            let val = self.worker_status.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if self.max_file_bytes != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.max_file_bytes) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -8874,6 +9073,21 @@ impl<'a> ::buffa::ViewEncode<'a> for GetPhotoFacesResponseView<'a> {
         if self.scan_complete {
             ::buffa::types::put_bool_field(3u32, self.scan_complete, buf);
         }
+        {
+            let val = self.scan_status.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(4u32, val, buf);
+            }
+        }
+        {
+            let val = self.worker_status.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(5u32, val, buf);
+            }
+        }
+        if self.max_file_bytes != 0u64 {
+            ::buffa::types::put_uint64_field(6u32, self.max_file_bytes, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -8903,6 +9117,19 @@ impl<'__a> ::serde::Serialize for GetPhotoFacesResponseView<'__a> {
         }
         if self.scan_complete {
             __map.serialize_entry("scanComplete", &self.scan_complete)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.scan_status) {
+            __map.serialize_entry("scanStatus", &self.scan_status)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.worker_status) {
+            __map.serialize_entry("workerStatus", &self.worker_status)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.max_file_bytes) {
+            __map
+                .serialize_entry(
+                    "maxFileBytes",
+                    &::buffa::json_helpers::ProtoJson(&self.max_file_bytes),
+                )?;
         }
         __map.end()
     }
@@ -9024,6 +9251,21 @@ impl GetPhotoFacesResponseOwnedView {
     #[must_use]
     pub fn scan_complete(&self) -> bool {
         self.0.reborrow().scan_complete
+    }
+    /// Field 4: `scan_status`
+    #[must_use]
+    pub fn scan_status(&self) -> ::buffa::EnumValue<super::super::FaceScanStatus> {
+        self.0.reborrow().scan_status
+    }
+    /// Field 5: `worker_status`
+    #[must_use]
+    pub fn worker_status(&self) -> ::buffa::EnumValue<super::super::FaceWorkerStatus> {
+        self.0.reborrow().worker_status
+    }
+    /// Field 6: `max_file_bytes`
+    #[must_use]
+    pub fn max_file_bytes(&self) -> u64 {
+        self.0.reborrow().max_file_bytes
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<GetPhotoFacesResponseView<'static>>>

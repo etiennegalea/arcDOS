@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
-  import type { PhotoFace, PhotoFaceGroup } from '../gen/arcdos/search/v1/search_pb';
+  import { FaceScanStatus, FaceWorkerStatus, type GetPhotoFacesResponse, type PhotoFace, type PhotoFaceGroup } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
   import { openMediaStream } from './media';
   import { loadPreview, previewMedia, type ContentLoader, type PreviewContent } from './preview';
   import Icon from './Icon.svelte';
   import PdfPreview from './PdfPreview.svelte';
   import PhotoFaces from './PhotoFaces.svelte';
-  import { supportsFaceFile } from './face-media';
+  import { showsFacesTab } from './face-media';
   import { isGif, stillGif, type GifPlayback } from './thumbnail-frame';
 
   interface Props {
@@ -49,6 +49,7 @@
   let activeFaceId = $state('');
   let facesLoading = $state(false);
   let facesScanned = $state(false);
+  let faceScan = $state.raw<Pick<GetPhotoFacesResponse, 'scanStatus' | 'workerStatus' | 'maxFileBytes'>>();
   let facesError = $state('');
   let facesRetry = $state(0);
   let navigationVisible = $state(true);
@@ -79,9 +80,30 @@
   const entryId = $derived(entry.entryId);
   const entryRevision = $derived(entry.revision);
   const supportsFaces = $derived(!!client && !entry.trashed && entry.kind === EntryKind.FILE
-    && supportsFaceFile(entry.name));
+    && showsFacesTab(entry.name));
   const facesVisible = $derived(supportsFaces && detailsTab === 'faces' && (!photoFullscreen || windowWidth > 630 || photoDetailsOpen));
   const faceGroups = $derived(groups.map((group, index) => ({ id: group.groupId, label: group.name || `Unnamed group ${index + 1}` })));
+  const faceScanMessage = $derived.by(() => {
+    switch (faceScan?.scanStatus) {
+      case FaceScanStatus.PAUSED: return 'Face matching is paused. Existing results are kept.';
+      case FaceScanStatus.VAULTED: return 'Face recognition skips vaulted files.';
+      case FaceScanStatus.OVERSIZED:
+        return `Face recognition requires files smaller than ${(Number(faceScan.maxFileBytes) / 1_000_000).toLocaleString()} MB.`;
+      case FaceScanStatus.EMPTY: return 'This file is empty.';
+      case FaceScanStatus.UNSUPPORTED: return 'Face recognition does not support this file format.';
+      case FaceScanStatus.FAILED: return 'Face recognition failed for this file. The scanner will retry.';
+      case FaceScanStatus.PROCESSED: return '';
+    }
+    if (entry.faceMatchingDisabled) return 'Face matching is paused. Existing results are kept.';
+    if (faceScan?.scanStatus !== FaceScanStatus.PENDING && facesScanned) return '';
+    switch (faceScan?.workerStatus) {
+      case FaceWorkerStatus.NOT_CONFIGURED: return 'The face worker is not configured.';
+      case FaceWorkerStatus.MODELS_UNAVAILABLE: return 'Face models are unavailable or disabled on the worker.';
+      case FaceWorkerStatus.UNAVAILABLE: return 'Waiting for the face worker to reconnect.';
+      case FaceWorkerStatus.CHECKING: return 'Connecting to the face worker…';
+      default: return facesScanned ? 'Face recognition is updating.' : 'Face recognition is pending.';
+    }
+  });
   const isModal = $derived(modal || photoFullscreen);
   const typeLabel = $derived(entry.kind === EntryKind.DIRECTORY ? 'Folder'
     : entry.name.includes('.') ? `${entry.name.split('.').at(-1)?.toUpperCase()} file` : 'File');
@@ -108,6 +130,7 @@
     activeFaceId = '';
     facesLoading = true;
     facesScanned = false;
+    faceScan = undefined;
     facesError = '';
     async function refreshFaces() {
       try {
@@ -116,7 +139,15 @@
         faces = result.faces;
         groups = result.groups;
         facesScanned = result.scanComplete;
-        if (!result.scanComplete && !entry.faceMatchingDisabled) timer = setTimeout(() => { void refreshFaces(); }, 3_000);
+        faceScan = result;
+        const { scanStatus, workerStatus } = result;
+        const pending = scanStatus === FaceScanStatus.PENDING || scanStatus === FaceScanStatus.FAILED
+          || (scanStatus === FaceScanStatus.UNSPECIFIED && !result.scanComplete && !entry.faceMatchingDisabled);
+        if (pending && workerStatus !== FaceWorkerStatus.NOT_CONFIGURED) {
+          timer = setTimeout(() => { void refreshFaces(); },
+            scanStatus === FaceScanStatus.FAILED || workerStatus === FaceWorkerStatus.MODELS_UNAVAILABLE
+              || workerStatus === FaceWorkerStatus.UNAVAILABLE ? 10_000 : 3_000);
+        }
       } catch (error) {
         if (!controller.signal.aborted) facesError = fileError(error);
       } finally {
@@ -431,10 +462,10 @@
       {#if faces.length && client}
         <PhotoFaces {client} {entry} {faces} groups={faceGroups} bind:activeId={activeFaceId} onChange={updateFace}
           imageUrl={preview.kind === 'image' ? preview.url : undefined} {imageWidth} {imageHeight} />
-      {:else if facesScanned}<p>No faces detected.</p>
+      {:else if faceScan?.scanStatus === FaceScanStatus.PROCESSED
+          || (facesScanned && (!faceScan || faceScan.scanStatus === FaceScanStatus.UNSPECIFIED))}<p>No faces detected.</p>
       {/if}
-      {#if entry.faceMatchingDisabled}<p role="status">Face matching is paused. Existing results are kept.</p>
-      {:else if !facesScanned}<p role="status">Face recognition is pending.</p>{/if}
+      {#if faceScanMessage}<p role="status">{faceScanMessage}</p>{/if}
     {/if}
   </div>
 {/snippet}

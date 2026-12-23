@@ -649,6 +649,13 @@ test('filters automatic face groups and keeps a corrected face out of its origin
   ] };
   await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', (route) =>
     route.fulfill(wire(ListVectorFilesResponseSchema, response)));
+  await page.route('**/arcdos.search.v1.SearchService/GetPhotoFaces', (route) => {
+    const request = fromBinary(GetPhotoFacesRequestSchema, route.request().postDataBuffer()!);
+    return route.fulfill(wire(GetPhotoFacesResponseSchema, {
+      scanComplete: true,
+      faces: response.files.find(({ entry }) => entry.entryId === request.entryId)?.faces ?? []
+    }));
+  });
   await page.route('**/arcdos.search.v1.SearchService/UpdatePhotoFace', (route) => {
     const request = fromBinary(UpdatePhotoFaceRequestSchema, route.request().postDataBuffer()!);
     expect(request.entryId).toBe(first.entryId);
@@ -665,6 +672,8 @@ test('filters automatic face groups and keeps a corrected face out of its origin
   await expect(page.locator('.drive-footer').getByText('2 photos', { exact: true })).toBeVisible();
   await gallery.getByRole('button', { name: 'first.jpg', exact: true }).click();
   const preview = page.getByRole('dialog', { name: 'first.jpg' });
+  await preview.getByRole('tab', { name: 'Faces', exact: true }).click();
+  await preview.getByRole('button', { name: 'Face 1, ungrouped', exact: true }).click();
   const correction = preview.getByRole('form', { name: 'Face corrections' });
   await correction.getByRole('textbox', { name: 'Group name' }).fill('Maya');
   await correction.getByRole('button', { name: 'Save face correction' }).click();
@@ -1949,11 +1958,14 @@ test('shows face counts, worker outages and recovery in the indexing indicator',
   await expect(page.getByText('Checking face counts…', { exact: true })).toBeVisible();
   status = { completedItems: 4n, totalItems: 4n, faceScanning: {
     workerStatus: FaceWorkerStatus.READY, countsReady: true, active: true,
-    processedFiles: 2n, pendingFiles: 1n, failedFiles: 1n, detectedFaces: 5n
+    processedFiles: 2n, pendingFiles: 1n, failedFiles: 1n, detectedFaces: 5n,
+    unsupportedFiles: 23n, oversizedFiles: 8n, pausedFiles: 1n, maxFileBytes: 100_000_000n
   } };
   await page.clock.runFor(2_000);
   const counts = page.getByLabel('Face scanning counts');
   await expect(page.getByText('Face worker: Scanning', { exact: true })).toBeVisible();
+  await expect(page.getByText('4 eligible files · Open only', { exact: true })).toBeVisible();
+  await expect(page.getByText('Skipped: 23 unsupported · 8 at or above 100 MB · 1 paused', { exact: true })).toBeVisible();
   for (const text of ['2 processed', '1 pending', '1 failed', '5 faces']) {
     await expect(counts.getByText(text, { exact: true })).toBeVisible();
   }

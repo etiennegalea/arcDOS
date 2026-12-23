@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::{
     Error, FileApi, Result, VaultAccess,
     catalog::Change,
-    faces::{Correction, Face},
+    faces::{Correction, Face, ScanStatus},
     index,
     live_transfers::Observer,
     progress::FaceWorkerStatus,
@@ -239,13 +239,6 @@ impl search_service::SearchService for FileApi {
                 faces.counts_ready = true;
             }
         }
-        let worker_status = match faces.worker {
-            FaceWorkerStatus::NotConfigured => search_pb::FaceWorkerStatus::NotConfigured,
-            FaceWorkerStatus::Checking => search_pb::FaceWorkerStatus::Checking,
-            FaceWorkerStatus::Ready => search_pb::FaceWorkerStatus::Ready,
-            FaceWorkerStatus::Unavailable => search_pb::FaceWorkerStatus::Unavailable,
-            FaceWorkerStatus::ModelsUnavailable => search_pb::FaceWorkerStatus::ModelsUnavailable,
-        };
         Response::ok(search_pb::GetIndexingStatusResponse {
             scanning: progress.scanning,
             pending_items: progress.pending_items,
@@ -258,9 +251,14 @@ impl search_service::SearchService for FileApi {
                 pending_files: faces.counts.pending,
                 failed_files: faces.counts.failed,
                 detected_faces: faces.counts.detected,
-                worker_status: worker_status.into(),
+                worker_status: face_worker_status(faces.worker).into(),
                 active: faces.active,
                 counts_ready: faces.counts_ready,
+                unsupported_files: faces.counts.unsupported,
+                oversized_files: faces.counts.oversized,
+                empty_files: faces.counts.empty,
+                paused_files: faces.counts.paused,
+                max_file_bytes: faces.max_file_bytes,
                 ..Default::default()
             }
             .into(),
@@ -480,15 +478,34 @@ impl search_service::SearchService for FileApi {
         request: ServiceRequest<'_, search_pb::GetPhotoFacesRequest>,
     ) -> ServiceResult<search_pb::GetPhotoFacesResponse> {
         let request = request.to_owned_message();
-        let (faces, groups, scan_complete) = self
+        let progress = self.indexing.face_snapshot();
+        let worker_status = face_worker_status(progress.worker);
+        let max_file_bytes = progress.max_file_bytes;
+        let ((faces, groups, scan_complete), scan_status) = self
             .run_visible(&ctx, move |store| {
-                store.photo_faces(
+                let result = store.photo_faces(
                     &request.entry_id,
                     &request.expected_revision,
                     request.omit_groups,
-                )
+                )?;
+                let status = store.face_scan_status(
+                    &request.entry_id,
+                    &request.expected_revision,
+                    &progress,
+                )?;
+                Ok((result, status))
             })
             .await?;
+        let scan_status = match scan_status {
+            ScanStatus::Pending => search_pb::FaceScanStatus::Pending,
+            ScanStatus::Processed => search_pb::FaceScanStatus::Processed,
+            ScanStatus::Failed => search_pb::FaceScanStatus::Failed,
+            ScanStatus::Paused => search_pb::FaceScanStatus::Paused,
+            ScanStatus::Vaulted => search_pb::FaceScanStatus::Vaulted,
+            ScanStatus::Oversized => search_pb::FaceScanStatus::Oversized,
+            ScanStatus::Empty => search_pb::FaceScanStatus::Empty,
+            ScanStatus::Unsupported => search_pb::FaceScanStatus::Unsupported,
+        };
         Response::ok(search_pb::GetPhotoFacesResponse {
             faces: faces.into_iter().map(photo_face).collect(),
             groups: groups
@@ -500,6 +517,9 @@ impl search_service::SearchService for FileApi {
                 })
                 .collect(),
             scan_complete,
+            scan_status: scan_status.into(),
+            worker_status: worker_status.into(),
+            max_file_bytes,
             ..Default::default()
         })
     }
@@ -532,6 +552,16 @@ impl search_service::SearchService for FileApi {
             face: Some(photo_face(face)).into(),
             ..Default::default()
         })
+    }
+}
+
+fn face_worker_status(status: FaceWorkerStatus) -> search_pb::FaceWorkerStatus {
+    match status {
+        FaceWorkerStatus::NotConfigured => search_pb::FaceWorkerStatus::NotConfigured,
+        FaceWorkerStatus::Checking => search_pb::FaceWorkerStatus::Checking,
+        FaceWorkerStatus::Ready => search_pb::FaceWorkerStatus::Ready,
+        FaceWorkerStatus::Unavailable => search_pb::FaceWorkerStatus::Unavailable,
+        FaceWorkerStatus::ModelsUnavailable => search_pb::FaceWorkerStatus::ModelsUnavailable,
     }
 }
 

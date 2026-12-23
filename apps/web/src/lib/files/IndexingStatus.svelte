@@ -46,6 +46,18 @@
     }
   });
   const faceTotal = $derived(faces ? faces.processedFiles + faces.pendingFiles + faces.failedFiles : 0n);
+  const faceExclusions = $derived.by(() => {
+    if (!faces) return [];
+    const sizeReason = faces.maxFileBytes > 0n
+      ? `at or above ${(Number(faces.maxFileBytes) / 1_000_000).toLocaleString()} MB`
+      : 'over size limit';
+    return [
+      [faces.unsupportedFiles, 'unsupported'],
+      [faces.oversizedFiles, sizeReason],
+      [faces.emptyFiles, 'empty'],
+      [faces.pausedFiles, 'paused']
+    ].flatMap(([count, label]) => count === 0n ? [] : [`${count.toLocaleString()} ${label}`]);
+  });
   const pollingActive = $derived(display.active || faceActive);
   const nativeText = $derived(faces && display.text === 'Index up to date' ? 'Content index up to date' : display.text);
 
@@ -117,12 +129,16 @@
   {#if faces}
     <span class="face-worker">Face worker: {faceWorker}</span>
     {#if faces.countsReady}
+      <span>{faceTotal.toLocaleString()} eligible {faceTotal === 1n ? 'file' : 'files'} · Open only</span>
       <div class="face-counts" aria-label="Face scanning counts">
         <span>{faces.processedFiles.toLocaleString()} processed</span>
         <span>{faces.pendingFiles.toLocaleString()} pending</span>
         <span class:failed={faces.failedFiles > 0n}>{faces.failedFiles.toLocaleString()} failed</span>
         <span>{faces.detectedFaces.toLocaleString()} faces</span>
       </div>
+      {#if faceExclusions.length}
+        <span class="face-exclusions">Skipped: {faceExclusions.join(' · ')}</span>
+      {/if}
       {#if faceTotal > 0n && (faces.pendingFiles > 0n || faces.failedFiles > 0n)}
         <progress aria-label="Face scanning progress" max="100"
           value={Number(faces.processedFiles * 10000n / faceTotal) / 100}></progress>
@@ -137,6 +153,7 @@
   .indexing-status { display: grid; gap: 0.18rem; width: 17rem; max-width: 100%; min-width: 0; }
   .native-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .face-worker { overflow-wrap: anywhere; }
+  .face-exclusions { line-height: 1.35; }
   .face-counts { display: flex; flex-wrap: wrap; column-gap: 0.6rem; row-gap: 0.15rem; font-variant-numeric: tabular-nums; }
   .face-counts span { white-space: nowrap; }
   .failed { color: var(--drive-error); }

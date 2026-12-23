@@ -32,6 +32,7 @@ OFFICE_PREFIXES = {
     "odp": ("mimetype", "Pictures/"),
 }
 DOCUMENT_FORMATS = {"pdf", *OFFICE_PREFIXES}
+HEIF_FORMATS = {"heic", "heif"}
 
 
 def file_limit() -> int:
@@ -42,7 +43,10 @@ def file_limit() -> int:
 
 
 def frame(data, label):
-    image = load_image(data, 1024, square=False)
+    return jpeg_frame(load_image(data, 1024, square=False), label)
+
+
+def jpeg_frame(image, label):
     output = io.BytesIO()
     image.save(output, "JPEG", quality=80)
     if output.tell() > MAX_FRAME_BYTES:
@@ -158,11 +162,22 @@ def decode(data, kind):
         return office_frames(data, kind)
     if kind in VIDEO_FORMATS:
         return video_frames(data, kind)
-    raise UnsupportedImage("unsupported document or video format")
+    if kind in HEIF_FORMATS:
+        from PIL import Image, ImageOps
+        from pillow_heif import register_heif_opener
+
+        register_heif_opener(decode_threads=1, thumbnails=False, depth_images=False, aux_images=False)
+        with Image.open(io.BytesIO(data), formats=["HEIF"]) as source:
+            if source.width * source.height > 50_000_000:
+                raise UnsupportedImage("HEIF image exceeds the pixel limit")
+            ImageOps.exif_transpose(source, in_place=True)
+            source.thumbnail((1024, 1024), Image.Resampling.BICUBIC)
+            return [jpeg_frame(source.convert("RGB"), "")]
+    raise UnsupportedImage("unsupported face input format")
 
 
 def run_frames(data, kind, timeout=DECODE_TIMEOUT, command=None):
-    """Keep document parsers and video decoders out of the model-serving process."""
+    """Keep document, video, and HEIF decoders out of the model-serving process."""
     command = command or [sys.executable, "-B", "-m", "worker.face_media", kind]
     with tempfile.TemporaryDirectory(prefix="arcdos-face-decode-") as temporary:
         return _run_child(data, command, timeout, temporary)

@@ -6,7 +6,7 @@ import {
   ListChangesResponseSchema, ListWorkspacesResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import {
-  GetIndexingStatusResponseSchema, GetPhotoFacesRequestSchema, GetPhotoFacesResponseSchema,
+  FaceScanStatus, FaceWorkerStatus, GetIndexingStatusResponseSchema, GetPhotoFacesRequestSchema, GetPhotoFacesResponseSchema,
   ListVectorFilesResponseSchema, UpdatePhotoFaceRequestSchema, UpdatePhotoFaceResponseSchema,
   PhotoFaceSchema
 } from '../src/lib/gen/arcdos/search/v1/search_pb';
@@ -195,3 +195,23 @@ for (const name of ['meeting.docx', 'meeting.mp4']) {
     await expect(preview.getByRole('form', { name: 'Face corrections' }).getByText(sourceLabel, { exact: true })).toBeVisible();
   });
 }
+
+test('explains why a visible file is outside the face scan queue', async ({ page }) => {
+  await fixture(page);
+  let reads = 0;
+  await page.route('**/arcdos.search.v1.SearchService/GetPhotoFaces', route => {
+    reads += 1;
+    return route.fulfill(wire(GetPhotoFacesResponseSchema, {
+      scanStatus: FaceScanStatus.OVERSIZED,
+      workerStatus: FaceWorkerStatus.READY,
+      maxFileBytes: 100_000_000n
+    }));
+  });
+  await page.clock.install();
+  await page.goto('/files/group-photo.png');
+  const preview = page.getByRole('dialog', { name: photo.name });
+  await preview.getByRole('tab', { name: 'Faces', exact: true }).click();
+  await expect(preview.getByRole('status')).toHaveText('Face recognition requires files smaller than 100 MB.');
+  await page.clock.runFor(12_000);
+  expect(reads).toBe(1);
+});
