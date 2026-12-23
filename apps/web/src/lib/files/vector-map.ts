@@ -29,7 +29,12 @@ export function colorGroup(file: VectorEntry, mode: ColorMode): string {
   const name = file.entry?.name ?? '';
   const dot = name.lastIndexOf('.');
   const extension = dot > 0 && dot < name.length - 1 ? name.slice(dot).toLowerCase() : '';
-  return mode === 'type' ? fileType(extension.slice(1)) : extension;
+  if (mode === 'type') {
+    if (['.csv', '.tsv', '.xls', '.xlsx', '.ods'].includes(extension)) return 'Data';
+    if (['.geojson', '.gpx', '.kml', '.kmz'].includes(extension)) return 'Maps';
+    return fileType(extension.slice(1));
+  }
+  return extension;
 }
 
 export const colorLabel = (group: string, mode: ColorMode) =>
@@ -41,7 +46,13 @@ function hash(value: string) {
   return result >>> 0;
 }
 
-export function groupColor(group: string): string {
+const typePalette = new Map([
+  ['Documents', '#ffc16f'], ['Data', '#80dbc5'], ['Audio', '#a5acff'], ['Maps', '#ef97bf']
+]);
+
+export function groupColor(group: string, mode?: ColorMode): string {
+  const preset = mode === 'type' && typePalette.get(group);
+  if (preset) return preset;
   if (!group) return '#94a3b8';
   const value = hash(group);
   return `hsl(${value % 360}, ${68 + ((value >>> 9) % 14)}%, ${58 + ((value >>> 16) % 12)}%)`;

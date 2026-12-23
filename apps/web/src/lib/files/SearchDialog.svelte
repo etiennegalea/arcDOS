@@ -364,18 +364,22 @@
                   onfocusin={() => { focusedId = entry.entryId; }} onfocusout={() => { focusedId = ''; }}
                   oncontextmenu={(event) => contextMenu(entry, event)}>
                   <div class="hit">
-                    <button class="hit-open" type="button" aria-haspopup="menu"
+                    <button class="hit-open" type="button" aria-label={entry.name} aria-haspopup="menu"
                       onclick={(event) => { if (event.detail === 0 || (singleClick && event.detail === 1)) openHit(entry); }}
                       ondblclick={singleClick ? undefined : () => openHit(entry)}
                       onkeydown={(event) => contextMenuKey(entry, event)}>
-                      <Icon name={entry.kind === EntryKind.DIRECTORY ? 'folder' : 'file'} size={18} />
-                      <strong>{entry.name}</strong>
+                      <span class="hit-icon">
+                        <Icon name={entry.kind === EntryKind.DIRECTORY ? 'folder' : 'file'} size={20} />
+                        {#if semanticEnabled && hit.semanticDistance !== undefined && Number.isFinite(hit.semanticDistance)}
+                          <span class="hit-score" title="Semantic similarity"><Icon name="sparkles" size={11} />{matchFormat.format(Math.max(0, Math.min(1, 1 - hit.semanticDistance)))}</span>
+                        {/if}
+                      </span>
+                      <span class="hit-details">
+                        <strong>{entry.name}</strong>
+                        <span class="hit-path">{hit.path}</span>
+                        {#if hit.tags.length}<span class="hit-tags"><strong>Tags</strong> {hit.tags.join(' · ')}</span>{/if}
+                      </span>
                     </button>
-                    {#if semanticEnabled && hit.semanticDistance !== undefined && Number.isFinite(hit.semanticDistance)}
-                      <span class="hit-score" title="Semantic similarity">{matchFormat.format(Math.max(0, Math.min(1, 1 - hit.semanticDistance)))} match</span>
-                    {/if}
-                    <span class="hit-path">{hit.path}</span>
-                    {#if hit.tags.length}<span class="hit-tags"><strong>Tags</strong> {hit.tags.join(' · ')}</span>{/if}
                     <button class="hit-edit" type="button" aria-label={`Edit tags for ${entry.name}`}
                       aria-expanded={editing?.entry?.entryId === entry.entryId} disabled={saving}
                       onclick={(event) => editTags(hit, event.currentTarget)}>Edit tags</button>
@@ -510,29 +514,22 @@
   .search-body > p { margin: 0.38rem 0.4rem 0.65rem; color: var(--drive-muted); }
   .search-body > .drive-gate-error { color: var(--drive-error); }
   .search-matches { display: grid; flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-  .search-matches.with-map { grid-template-columns: clamp(18rem, 32%, 26rem) minmax(0, 1fr); gap: 0.65rem; }
+  .search-matches.with-map { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0.65rem; }
   ol { min-height: 0; margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; list-style: none; }
-  li { padding: 0.42rem 0.4rem; border: 1px solid transparent; border-radius: 0.5rem; }
+  li { border: 1px solid transparent; border-radius: 0.5rem; }
   li:hover, li:focus-within { border-color: var(--drive-border); background: var(--drive-hover); }
   li.highlighted { border-color: var(--drive-accent); background: var(--drive-selected); }
-  .hit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 0.6rem; align-items: start; }
-  .hit-open, .hit-edit {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.25rem;
-    border: 0;
-    border-radius: 0.3rem;
-    background: transparent;
-    color: var(--drive-text);
-    text-align: left;
-  }
-  .hit-open { justify-self: start; max-width: 100%; }
-  .hit-open :global(svg) { flex: none; color: var(--drive-accent); }
-  .hit-open strong, .hit-path, .hit-tags { overflow-wrap: anywhere; }
-  .hit-open:hover, .hit-edit:hover:enabled { background: var(--drive-hover); }
-  .hit-edit { grid-row: 1; grid-column: 2; color: var(--drive-accent-text); font-size: 0.82rem; }
-  .hit-path, .hit-tags { grid-column: 1 / -1; margin-inline-start: 1.85rem; color: var(--drive-muted); font-size: 0.82rem; }
+  .hit { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; position: relative; }
+  .hit-open, .hit-edit { border: 0; border-radius: 0.4rem; background: transparent; color: var(--drive-text); text-align: left; }
+  .hit-open { display: flex; align-items: center; gap: 0.94rem; min-height: 4.625rem; padding: 0.55rem 0.75rem; font-size: 1rem; }
+  .hit-open::after { content: ''; position: absolute; inset: -1px; }
+  .hit-icon { display: grid; flex: none; width: 2.75rem; justify-items: center; gap: 0.3rem; color: var(--drive-accent); }
+  .hit-score { display: flex; align-items: start; font-size: 0.75rem; font-weight: 600; }
+  .hit-score :global(svg) { margin-top: -0.2rem; }
+  .hit-details { display: grid; gap: 0.35rem; min-width: 0; overflow-wrap: anywhere; }
+  .hit-path, .hit-tags { color: var(--drive-muted); font-size: 0.82rem; }
+  .hit-edit { position: relative; padding: 0.5rem; margin-right: 0.25rem; color: var(--drive-accent-text); font-size: 0.82rem; }
+  .hit-edit:hover:enabled { background: var(--drive-hover); }
   form { display: grid; gap: 0.35rem; max-width: 25rem; margin: 0.65rem 0 0 1.85rem; }
   form label { font-weight: 650; overflow-wrap: anywhere; }
   form small { color: var(--drive-muted); }
@@ -557,11 +554,11 @@
     font-size: 0.72rem;
   }
   .match-count { margin-inline-start: auto; }
-  .hit-score { grid-column: 2; justify-self: end; color: var(--drive-muted); font-size: 0.78rem; }
+
   .search-footer kbd { padding: 0.04rem 0.25rem; border: 1px solid var(--drive-border); border-radius: 0.2rem; }
 
   @media (max-width: 760px) {
-    .search-matches.with-map { grid-template: minmax(0, 2fr) minmax(0, 3fr) / minmax(0, 1fr); }
+    .search-matches.with-map { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); }
   }
   @media (max-width: 630px) {
     .search-footer > :not(.match-count) { display: none; }

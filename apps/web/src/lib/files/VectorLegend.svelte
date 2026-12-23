@@ -1,9 +1,9 @@
 <script lang="ts">
   import { colorGroup, colorLabel, groupColor, type ColorMode, type Point } from './vector-map';
 
-  let { points, mode = 'extension' }: { points: Point[]; mode?: ColorMode } = $props();
+  let { points, mode = 'extension', toggleable = false }: { points: Point[]; mode?: ColorMode; toggleable?: boolean } = $props();
   const listId = $props.id();
-  const rowHeight = 24;
+  const rowHeight = 21;
   const overscan = 3;
   let expanded = $state(true);
   let list = $state<HTMLUListElement>();
@@ -33,18 +33,19 @@
 
 {#if points.length}
   <div class="legend">
-    <button type="button" aria-expanded={expanded} aria-controls={listId}
-      onclick={() => { expanded = !expanded; }}>{expanded ? 'Hide legend' : 'Show legend'}</button>
+    {#if toggleable}
+      <button type="button" aria-expanded={expanded} aria-controls={listId}
+        onclick={() => { expanded = !expanded; }}>{expanded ? 'Hide legend' : 'Show legend'}</button>
+    {/if}
     <ul id={listId} aria-label="Color legend" hidden={!expanded} bind:this={list} bind:clientHeight={height}
       style:--legend-row-height={`${rowHeight}px`} onscroll={(event) => { scrollTop = event.currentTarget.scrollTop; }}>
       {#if expanded}
         {#if first}<li class="spacer" aria-hidden="true" style:height={`${first * rowHeight}px`}></li>{/if}
-        {#each legend.slice(first, end) as [group, count], index (group)}
+        {#each legend.slice(first, end) as [group], index (group)}
           {@const label = colorLabel(group, mode)}
           <li aria-posinset={first + index + 1} aria-setsize={legend.length}>
-            <span class="swatch" aria-hidden="true" style:--swatch={groupColor(group)}></span>
+            <span class="swatch" aria-hidden="true" style:--swatch={groupColor(group, mode)}></span>
             <span class="label" title={label}>{label}</span>
-            <small>{count.toLocaleString()}</small>
           </li>
         {/each}
         {#if end < legend.length}<li class="spacer" aria-hidden="true" style:height={`${(legend.length - end) * rowHeight}px`}></li>{/if}
@@ -79,9 +80,8 @@
   button { flex: none; min-height: 1.75rem; padding: 0.15rem 0.5rem; color: inherit; font: inherit; cursor: pointer; }
   button:hover { background: var(--plot-hover, #263650); }
   button:focus-visible { outline: 2px solid var(--plot-focus, #b5cfff); outline-offset: 1px; }
-  ul { min-width: min(8rem, 100%); min-height: 0; padding: 0.25rem 0.45rem; overflow: auto; overscroll-behavior: contain; list-style: none; }
+  ul { min-height: 0; padding: 0 0.25rem; border: 0; background: transparent; color: var(--plot-text, white); text-shadow: var(--legend-shadow, 0 1px 3px #000); overflow: auto; overscroll-behavior: contain; list-style: none; }
   li { display: flex; box-sizing: border-box; height: var(--legend-row-height); min-width: 0; align-items: center; gap: 0.4rem; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  small { margin-inline-start: auto; color: var(--plot-muted, #b6c4d9); font-variant-numeric: tabular-nums; }
-  .swatch { flex: none; width: 0.66rem; height: 0.66rem; border: 1px solid #53617b77; border-radius: 50%; background: var(--swatch); }
+  .swatch { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--swatch); }
 </style>

@@ -362,7 +362,7 @@
       <div class="map-viewport" class:light-canvas={lightCanvas} aria-busy={loading}>
         <VectorPlot bind:this={plot} bind:status={plotStatus} label={topicMode ? 'Interactive three-dimensional image topics graph' : 'Interactive three-dimensional file embedding graph'}
           points={visible} thumbnailClient={client} {showThumbnails} colorMode={pointColor} {autoRotate} {connections} {lightCanvas}
-          activePoint={hovered ?? selected} activeNeighbors={hovered && hovered.id !== selectedId ? [] : neighbors}
+          hovering={!!hovered} activePoint={hovered ?? selected} activeNeighbors={hovered && hovered.id !== selectedId ? [] : neighbors}
           shown={!loading && !error} onHover={(id) => { hoveredId = id; }} onSelect={selectNode} />
         {#if loading}
           <p class="canvas-message" role="status">{loaded ? `Loading files… ${loaded.toLocaleString()} found` : 'Loading files…'}</p>
@@ -379,8 +379,7 @@
         {:else if !plotReady}
           <p class="canvas-message" role="status">Starting 3D view…</p>
         {:else}
-          <VectorLegend points={visible} mode={pointColor} />
-          {#if hovered}<span class="canvas-name" title={hovered.file.path}>{hovered.file.entry?.name}</span>{/if}
+          <VectorLegend toggleable points={visible} mode={pointColor} />
         {/if}
       </div>
       <PaneResize panel="map-sidebar" width={measuredSidebarWidth} minimum={sidebarMinimum} maximum={sidebarMaximum}
@@ -474,7 +473,7 @@
                 <button type="button" aria-pressed={selectedId === point.id} class:hovered={hoveredId === point.id}
                   onpointerenter={() => { hoveredId = point.id; }} onpointerleave={() => { hoveredId = ''; }}
                   onclick={() => selectNode(point.id)}>
-                  <span class="swatch" style:--swatch={groupColor(colorGroup(point.file, pointColor))}></span>
+                  <span class="swatch" style:--swatch={groupColor(colorGroup(point.file, pointColor), pointColor)}></span>
                   <span><strong>{point.file.entry?.name}</strong><small>{point.file.path}</small></span>
                 </button>
               </li>
@@ -536,6 +535,7 @@
     --plot-overlay: #f9fbfff5;
     --plot-border: #8da1bfaa;
     --plot-text: #1b2a41;
+    --legend-shadow: 0 1px 3px white;
     --plot-muted: #495e7d;
     --plot-hover: #dfe9f8;
     --plot-focus: #315a93;
@@ -544,8 +544,6 @@
   }
   .canvas-message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 0.5rem; margin: 0; padding: 1.5rem; text-align: center; }
   .canvas-message p { margin: 0; }
-  .canvas-name { position: absolute; max-width: calc(100% - 1.5rem); padding: 0.22rem 0.45rem; border-radius: 0.35rem; background: var(--plot-overlay, #101a2cec); color: var(--plot-text, #d3dded); font-size: 0.75rem; pointer-events: none; }
-  .canvas-name { inset: 0.75rem auto auto 0.75rem; overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
   .map-files { display: flex; min-height: 0; min-width: 0; flex-direction: column; overflow: auto; border-left: 1px solid var(--drive-border); }
   .filter { display: flex; flex: none; align-items: center; gap: 0.4rem; margin: 0.7rem; padding: 0.15rem 0.45rem; border: 1px solid var(--drive-border); border-radius: 0.46rem; color: var(--drive-muted); }
   .filter input { min-width: 0; width: 100%; padding: 0.32rem 0; border: 0; background: transparent; color: var(--drive-text); font: inherit; font-size: 0.85rem; }

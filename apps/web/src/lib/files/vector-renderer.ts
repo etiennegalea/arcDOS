@@ -25,7 +25,8 @@ export function createVectorRenderer(
   canvas: HTMLCanvasElement,
   onHover: (id: string) => void,
   onSelect: (id: string) => void,
-  onUnavailable: () => void
+  onUnavailable: () => void,
+  onProject: (x: number, y: number, thumbnail: boolean) => void
 ) {
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
   const scene = new Scene();
@@ -64,6 +65,7 @@ export function createVectorRenderer(
   const clipPoint = new Vector4();
   let points: Point[] = [];
   let mediaPoints: Point[] = [];
+  let hovering = false;
   let highlighted: Point | undefined;
   let thumbnailLoader: FileClient | undefined;
   let thumbnailsEnabled = true;
@@ -111,8 +113,14 @@ export function createVectorRenderer(
     if (tween || rotating) requestRender();
     controls.update();
     if (dotsDirty) updateDots();
-    marker.visible = !highlighted || !thumbnails.has(highlighted.id);
+    marker.visible = !hovering && (!highlighted || !thumbnails.has(highlighted.id));
     renderer.render(scene, camera);
+    if (hovering && highlighted) {
+      clipPoint.set(...highlighted.position, 1).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix);
+      const { x, y, z, w } = clipPoint;
+      const visible = Math.abs(z) <= w && Math.abs(x) <= w && Math.abs(y) <= w;
+      onProject(visible ? (1 + x / w) * 50 : -100, (1 - y / w) * 50, thumbnails.has(highlighted.id));
+    }
     if (pendingPick) {
       onHover(pick(pendingPick));
       pendingPick = undefined;
@@ -355,7 +363,7 @@ export function createVectorRenderer(
       const group = colorGroup(file, mode);
       let color = colors.get(group);
       if (!color) {
-        color = new Color(groupColor(group));
+        color = new Color(groupColor(group, mode));
         colors.set(group, color);
       }
       attribute.setXYZ(index, color.r, color.g, color.b);
@@ -429,9 +437,12 @@ export function createVectorRenderer(
       }
       requestRender();
     },
-    highlight(point: Point | undefined, neighbors: Point[]) {
+    highlight(point: Point | undefined, neighbors: Point[], hover: boolean) {
       highlighted = point;
-      thumbnails.setHighlighted(point?.id);
+      hovering = hover && !!point;
+      cloud.material.opacity = hovering ? 0.38 : 1;
+      connections.material.uniforms.opacity.value = hovering ? 0.12 : 0.22;
+      thumbnails.setHighlighted(point?.id, hovering);
       scheduleThumbnails();
       if (neighbors.length * 2 > links.geometry.getAttribute('position').count) {
         links.geometry.dispose();

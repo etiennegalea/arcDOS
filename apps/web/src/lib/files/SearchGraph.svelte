@@ -20,8 +20,7 @@
   let plotStatus = $state<PlotStatus>('loading');
   let showConnections = $state(true);
   let autoRotate = $state(true);
-  let colorMode = $state<ColorMode>('extension');
-
+  let colorMode = $state<ColorMode>('type');
   const points = $derived(layoutFiles(hits.filter((hit) => hit.position && hit.entry)));
   const pointsById = $derived(new Map(points.map((point) => [point.id, point])));
   const activePoint = $derived(pointsById.get(activeId));
@@ -66,7 +65,6 @@
       <p role="status">{plotStatus === 'unavailable' ? '3D rendering is unavailable in this browser.' : 'Starting 3D view…'}</p>
     {/if}
   </div>
-  <div class="graph-detail" title={activePoint?.file.path}>{activePoint?.file.entry?.name ?? 'Select a point to open its file.'}</div>
 </figure>
 
 <style>
@@ -80,5 +78,4 @@
   button:disabled { opacity: 0.5; }
   .plot { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 48% 42%, #1c2b43 0%, #111b2c 46%, #0a111d 88%); }
   .plot p { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 0.75rem; color: #d3dded; font-size: 0.8rem; text-align: center; }
-  .graph-detail { overflow: hidden; padding: 0.3rem 0.55rem; color: var(--drive-muted); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
 </style>

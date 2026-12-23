@@ -986,6 +986,15 @@ test.describe('workspace file map', () => {
     const legend = map.getByRole('list', { name: 'Color legend' });
     const legendToggle = map.getByRole('button', { name: /^(Hide|Show) legend$/ });
     await expect(legend).toBeVisible();
+    await expect(legend.locator('small')).toHaveCount(0);
+    {
+      const row = map.getByRole('list', { name: 'Map files' }).getByRole('button', { name: /report.txt/ });
+      await row.hover();
+      await expect(map.locator('.marker')).toBeVisible();
+      await expect(map.locator('.marker')).toHaveText(file.name);
+      await legendToggle.hover();
+      await expect(map.locator('.marker')).toBeHidden();
+    }
     await legendToggle.click();
     await expect(legendToggle).toHaveAttribute('aria-expanded', 'false');
     await expect(legend).toBeHidden();
@@ -1091,6 +1100,7 @@ test.describe('workspace file map', () => {
     await expect(map.getByText('Drag to orbit', { exact: false })).toHaveCount(0);
     await map.getByLabel('Color by').selectOption({ label: 'File type' });
     await expect(legend.getByText('Documents', { exact: true })).toBeVisible();
+    await expect(legend.getByText('Data', { exact: true })).toBeVisible();
     await expect(legend.getByText('Archives', { exact: true })).toBeVisible();
     await expect(legend.getByText('Images', { exact: true })).toBeVisible();
     await map.getByLabel('Color by').selectOption({ label: 'Tag' });
@@ -1303,12 +1313,20 @@ test('shows picture and movie thumbnails in the file grid and File map', async (
   await map.getByRole('button', { name: 'Close file map' }).click();
 
   await openSearch(page);
+  const initialSize = await search.boundingBox();
   await search.getByRole('searchbox').fill('graph');
   await expect(search.getByRole('list', { name: 'Search matches' }).getByRole('listitem')).toHaveCount(2);
   const graph = search.getByLabel('Interactive three-dimensional search result graph');
   await expect(graph).toBeVisible();
   const bounds = (await graph.boundingBox())!;
-  expect(bounds.width).toBeGreaterThan(page.viewportSize()!.width / 2);
+  expect(await search.boundingBox()).toEqual(initialSize);
+  expect(bounds.width / initialSize!.width).toBeCloseTo(0.4, 1);
+  await expect(search.getByRole('list', { name: 'Color legend' })).toHaveText(/Images.*Video/);
+  const row = search.locator('[data-entry-id="graph-photo"]');
+  await row.hover();
+  await expect(search.locator('.marker')).toBeVisible();
+  await expect(search.locator('.marker')).toHaveText('graph-photo.png');
+  await search.getByRole('searchbox').hover();
   expect(bounds.height).toBeGreaterThan(page.viewportSize()!.height / 2);
   await expect.poll(() => mediaPixels(graph)).toBeGreaterThan(400);
 });
@@ -1462,7 +1480,8 @@ test('applies the saved double-click preference to Photos and search results', a
   const hit = search.getByRole('button', { name: file.name, exact: true });
   await hit.click();
   await expect(search).toBeVisible();
-  await hit.dblclick();
+  const row = search.locator('[data-entry-id="fixture-file"]');
+  await row.dblclick({ position: { x: (await row.boundingBox())!.width - 4, y: 4 } });
   await expect(page).toHaveURL(fileUrl);
   await expect(page.getByRole('dialog', { name: file.name, exact: true })).toBeVisible();
 });
@@ -1752,7 +1771,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await expect(toggle).toHaveAttribute('title', /Semantic search on/);
   await search.fill('orchard');
   await expect(page.getByText('semantic/report.txt', { exact: true })).toBeVisible();
-  await expect(page.getByText('82% match', { exact: true })).toBeVisible();
+  await expect(page.getByText('82%', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'orchard', enabled: true });
 
   await toggle.click();
@@ -1760,7 +1779,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await expect(toggle).toHaveAttribute('title', /Semantic search off/);
   await expect(page.getByText('keyword/Field notes', { exact: true })).toBeVisible();
   await expect(page.getByText('semantic/report.txt', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('82% match', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('82%', { exact: true })).toHaveCount(0);
   await expect(search).toHaveValue('orchard');
   expect(requests.at(-1)).toEqual({ query: 'orchard', enabled: false });
 
@@ -1768,7 +1787,7 @@ test('switches semantic search on and off for the current query and keeps the ch
   await toggle.press('Space');
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('semantic/report.txt', { exact: true })).toBeVisible();
-  await expect(page.getByText('82% match', { exact: true })).toBeVisible();
+  await expect(page.getByText('82%', { exact: true })).toBeVisible();
   expect(requests.at(-1)).toEqual({ query: 'orchard', enabled: true });
 
   await toggle.press('Enter');
