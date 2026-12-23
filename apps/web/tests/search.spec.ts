@@ -725,6 +725,8 @@ test('copies a context selection and cuts a single item using Paste on the folde
   const openFolderMenu = () => canvas.click({ button: 'right', position: { x: 16, y: 300 } });
   const tile = (name: string) => canvas.getByRole('button', { name, exact: true });
   await openFolderMenu();
+  await expect(folderMenu.getByRole('menuitem', { name: 'New folder', exact: true })).toBeEnabled();
+  await expect(folderMenu.getByRole('menuitem', { name: 'Create file', exact: true })).toBeEnabled();
   await expect(paste).toBeDisabled();
   await page.keyboard.press('Escape');
 
@@ -1303,7 +1305,12 @@ test('shows picture and movie thumbnails in the file grid and File map', async (
   await openSearch(page);
   await search.getByRole('searchbox').fill('graph');
   await expect(search.getByRole('list', { name: 'Search matches' }).getByRole('listitem')).toHaveCount(2);
-  await expect(search.locator('canvas')).toHaveCount(0);
+  const graph = search.getByLabel('Interactive three-dimensional search result graph');
+  await expect(graph).toBeVisible();
+  const bounds = (await graph.boundingBox())!;
+  expect(bounds.width).toBeGreaterThan(page.viewportSize()!.width / 2);
+  expect(bounds.height).toBeGreaterThan(page.viewportSize()!.height / 2);
+  await expect.poll(() => mediaPixels(graph)).toBeGreaterThan(400);
 });
 
 test('keeps search matches scrollable and opens results on mobile', async ({ page, baseURL }) => {
@@ -1327,6 +1334,9 @@ test('keeps search matches scrollable and opens results on mobile', async ({ pag
   await query.fill('files');
   const matches = dialog.getByRole('list', { name: 'Search matches' });
   await expect(matches.getByRole('listitem')).toHaveCount(31);
+  const graph = dialog.getByRole('figure', { name: 'Embedding graph' });
+  await expect(graph).toBeVisible();
+  expect((await graph.boundingBox())!.y).toBeGreaterThan((await matches.boundingBox())!.y);
   await expect(dialog.getByRole('heading', { name: 'Search results' })).toHaveCount(0);
   await expect(dialog.locator('footer').getByRole('status')).toHaveText('31 matches');
   await matches.hover();
@@ -1946,6 +1956,10 @@ test('follows the system theme, remembers an override, and holds the colorful ri
   try {
     await modal.getByRole('searchbox').fill('report');
     await expect(modal).toHaveCSS('animation-duration', '3s');
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+    await expect(modal).toHaveCSS('background-image', /rgb\(85, 203, 189\)/);
+    await expect(modal).toHaveCSS('animation-name', 'drive-search-sweep');
+    await expect(modal).toHaveCSS('animation-duration', '3s');
   } finally {
     response.resolve();
   }
@@ -2205,6 +2219,11 @@ test('browses named people and detected animals by file count and opens matching
 
   await page.goto('/files/?view=photos');
   const menu = page.getByRole('group', { name: 'Photos submenu' });
+  const gallery = page.getByRole('region', { name: 'Photo gallery' });
+  async function expectNoCanvasCreation() {
+    await gallery.dispatchEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    await expect(page.getByRole('menu', { name: 'Folder actions' })).toBeHidden();
+  }
   await menu.getByRole('button', { name: 'People', exact: true }).click();
   const top = page.locator('.drive-top');
   const query = top.getByRole('searchbox', { name: 'Search photos', exact: true });
@@ -2213,6 +2232,7 @@ test('browses named people and detected animals by file count and opens matching
   await expect(matchContent).toBeVisible();
   const people = page.getByLabel('Detected people', { exact: true }).getByRole('button');
   await expect(people.locator('.face-tile-name')).toHaveText(['Maya', 'Amos', /Unnamed person \d+/]);
+  await expectNoCanvasCreation();
   await expect(people.locator('.face-tile-count')).toHaveText(['2', '1', '3']);
   await expect(people.first()).toHaveAccessibleName('Maya, 2 files');
   await expect(people.first()).toHaveCSS('border-top-width', '0px');
@@ -2229,8 +2249,9 @@ test('browses named people and detected animals by file count and opens matching
   await setPhotoFilter(page, 'Category', 'topic:garden');
   await expect(people.first()).toHaveAccessibleName('Maya, 1 file');
   await people.first().click();
-  const gallery = page.getByRole('region', { name: 'Photo gallery' });
   await expect(gallery.getByRole('button', { name: 'one.jpg', exact: true })).toBeVisible();
+  await expectNoCanvasCreation();
+  await expect(gallery.getByRole('region', { name: 'File entries' })).not.toHaveAttribute('aria-keyshortcuts');
   await expect(gallery.getByRole('button', { name: 'two.jpg', exact: true })).toHaveCount(0);
   await setPhotoFilter(page, 'Category', '');
   await expect(gallery.getByRole('button', { name: 'two.jpg', exact: true })).toBeVisible();
@@ -2251,12 +2272,15 @@ test('browses named people and detected animals by file count and opens matching
   await expect(animals.locator('.face-tile-count')).toHaveText(['1']);
   await query.clear();
   await expect(animals.locator('.face-tile-name')).toHaveText(['Dog', 'Cat']);
+  await expectNoCanvasCreation();
   await expect(animals.locator('.face-tile-count')).toHaveText(['2', '1']);
   await expect(animals.nth(1)).toHaveAccessibleName('Cat, 1 file');
   await expect(animals.first()).toHaveCSS('border-top-width', '0px');
   await expect(animals.first().locator('.face-tile-picture')).toHaveCSS('aspect-ratio', '4 / 5');
   await animals.nth(1).click();
   await expect(gallery.getByRole('button', { name: 'one.jpg', exact: true })).toBeVisible();
+  await expectNoCanvasCreation();
+  await expect(gallery.getByRole('region', { name: 'File entries' })).not.toHaveAttribute('aria-keyshortcuts');
   await expect(gallery.getByRole('button', { name: 'two.jpg', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'All pets' }).click();
   await expect(animals).toHaveCount(2);

@@ -160,6 +160,7 @@
   const canUnhideSelection = $derived(canSetHidden && selection.some((entry) => entry.hidden));
   const allowsDestination = $derived(section === 'files' || section === 'photos');
   const writable = $derived(allowsDestination && drive.folder !== null && !operationBusy);
+  const canCreateEntries = $derived(writable && (section !== 'photos' || !photoSection));
   const dialogTitle = $derived(dialog?.kind === 'create-folder' ? 'New folder'
     : dialog?.kind === 'create-file' ? 'Create file'
     : dialog?.kind === 'rename' ? 'Rename item' : 'Move to trash');
@@ -562,11 +563,11 @@
   }
 
   function openCanvasMenu(target: CanvasMenuTarget) {
-    entryMenu = target;
+    if (canCreateEntries) entryMenu = target;
   }
 
   function bodyContextMenu(event: MouseEvent & { currentTarget: HTMLDivElement }) {
-    if (!writable || event.defaultPrevented) return;
+    if (!canCreateEntries || event.defaultPrevented) return;
     event.preventDefault();
     openCanvasMenu({ anchor: event.currentTarget, point: { x: event.clientX, y: event.clientY } });
   }
@@ -694,6 +695,7 @@
     event.preventDefault();
     const active = dialog;
     if (!active || operationBusy) return;
+    if ((active.kind === 'create-file' || active.kind === 'create-folder') && !canCreateEntries) return;
     const name = dialogName;
     const parent = drive.folder;
     if (active.kind !== 'trash' && (!name.trim() || name === '.' || name === '..'
@@ -702,7 +704,7 @@
       return;
     }
     if (active.kind === 'create-file') {
-      if (!writable || !drive.client || !parent) return;
+      if (!drive.client || !parent) return;
       queue.createFile(drive.client, name, parent.entryId);
       dialog = null;
       return;
@@ -1172,7 +1174,7 @@
               selectionMode={compact && mobileSelecting}
               onSelectionChange={(ids, anchor) => { selected = ids; selectionAnchor = anchor ?? ''; }}
               onContext={(target) => { entryMenu = target; }}
-              onCanvasContext={openCanvasMenu}
+              onCanvasContext={canCreateEntries ? openCanvasMenu : undefined}
               onSelect={selectEntry} onFavorite={(entry) => drive.toggleFavorite(entry)}
               onMoveDrop={dropMove} onUploadDrop={upload} loadThumbnail={thumbnails} loadContent={client.content}
               {gifPlayback} {videoHoverPreview} />
@@ -1236,7 +1238,7 @@
         {gifPlayback} previous={fileNavigation.previous} next={fileNavigation.next} editOnOpen={isTxtFile(drive.openedFile.name)} onSaveText={saveText} onClose={closeOpenedFile}
         onDownload={download} onOpenFolder={openEntry} />
     {/if}
-    {#if entryMenu}
+    {#if entryMenu && (entryMenu.entry || canCreateEntries)}
       {#key entryMenu}
         <EntryMenu target={entryMenu} allowChanges={entryMenu.entry ? !operationBusy : writable}
           favorite={entryMenu.entry && favorites.has(entryMenu.entry.entryId)}
@@ -1244,7 +1246,7 @@
           directoryToConfigure={section === 'files' ? drive.folder ?? undefined : undefined}
           allowVisibilityChanges={canSetHidden} selection={contextSelection} onAction={runEntryAction}
           canPaste={Boolean(clipboard)} onPaste={section === 'files' ? paste : undefined}
-          onCreate={(kind) => { if (writable) pickDialog({ kind }); }}
+          onCreate={(kind) => { if (canCreateEntries) pickDialog({ kind }); }}
           onDismiss={() => { entryMenu = undefined; }} />
       {/key}
     {/if}

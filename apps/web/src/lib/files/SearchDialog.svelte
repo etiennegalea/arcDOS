@@ -3,9 +3,10 @@
   import { onMount, tick, untrack } from 'svelte';
   import { SvelteDate } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
-  import type { SearchFiltersSchema, SearchHit } from '../gen/arcdos/search/v1/search_pb';
+  import type { SearchFiltersSchema, SearchHit, SearchLink } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
   import EntryMenu, { type EntryAction, type EntryMenuTarget } from './EntryMenu.svelte';
+  import SearchGraph from './SearchGraph.svelte';
   import Icon from './Icon.svelte';
   import MobileOptions from './MobileOptions.svelte';
   import { searchableFileTypes } from './file-types';
@@ -36,6 +37,10 @@
   let searchInput: HTMLInputElement;
   let pressedBackdrop = false;
   let results: HTMLOListElement | undefined = $state();
+  let links = $state.raw<SearchLink[]>([]);
+  let hoveredId = $state('');
+  let focusedId = $state('');
+  const activeId = $derived(hoveredId || focusedId);
   let query = $state('');
   let entryMenu = $state.raw<EntryMenuTarget>();
   let withinFolder = $state(false);
@@ -101,6 +106,8 @@
     } : undefined;
     const ready = Boolean((activeQuery || activeFilters) && !filterError);
     hits = [];
+    links = [];
+    hoveredId = focusedId = '';
     hasMore = false;
     searching = ready;
     error = '';
@@ -195,6 +202,7 @@
     try {
       const response = await activeClient.search.searchFiles({ query: term, semanticEnabled: useSemantic, filters }, rpcOptions(signal));
       if (signal.aborted) return;
+      links = response.links;
       hits = response.hits.filter((hit) => hit.entry?.entryId && !hit.entry.trashed);
       hasMore = response.hasMore;
     } catch (failure) {
@@ -249,6 +257,18 @@
       if (!request.signal.aborted) tagError = fileError(failure);
     } finally {
       if (!request.signal.aborted) saving = false;
+    }
+  }
+  function revealMatch(id: string) {
+    if (!results || !id) return;
+    const row = Array.from(results.children).find((element) => element.getAttribute('data-entry-id') === id);
+    if (!row) return;
+    const listBounds = results.getBoundingClientRect();
+    const rowBounds = row.getBoundingClientRect();
+    if (rowBounds.top < listBounds.top || rowBounds.height > results.clientHeight) {
+      results.scrollTop += rowBounds.top - listBounds.top;
+    } else if (rowBounds.bottom > listBounds.bottom) {
+      results.scrollTop += rowBounds.bottom - listBounds.bottom;
     }
   }
 </script>
@@ -332,13 +352,17 @@
       {:else if !hits.length}
         <p role="status">No matching files or folders.</p>
       {:else}
-        <div class="search-matches">
+        {@const hasGraph = hits.some((hit) => hit.position)}
+        <div class="search-matches" class:with-map={hasGraph}>
           <ol aria-label="Search matches" bind:this={results}>
             {#each hits as hit (hit.entry?.entryId)}
               {#if hit.entry}
                 {@const entry = hit.entry}
                 {@const singleClick = openWithOneClick ?? false}
-                <li oncontextmenu={(event) => contextMenu(entry, event)}>
+                <li data-entry-id={entry.entryId} class:highlighted={activeId === entry.entryId}
+                  onpointerenter={() => { hoveredId = entry.entryId; }} onpointerleave={() => { hoveredId = ''; }}
+                  onfocusin={() => { focusedId = entry.entryId; }} onfocusout={() => { focusedId = ''; }}
+                  oncontextmenu={(event) => contextMenu(entry, event)}>
                   <div class="hit">
                     <button class="hit-open" type="button" aria-haspopup="menu"
                       onclick={(event) => { if (event.detail === 0 || (singleClick && event.detail === 1)) openHit(entry); }}
@@ -373,6 +397,10 @@
               {/if}
             {/each}
           </ol>
+          {#if hasGraph}
+            <SearchGraph {hits} {links} {activeId} thumbnailClient={client} onOpen={openHit}
+              onHover={(id) => { hoveredId = id; revealMatch(id); }} />
+          {/if}
         </div>
       {/if}
     </div>
@@ -482,9 +510,11 @@
   .search-body > p { margin: 0.38rem 0.4rem 0.65rem; color: var(--drive-muted); }
   .search-body > .drive-gate-error { color: var(--drive-error); }
   .search-matches { display: grid; flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .search-matches.with-map { grid-template-columns: clamp(18rem, 32%, 26rem) minmax(0, 1fr); gap: 0.65rem; }
   ol { min-height: 0; margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; list-style: none; }
   li { padding: 0.42rem 0.4rem; border: 1px solid transparent; border-radius: 0.5rem; }
   li:hover, li:focus-within { border-color: var(--drive-border); background: var(--drive-hover); }
+  li.highlighted { border-color: var(--drive-accent); background: var(--drive-selected); }
   .hit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 0.6rem; align-items: start; }
   .hit-open, .hit-edit {
     display: flex;
@@ -530,6 +560,9 @@
   .hit-score { grid-column: 2; justify-self: end; color: var(--drive-muted); font-size: 0.78rem; }
   .search-footer kbd { padding: 0.04rem 0.25rem; border: 1px solid var(--drive-border); border-radius: 0.2rem; }
 
+  @media (max-width: 760px) {
+    .search-matches.with-map { grid-template: minmax(0, 2fr) minmax(0, 3fr) / minmax(0, 1fr); }
+  }
   @media (max-width: 630px) {
     .search-footer > :not(.match-count) { display: none; }
   }
