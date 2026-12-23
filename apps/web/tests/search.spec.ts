@@ -13,7 +13,7 @@ import {
   MoveEntryRequestSchema, MoveEntryResponseSchema, TrashEntryRequestSchema, TrashEntryResponseSchema
 } from '../src/lib/gen/arcdos/files/v1/files_pb';
 import {
-  FaceWorkerStatus, GetImageNeighborsRequestSchema, GetImageNeighborsResponseSchema, GetIndexingStatusResponseSchema,
+  CaptionWorkerStatus, FaceWorkerStatus, GetImageNeighborsRequestSchema, GetImageNeighborsResponseSchema, GetIndexingStatusResponseSchema,
   GetPhotoFacesRequestSchema, GetPhotoFacesResponseSchema,
   ListVectorFilesRequestSchema, ListVectorFilesResponseSchema,
   SearchFilesRequestSchema, SearchFilesResponseSchema, SetTagsRequestSchema, SetTagsResponseSchema,
@@ -2107,6 +2107,36 @@ test('distinguishes missing face models from an unconfigured worker without inve
   await expect(details.getByLabel('Face scanning counts')).toHaveCount(0);
 });
 
+test('shows Florence-2 counts on hover and keeps the failed total after the queue finishes', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await page.clock.install();
+  await mockWorkspace(page, baseURL);
+  let captionScanning = {
+    workerStatus: CaptionWorkerStatus.READY, countsReady: true, active: true,
+    processedFiles: 12n, pendingFiles: 7n, skippedFiles: 3n, failedFiles: 1n
+  };
+  await page.route(indexingRpc, route => route.fulfill(wire(GetIndexingStatusResponseSchema, { captionScanning })));
+  await page.goto('/files/');
+  const trigger = page.getByRole('button', { name: 'Indexing status' });
+  const details = page.getByRole('region', { name: 'Indexing details' });
+  await expect(trigger).toHaveAccessibleDescription('Content index up to date. Florence-2: Scanning');
+  await expect(details).toBeHidden();
+  await trigger.hover();
+  const counts = details.getByLabel('Florence-2 scanning counts');
+  for (const text of ['12 processed', '7 pending', '3 skipped', '1 failed']) {
+    await expect(counts.getByText(text, { exact: true })).toBeVisible();
+  }
+  const progress = details.getByRole('progressbar', { name: 'Florence-2 scanning progress' });
+  await expect(progress).toHaveAttribute('value', '65');
+  captionScanning = { ...captionScanning, active: false, processedFiles: 19n, pendingFiles: 0n };
+  await page.clock.runFor(2_000);
+  await expect(details.getByText('Florence-2: Ready', { exact: true })).toBeVisible();
+  await expect(counts.getByText('19 processed', { exact: true })).toBeVisible();
+  await expect(counts.getByText('1 failed', { exact: true })).toBeVisible();
+  await expect(progress).toHaveCount(0);
+  await expect(page.locator('.drive-sidebar .brand-mark')).not.toHaveAttribute('data-busy', 'true');
+});
+
 test('browses named people and detected animals by file count and opens matching photos', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);
@@ -2143,10 +2173,11 @@ test('browses named people and detected animals by file count and opens matching
   let groupEdits = 0;
   await page.route('**/arcdos.search.v1.SearchService/UpdatePhotoFace', route => {
     const request = fromBinary(UpdatePhotoFaceRequestSchema, route.request().postDataBuffer()!);
-    expect(request).toMatchObject({
-      entryId: photos[0].entryId, expectedRevision: photos[0].revision, faceId: 'maya1'
-    });
     const { change } = request;
+    expect(request).toMatchObject({
+      entryId: photos[0].entryId, expectedRevision: photos[0].revision,
+      faceId: change.case === 'mergeGroups' ? 'u1' : 'maya1'
+    });
     groupEdits += 1;
     if (change.case === 'groupName') {
       expect(request.expectedGroupId).toBe('maya');
@@ -2154,13 +2185,22 @@ test('browses named people and detected animals by file count and opens matching
       for (const fixture of fixtures) {
         fixture.faces = fixture.faces.map(item => item.groupId === 'maya' ? { ...item, groupName: change.value } : item);
       }
+    } else if (change.case === 'mergeGroups') {
+      expect(request.expectedGroupId).toBe('unnamed');
+      expect(change.value).toMatchObject({ groupIds: ['amos', 'unnamed'], name: 'Garden group' });
+      for (const fixture of fixtures) {
+        fixture.faces = fixture.faces.map(item => change.value.groupIds.includes(item.groupId)
+          ? { ...item, groupId: 'merged', groupName: change.value.name } : item);
+      }
     } else {
       expect(change).toEqual({ case: 'ungroup', value: 'maya' });
       for (const fixture of fixtures) {
         fixture.faces = fixture.faces.map(item => item.groupId === 'maya' ? { ...item, groupId: `split-${item.faceId}`, groupName: '' } : item);
       }
     }
-    return route.fulfill(wire(UpdatePhotoFaceResponseSchema, { face: fixtures[0].faces[0] }));
+    return route.fulfill(wire(UpdatePhotoFaceResponseSchema, {
+      face: fixtures[0].faces.find(item => item.faceId === request.faceId)
+    }));
   });
 
   await page.goto('/files/?view=photos');
@@ -2246,4 +2286,20 @@ test('browses named people and detected animals by file count and opens matching
   await expect(people).toHaveCount(5);
   await expect(people.locator('.face-tile-count')).toHaveText(['1', '3', '1', '1', '1']);
   expect(groupEdits).toBe(2);
+
+  const amos = people.first();
+  const unnamed = people.nth(1);
+  await amos.click({ modifiers: ['ControlOrMeta'] });
+  await unnamed.click({ modifiers: ['ControlOrMeta'] });
+  await expect(amos).toHaveAttribute('aria-pressed', 'true');
+  await expect(unnamed).toHaveAttribute('aria-pressed', 'true');
+  await unnamed.click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Actions for selected people' }).getByRole('menuitem', { name: 'Merge into named group' }).click();
+  const merge = page.getByRole('dialog', { name: 'Merge face groups' });
+  await merge.getByLabel('Group name').fill('Garden group');
+  await merge.getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(people.first()).toHaveAccessibleName('Garden group, 3 files');
+  await expect(people).toHaveCount(4);
+  await expect(people.first()).toHaveAttribute('aria-pressed', 'false');
+  expect(groupEdits).toBe(3);
 });

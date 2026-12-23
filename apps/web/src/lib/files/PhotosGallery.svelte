@@ -15,10 +15,11 @@
 </script>
 
 <script lang="ts">
+  import type { MessageInitShape } from '@bufbuild/protobuf';
   import { onDestroy, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { EntryKind, type Entry } from '../gen/arcdos/files/v1/files_pb';
-  import type { PhotoFace, VectorFile } from '../gen/arcdos/search/v1/search_pb';
+  import type { PhotoFace, UpdatePhotoFaceRequestSchema, VectorFile } from '../gen/arcdos/search/v1/search_pb';
   import { fileError, rpcOptions, type FileClient } from './client';
   import ContextMenu, { type MenuAnchor } from './ContextMenu.svelte';
   import { searchableFileTypes } from './file-types';
@@ -83,8 +84,11 @@
   let peopleValue = $state('');
   let peopleError = $state('');
   let peopleRequest = $state.raw<AbortController>();
-  let groupMenu = $state.raw<(MenuAnchor & { group: NamedGroup })>();
-  let groupEdit = $state.raw<{ group: NamedGroup; action: 'rename' | 'ungroup' }>();
+  const selectedGroups = new SvelteSet<string>();
+  let groupAnchor = '';
+  let selectingPeople = $state(false);
+  let groupMenu = $state.raw<MenuAnchor & { group: PersonGroup; selection: PersonGroup[] }>();
+  let groupEdit = $state.raw<{ group: PersonGroup; action: GroupAction; selection: PersonGroup[] }>();
   let groupDialog = $state<HTMLDialogElement>();
   let groupName = $state('');
   let groupError = $state('');
@@ -143,6 +147,7 @@
   $effect(() => { items = filtered; });
   $effect(() => { void previewEntry?.entryId; untrack(resetPreview); });
   $effect(() => { void subjectSection; subjectId = ''; subjectLimit = 24; });
+  $effect(() => { void resetKey; untrack(clearGroupSelection); });
   $effect(() => {
     if (groupDialog && !groupDialog.open) groupDialog.showModal();
   });
@@ -166,35 +171,68 @@
   }
 
   type SubjectGroup = { id: string; label: string; photos: number; entry: Entry; faceId?: string; named?: boolean };
-  type NamedGroup = SubjectGroup & { faceId: string };
+  type PersonGroup = SubjectGroup & { faceId: string };
+  type GroupAction = 'rename' | 'ungroup' | 'merge';
 
-  function isNamedPerson(group: SubjectGroup): group is NamedGroup {
-    return subjectSection === 'people' && !!group.named && !!group.faceId;
+  function isPerson(group: SubjectGroup): group is PersonGroup {
+    return subjectSection === 'people' && !!group.faceId;
+  }
+
+  function clearGroupSelection() {
+    selectedGroups.clear();
+    groupAnchor = '';
+    selectingPeople = false;
+  }
+
+  function clickSubject(group: SubjectGroup, event: MouseEvent) {
+    if (!isPerson(group) || !(selectingPeople || event.ctrlKey || event.metaKey || event.shiftKey)) {
+      selectSubject(group.id);
+      return;
+    }
+    const anchor = event.shiftKey ? subjects.findIndex(({ id }) => id === groupAnchor) : -1;
+    const current = subjects.findIndex(({ id }) => id === group.id);
+    if (anchor >= 0 && current >= 0) {
+      for (const item of subjects.slice(Math.min(anchor, current), Math.max(anchor, current) + 1)) selectedGroups.add(item.id);
+      return;
+    }
+    if (selectedGroups.has(group.id)) selectedGroups.delete(group.id);
+    else selectedGroups.add(group.id);
+    groupAnchor = group.id;
   }
 
   function openGroupMenu(group: SubjectGroup, event: (KeyboardEvent | MouseEvent) & { currentTarget: HTMLButtonElement }) {
-    if (!isNamedPerson(group) || groupRequest) return;
+    if (!isPerson(group) || groupRequest) return;
     if (event instanceof KeyboardEvent && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    const selection = selectedGroups.has(group.id)
+      ? subjects.filter((item): item is PersonGroup => selectedGroups.has(item.id) && isPerson(item))
+      : [group];
+    if (selection.length < 2 && !group.named) return;
     event.preventDefault();
     groupMenu = {
-      group, anchor: event.currentTarget,
+      group, selection, anchor: event.currentTarget,
       point: event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : undefined
     };
   }
 
-  function editGroup(group: NamedGroup, action: 'rename' | 'ungroup') {
+  function editGroup(group: PersonGroup, action: GroupAction, selection: PersonGroup[] = []) {
     groupMenu = undefined;
-    groupName = group.label;
+    groupName = group.named ? group.label : selection.find((item) => item.named)?.label ?? '';
     groupError = '';
-    groupEdit = { group, action };
+    groupEdit = { group, action, selection };
   }
 
   async function saveGroup(event: SubmitEvent) {
     event.preventDefault();
     if (!groupEdit || groupRequest) return;
-    const { group, action } = groupEdit;
+    const { group, action, selection } = groupEdit;
     const name = groupName.trim();
-    if (action === 'rename' && !name) return;
+    if (action !== 'ungroup' && !name) return;
+    let change: MessageInitShape<typeof UpdatePhotoFaceRequestSchema>['change'];
+    switch (action) {
+      case 'rename': change = { case: 'groupName', value: name }; break;
+      case 'ungroup': change = { case: 'ungroup', value: group.id }; break;
+      case 'merge': change = { case: 'mergeGroups', value: { groupIds: selection.map(({ id }) => id), name } }; break;
+    }
     const request = new AbortController();
     groupRequest = request;
     groupError = '';
@@ -203,14 +241,17 @@
         entryId: group.entry.entryId,
         expectedRevision: group.entry.revision,
         faceId: group.faceId,
-        expectedGroupId: action === 'rename' ? group.id : '',
-        change: action === 'rename' ? { case: 'groupName', value: name } : { case: 'ungroup', value: group.id }
+        expectedGroupId: action === 'ungroup' ? '' : group.id,
+        change
       }, rpcOptions(request.signal));
       if (request.signal.aborted) return;
       if (!face) throw new Error('The server did not return the corrected face.');
       groupEdit = undefined;
       if (action === 'rename') updateFace(face, true);
-      else refresh();
+      else {
+        clearGroupSelection();
+        refresh();
+      }
     } catch (error) {
       if (!request.signal.aborted) groupError = fileError(error);
     } finally {
@@ -518,14 +559,27 @@
       <p class="drive-placeholder">{availableSubjects.length ? (subjectSection === 'people' ? 'No people match these filters.' : 'No pets match these filters.')
         : (subjectSection === 'people' ? 'No people detected in this view.' : 'No animals detected in this view.')}</p>
     {:else}
+      {#if subjectSection === 'people' && subjects.length}
+        <div class="subject-heading">
+          <button type="button" class="subject-back" aria-pressed={selectingPeople}
+            onclick={() => { if (selectingPeople) clearGroupSelection(); else selectingPeople = true; }}>Select people</button>
+          {#if selectedGroups.size > 1}
+            <button type="button" class="subject-back" onclick={() => {
+              const selection = subjects.filter((item): item is PersonGroup => selectedGroups.has(item.id) && isPerson(item));
+              if (selection.length > 1) editGroup(selection[0], 'merge', selection);
+            }}>Merge selected</button>
+          {/if}
+        </div>
+      {/if}
       <div class="subject-gallery" aria-label={subjectSection === 'people' ? 'Detected people' : 'Detected animals'}>
         <ul class="subject-grid face-tile-grid">
           {#each subjects.slice(0, subjectLimit) as group (group.id)}
             {@const count = group.photos.toLocaleString()}
             <li>
               <button type="button" class="face-tile" aria-label={`${group.label}, ${count} ${group.photos === 1 ? 'file' : 'files'}`}
-                aria-haspopup={isNamedPerson(group) ? 'menu' : undefined}
-                onclick={() => selectSubject(group.id)}
+                aria-pressed={isPerson(group) ? selectedGroups.has(group.id) : undefined}
+                aria-haspopup={isPerson(group) && (group.named || selectedGroups.has(group.id) && selectedGroups.size > 1) ? 'menu' : undefined}
+                onclick={(event) => clickSubject(group, event)}
                 oncontextmenu={(event) => openGroupMenu(group, event)}
                 onkeydown={(event) => openGroupMenu(group, event)}>
                 <PhotoSubjectCover {client} entry={group.entry} faceId={group.faceId} />
@@ -604,14 +658,22 @@
 {#if groupMenu}
   {#key groupMenu}
     {@const group = groupMenu.group}
-    <ContextMenu target={groupMenu} label={`Actions for ${group.label}`} onDismiss={() => { groupMenu = undefined; }}>
+    {@const selection = groupMenu.selection}
+    <ContextMenu target={groupMenu} label={selection.length > 1 ? 'Actions for selected people' : `Actions for ${group.label}`}
+      onDismiss={() => { groupMenu = undefined; }}>
       {#snippet children(close)}
-        <button type="button" role="menuitem" tabindex="-1" onclick={() => { close(); editGroup(group, 'rename'); }}>
-          <Icon name="rename" size={16} /> Rename
-        </button>
-        <button type="button" role="menuitem" tabindex="-1" onclick={() => { close(); editGroup(group, 'ungroup'); }}>
-          <Icon name="scissors" size={16} /> Ungroup
-        </button>
+        {#if selection.length > 1}
+          <button type="button" role="menuitem" tabindex="-1" onclick={() => { close(); editGroup(group, 'merge', selection); }}>
+            Merge into named group
+          </button>
+        {:else}
+          <button type="button" role="menuitem" tabindex="-1" onclick={() => { close(); editGroup(group, 'rename'); }}>
+            <Icon name="rename" size={16} /> Rename
+          </button>
+          <button type="button" role="menuitem" tabindex="-1" onclick={() => { close(); editGroup(group, 'ungroup'); }}>
+            <Icon name="scissors" size={16} /> Ungroup
+          </button>
+        {/if}
       {/snippet}
     </ContextMenu>
   {/key}
@@ -621,8 +683,10 @@
   <dialog class="drive-dialog" bind:this={groupDialog} aria-labelledby={groupDialogTitle}
     oncancel={(event) => { event.preventDefault(); if (!groupRequest) groupEdit = undefined; }}>
     <form onsubmit={saveGroup}>
-      <h2 id={groupDialogTitle}>{groupEdit.action === 'rename' ? 'Rename face group' : 'Ungroup faces'}</h2>
-      {#if groupEdit.action === 'rename'}
+      <h2 id={groupDialogTitle}>{groupEdit.action === 'merge' ? 'Merge face groups'
+        : groupEdit.action === 'rename' ? 'Rename face group' : 'Ungroup faces'}</h2>
+      {#if groupEdit.action !== 'ungroup'}
+        {#if groupEdit.action === 'merge'}<p>Merge the faces you can access from {groupEdit.selection.length} selected groups.</p>{/if}
         <label for={`${groupDialogTitle}-name`}>Group name</label>
         <input id={`${groupDialogTitle}-name`} bind:value={groupName} type="text" maxlength="48" required disabled={!!groupRequest} />
       {:else}
@@ -631,8 +695,9 @@
       {#if groupError}<p class="drive-gate-error" role="alert">{groupError}</p>{/if}
       <div class="drive-dialog-actions">
         <button type="button" disabled={!!groupRequest} onclick={() => { groupEdit = undefined; }}>Cancel</button>
-        <button type="submit" class="drive-primary" disabled={!!groupRequest || (groupEdit.action === 'rename' && !groupName.trim())}>
-          {groupRequest ? 'Working…' : groupEdit.action === 'rename' ? 'Save name' : 'Ungroup'}
+        <button type="submit" class="drive-primary" disabled={!!groupRequest || (groupEdit.action !== 'ungroup' && !groupName.trim())}>
+          {groupRequest ? 'Working…' : groupEdit.action === 'merge' ? 'Merge'
+            : groupEdit.action === 'rename' ? 'Save name' : 'Ungroup'}
         </button>
       </div>
     </form>

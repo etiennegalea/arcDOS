@@ -9,7 +9,8 @@ from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from .image_embeddings import UnsupportedImage
+from .image_embeddings import ImageLimitExceeded, UnsupportedImage
+from .image_captions import searchable_description
 from .server import (
     CONNECTION_LIMIT, DEFAULT_FACE_MODEL, FACE_PIPELINE_VERSION, MAX_BATCH, MAX_BODY_BYTES, MAX_IMAGE_BYTES, WorkerServer, load_token, main,
 )
@@ -78,6 +79,36 @@ class WorkerTest(unittest.TestCase):
             401,
         )
         self.assertEqual(self.embedder.calls, [])
+
+    def test_caption_endpoint_is_optional_authenticated_and_reports_model_version(self):
+        path = "/v1/caption-image"
+        binary = {"Content-Type": "application/octet-stream"}
+        self.assertEqual(self.request("POST", path, b"photo fixture", headers=binary)[0], 404)
+        captioner = Mock(model="caption:v1")
+        captioner.caption.return_value = "A person wearing blue pants."
+        self.server.captioner = captioner
+        self.assertEqual(self.request("GET", "/healthz")[1]["image_caption_model"], "caption:v1")
+        self.assertEqual(self.request("POST", path, b"photo fixture", token=None, headers=binary)[0], 401)
+        with self.server.caption_inference:
+            self.assertEqual(self.request("POST", path, b"photo fixture", headers=binary)[0], 429)
+        self.assertEqual(self.request("POST", path, b"", headers={**binary, "Content-Length": str(MAX_IMAGE_BYTES + 1)})[0], 413)
+        self.assertEqual(self.request("POST", path, b"photo fixture", headers=binary),
+                         (200, {"model": "caption:v1", "caption": "A person wearing blue pants."}))
+        captioner.caption.assert_called_once_with(b"photo fixture")
+        for error, status in [(ImageLimitExceeded("too many pixels"), 413), (UnsupportedImage("corrupt"), 422)]:
+            with self.subTest(status=status):
+                captioner.caption.side_effect = error
+                self.assertEqual(self.request("POST", path, b"photo fixture", headers=binary)[0], status)
+
+    def test_caption_description_keeps_attributes_without_indexing_coordinates(self):
+        labels = searchable_description(
+            "A person wearing blue jeans.",
+            "black glove on a hand<loc_1><loc_2><loc_3><loc_4>blue jeans<loc_5><loc_6><loc_7><loc_8>",
+        )
+        self.assertIn("blue jeans", labels)
+        self.assertIn("pants", labels)
+        self.assertIn("black glove on a hand", labels)
+        self.assertNotIn("<loc_", labels)
 
     def test_rejects_invalid_or_oversized_requests(self):
         for texts in [[], [" "], ["\ud800"], [1], ["x"] * (MAX_BATCH + 1)]:
@@ -219,6 +250,7 @@ class WorkerStartupTest(unittest.TestCase):
                 server.assert_called_once_with(
                     ("127.0.0.1", 8081), TOKEN, MODEL, text.return_value, None, expected,
                     animals.return_value if expected else None,
+                    captioner=None,
                 )
 
     def test_bad_face_artifact_leaves_text_and_image_models_available(self):
@@ -259,6 +291,7 @@ class WorkerStartupTest(unittest.TestCase):
                     main()
                 server.assert_called_once_with(
                     ("127.0.0.1", 8081), TOKEN, MODEL, text.return_value, ("pixels:v1", image.return_value), None, None,
+                    captioner=None,
                 )
                 server.return_value.__enter__.return_value.serve_forever.assert_called_once_with()
                 self.assertIn(f"{path / bad_model}", stderr.getvalue())

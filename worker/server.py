@@ -17,7 +17,8 @@ from .embeddings import OnnxEmbedder
 from .face_embeddings import FaceEmbedder, FaceModelError
 from .animal_detection import AnimalDetector, MODEL_FILE as ANIMAL_MODEL_FILE, MODEL_VERSION as ANIMAL_MODEL_VERSION
 from .face_media import DOCUMENT_FORMATS, HEIF_FORMATS, VIDEO_FORMATS, embed_media, file_limit
-from .image_embeddings import ClipEmbedder, UnsupportedImage
+from .image_embeddings import ClipEmbedder, ImageLimitExceeded, UnsupportedImage
+from .image_captions import FlorenceCaptioner
 
 
 MAX_BODY_BYTES = 256 * 1024
@@ -59,6 +60,7 @@ class WorkerServer(ThreadingHTTPServer):
         image: tuple[str, ImageEmbedder] | None = None,
         faces: tuple[str, FaceEncoder] | None = None,
         animals: AnimalDetector | None = None,
+        captioner: FlorenceCaptioner | None = None,
     ):
         self.authorization = f"Bearer {token}".encode("ascii")
         self.model = model
@@ -68,6 +70,8 @@ class WorkerServer(ThreadingHTTPServer):
         self.image_inference = threading.Lock()
         self.faces = faces
         self.animals = animals
+        self.captioner = captioner
+        self.caption_inference = threading.Lock()
         self.face_inference = threading.Lock()
         self.face_max_file_bytes = file_limit()
         self.connections = threading.BoundedSemaphore(CONNECTION_LIMIT)
@@ -124,6 +128,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
         if self.server.image is not None:
             model, embedder = self.server.image
             health["image_embedding"] = {"model": model, "dimensions": embedder.dimensions}
+        if self.server.captioner is not None:
+            health["image_caption_model"] = self.server.captioner.model
         if self.server.faces is not None:
             model, detector = self.server.faces
             health["face_embedding"] = {"model": model, "dimensions": detector.dimensions}
@@ -135,6 +141,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/v1/embed-faces":
             self.embed_faces()
+            return
+        if self.path == "/v1/caption-image" and self.server.captioner is not None:
+            self.caption_image()
             return
         image_input = self.path == "/v1/embed-image"
         if self.path == "/v1/embed":
@@ -170,6 +179,30 @@ class WorkerHandler(BaseHTTPRequestHandler):
             self.respond(HTTPStatus.OK, {"model": model, "vectors": vectors})
         finally:
             slot.release()
+
+    def caption_image(self):
+        if not self.server.caption_inference.acquire(blocking=False):
+            self.respond(HTTPStatus.TOO_MANY_REQUESTS, {"error": "worker busy"})
+            return
+        try:
+            data = self.read_body(MAX_IMAGE_BYTES, "application/octet-stream")
+            if not data:
+                raise RequestError(HTTPStatus.BAD_REQUEST, "expected image bytes")
+            captioner = self.server.captioner
+            result = {"model": captioner.model, "caption": captioner.caption(data)}
+        except RequestError as error:
+            self.respond(error.status, {"error": str(error)})
+        except ImageLimitExceeded:
+            self.respond(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "image exceeds the pixel limit"})
+        except UnsupportedImage:
+            self.respond(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "unsupported or invalid raster image"})
+        except Exception:
+            self.log_message("image caption inference failed")
+            self.respond(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "caption inference failed"})
+        else:
+            self.respond(HTTPStatus.OK, result)
+        finally:
+            self.server.caption_inference.release()
 
     def embed_faces(self):
         if self.server.faces is None:
@@ -329,11 +362,25 @@ def main():
     image = None
     faces = None
     animals = None
+    captioner = None
     if os.environ.get("ARCDOS_AI_IMAGE_SEARCH", "false") == "true":
         image_model = os.environ["ARCDOS_AI_IMAGE_MODEL"]
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", image_model):
             raise ValueError("invalid image model identity")
         image = (image_model, ClipEmbedder(Path(os.environ["ARCDOS_AI_IMAGE_MODEL_DIR"]), threads))
+    if os.environ.get("ARCDOS_AI_IMAGE_CAPTIONS", "false") == "true":
+        try:
+            caption_path = Path(os.environ.get(
+                "ARCDOS_AI_CAPTION_MODEL_DIR", model_path.parent.parent / "florence"
+            ))
+            captioner = FlorenceCaptioner(caption_path, threads)
+        except Exception:
+            print(
+                "Image captions unavailable. Prepare the Florence-2 artifacts on the Docker host.",
+                file=sys.stderr, flush=True,
+            )
+        else:
+            print(f"Image caption model ready ({captioner.model})", flush=True)
     if os.environ.get("ARCDOS_AI_FACE_MATCHING", "true") == "true":
         face_model = f"{os.environ.get('ARCDOS_AI_FACE_MODEL', DEFAULT_FACE_MODEL)}:{FACE_PIPELINE_VERSION}"
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", face_model):
@@ -356,7 +403,7 @@ def main():
                 file=sys.stderr, flush=True,
             )
     signal.signal(signal.SIGTERM, stop)
-    with WorkerServer((host, port), token, model, embedder, image, faces, animals) as server:
+    with WorkerServer((host, port), token, model, embedder, image, faces, animals, captioner=captioner) as server:
         print(f"ArcDOS embedding worker listening on {host}:{port}", flush=True)
         try:
             server.serve_forever()

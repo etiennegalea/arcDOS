@@ -11,5 +11,10 @@ pub mod update_photo_face_request {
         Separate(bool),
         Hidden(bool),
         Ungroup(&'a str),
+        MergeGroups(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::MergePhotoFaceGroupsView<'a>,
+            >,
+        ),
     }
 }

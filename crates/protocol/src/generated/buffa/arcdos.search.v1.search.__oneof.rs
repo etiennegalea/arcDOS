@@ -11,8 +11,22 @@ pub mod update_photo_face_request {
         Separate(bool),
         Hidden(bool),
         Ungroup(::buffa::alloc::string::String),
+        MergeGroups(
+            ::buffa::alloc::boxed::Box<super::super::super::MergePhotoFaceGroups>,
+        ),
     }
     impl ::buffa::Oneof for Change {}
+    impl From<super::super::super::MergePhotoFaceGroups> for Change {
+        fn from(v: super::super::super::MergePhotoFaceGroups) -> Self {
+            Self::MergeGroups(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::MergePhotoFaceGroups>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::MergePhotoFaceGroups) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
     impl ::serde::Serialize for Change {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -35,6 +49,9 @@ pub mod update_photo_face_request {
                 }
                 Self::Ungroup(v) => {
                     map.serialize_entry("ungroup", v)?;
+                }
+                Self::MergeGroups(v) => {
+                    map.serialize_entry("mergeGroups", &**v)?;
                 }
             }
             map.end()

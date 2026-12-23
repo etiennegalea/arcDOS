@@ -2185,6 +2185,12 @@ pub struct GetIndexingStatusResponseView<'a> {
     pub face_scanning: ::buffa::MessageFieldView<
         super::super::__buffa::view::FaceScanningProgressView<'a>,
     >,
+    /// Background Florence-2 image descriptions.
+    ///
+    /// Field 8: `caption_scanning`
+    pub caption_scanning: ::buffa::MessageFieldView<
+        super::super::__buffa::view::CaptionScanningProgressView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for GetIndexingStatusResponseView<'a> {
@@ -2280,6 +2286,27 @@ impl<'a> ::buffa::MessageView<'a> for GetIndexingStatusResponseView<'a> {
                     }
                 }
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.caption_scanning.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.caption_scanning = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::CaptionScanningProgressView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -2323,6 +2350,15 @@ impl<'a> ::buffa::MessageView<'a> for GetIndexingStatusResponseView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            caption_scanning: match self.caption_scanning.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::CaptionScanningProgress,
+                        ::buffa::Inline<super::super::CaptionScanningProgress>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -2357,6 +2393,14 @@ impl<'a> ::buffa::ViewEncode<'a> for GetIndexingStatusResponseView<'a> {
         if self.face_scanning.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.face_scanning.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.caption_scanning.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.caption_scanning.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -2398,6 +2442,14 @@ impl<'a> ::buffa::ViewEncode<'a> for GetIndexingStatusResponseView<'a> {
                 buf,
             );
             self.face_scanning.write_to(__cache, buf);
+        }
+        if self.caption_scanning.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.caption_scanning.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2453,6 +2505,12 @@ impl<'__a> ::serde::Serialize for GetIndexingStatusResponseView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.face_scanning.as_option() {
                 __map.serialize_entry("faceScanning", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.caption_scanning.as_option()
+            {
+                __map.serialize_entry("captionScanning", __v)?;
             }
         }
         __map.end()
@@ -2603,6 +2661,17 @@ impl GetIndexingStatusResponseOwnedView {
     > {
         &self.0.reborrow().face_scanning
     }
+    /// Background Florence-2 image descriptions.
+    ///
+    /// Field 8: `caption_scanning`
+    #[must_use]
+    pub fn caption_scanning(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::CaptionScanningProgressView<'_>,
+    > {
+        &self.0.reborrow().caption_scanning
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<GetIndexingStatusResponseView<'static>>>
 for GetIndexingStatusResponseOwnedView {
@@ -2627,6 +2696,438 @@ impl ::buffa::HasMessageView for super::super::GetIndexingStatusResponse {
     type ViewHandle = GetIndexingStatusResponseOwnedView;
 }
 impl ::serde::Serialize for GetIndexingStatusResponseOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// Each observed open photo counts once. Counts track the current revision and model.
+#[derive(Clone, Debug, Default)]
+pub struct CaptionScanningProgressView<'a> {
+    /// Field 1: `processed_files`
+    pub processed_files: u64,
+    /// Field 2: `pending_files`
+    pub pending_files: u64,
+    /// Field 3: `skipped_files`
+    pub skipped_files: u64,
+    /// Field 4: `failed_files`
+    pub failed_files: u64,
+    /// Field 5: `worker_status`
+    pub worker_status: ::buffa::EnumValue<super::super::CaptionWorkerStatus>,
+    /// Field 6: `active`
+    pub active: bool,
+    /// False until the current model's counters have been read successfully.
+    ///
+    /// Field 7: `counts_ready`
+    pub counts_ready: bool,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for CaptionScanningProgressView<'a> {
+    type Owned = super::super::CaptionScanningProgress;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.processed_files = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.pending_files = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.skipped_files = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.failed_files = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.worker_status = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.active = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.counts_ready = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::CaptionScanningProgress,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::CaptionScanningProgress,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::CaptionScanningProgress {
+            processed_files: self.processed_files,
+            pending_files: self.pending_files,
+            skipped_files: self.skipped_files,
+            failed_files: self.failed_files,
+            worker_status: self.worker_status,
+            active: self.active,
+            counts_ready: self.counts_ready,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for CaptionScanningProgressView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.processed_files != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.processed_files) as u64;
+        }
+        if self.pending_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.pending_files) as u64;
+        }
+        if self.skipped_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.skipped_files) as u64;
+        }
+        if self.failed_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.failed_files) as u64;
+        }
+        {
+            let val = self.worker_status.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if self.active {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.counts_ready {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.processed_files != 0u64 {
+            ::buffa::types::put_uint64_field(1u32, self.processed_files, buf);
+        }
+        if self.pending_files != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.pending_files, buf);
+        }
+        if self.skipped_files != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.skipped_files, buf);
+        }
+        if self.failed_files != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.failed_files, buf);
+        }
+        {
+            let val = self.worker_status.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(5u32, val, buf);
+            }
+        }
+        if self.active {
+            ::buffa::types::put_bool_field(6u32, self.active, buf);
+        }
+        if self.counts_ready {
+            ::buffa::types::put_bool_field(7u32, self.counts_ready, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for CaptionScanningProgressView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.processed_files) {
+            __map
+                .serialize_entry(
+                    "processedFiles",
+                    &::buffa::json_helpers::ProtoJson(&self.processed_files),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.pending_files) {
+            __map
+                .serialize_entry(
+                    "pendingFiles",
+                    &::buffa::json_helpers::ProtoJson(&self.pending_files),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.skipped_files) {
+            __map
+                .serialize_entry(
+                    "skippedFiles",
+                    &::buffa::json_helpers::ProtoJson(&self.skipped_files),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.failed_files) {
+            __map
+                .serialize_entry(
+                    "failedFiles",
+                    &::buffa::json_helpers::ProtoJson(&self.failed_files),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.worker_status) {
+            __map.serialize_entry("workerStatus", &self.worker_status)?;
+        }
+        if self.active {
+            __map.serialize_entry("active", &self.active)?;
+        }
+        if self.counts_ready {
+            __map.serialize_entry("countsReady", &self.counts_ready)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for CaptionScanningProgressView<'a> {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "CaptionScanningProgress";
+    const FULL_NAME: &'static str = "arcdos.search.v1.CaptionScanningProgress";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.CaptionScanningProgress";
+}
+::buffa::impl_default_view_instance!(CaptionScanningProgressView);
+::buffa::impl_view_reborrow!(CaptionScanningProgressView);
+/** Self-contained, `'static` owned view of a `CaptionScanningProgress` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`CaptionScanningProgressView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`CaptionScanningProgressView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct CaptionScanningProgressOwnedView(
+    ::buffa::OwnedView<CaptionScanningProgressView<'static>>,
+);
+impl CaptionScanningProgressOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CaptionScanningProgressOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CaptionScanningProgressOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::CaptionScanningProgress,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CaptionScanningProgressOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`CaptionScanningProgressView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &CaptionScanningProgressView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::CaptionScanningProgress {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `processed_files`
+    #[must_use]
+    pub fn processed_files(&self) -> u64 {
+        self.0.reborrow().processed_files
+    }
+    /// Field 2: `pending_files`
+    #[must_use]
+    pub fn pending_files(&self) -> u64 {
+        self.0.reborrow().pending_files
+    }
+    /// Field 3: `skipped_files`
+    #[must_use]
+    pub fn skipped_files(&self) -> u64 {
+        self.0.reborrow().skipped_files
+    }
+    /// Field 4: `failed_files`
+    #[must_use]
+    pub fn failed_files(&self) -> u64 {
+        self.0.reborrow().failed_files
+    }
+    /// Field 5: `worker_status`
+    #[must_use]
+    pub fn worker_status(
+        &self,
+    ) -> ::buffa::EnumValue<super::super::CaptionWorkerStatus> {
+        self.0.reborrow().worker_status
+    }
+    /// Field 6: `active`
+    #[must_use]
+    pub fn active(&self) -> bool {
+        self.0.reborrow().active
+    }
+    /// False until the current model's counters have been read successfully.
+    ///
+    /// Field 7: `counts_ready`
+    #[must_use]
+    pub fn counts_ready(&self) -> bool {
+        self.0.reborrow().counts_ready
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<CaptionScanningProgressView<'static>>>
+for CaptionScanningProgressOwnedView {
+    fn from(inner: ::buffa::OwnedView<CaptionScanningProgressView<'static>>) -> Self {
+        CaptionScanningProgressOwnedView(inner)
+    }
+}
+impl ::core::convert::From<CaptionScanningProgressOwnedView>
+for ::buffa::OwnedView<CaptionScanningProgressView<'static>> {
+    fn from(wrapper: CaptionScanningProgressOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<CaptionScanningProgressView<'static>>>
+for CaptionScanningProgressOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<CaptionScanningProgressView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::CaptionScanningProgress {
+    type View<'a> = CaptionScanningProgressView<'a>;
+    type ViewHandle = CaptionScanningProgressOwnedView;
+}
+impl ::serde::Serialize for CaptionScanningProgressOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -9299,6 +9800,289 @@ impl ::serde::Serialize for GetPhotoFacesResponseOwnedView {
     }
 }
 #[derive(Clone, Debug, Default)]
+pub struct MergePhotoFaceGroupsView<'a> {
+    /// Field 1: `group_ids`
+    pub group_ids: ::buffa::RepeatedView<'a, &'a str>,
+    /// Field 2: `name`
+    pub name: &'a str,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for MergePhotoFaceGroupsView<'a> {
+    type Owned = super::super::MergePhotoFaceGroups;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.name = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.group_ids.push(__elem);
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::MergePhotoFaceGroups,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::MergePhotoFaceGroups,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::MergePhotoFaceGroups {
+            group_ids: self.group_ids.iter().map(|s| s.to_string()).collect(),
+            name: self.name.to_string(),
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for MergePhotoFaceGroupsView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        for v in &self.group_ids {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.group_ids {
+            ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.name, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for MergePhotoFaceGroupsView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !self.group_ids.is_empty() {
+            __map.serialize_entry("groupIds", &*self.group_ids)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.name) {
+            __map.serialize_entry("name", self.name)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for MergePhotoFaceGroupsView<'a> {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "MergePhotoFaceGroups";
+    const FULL_NAME: &'static str = "arcdos.search.v1.MergePhotoFaceGroups";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.MergePhotoFaceGroups";
+}
+::buffa::impl_default_view_instance!(MergePhotoFaceGroupsView);
+::buffa::impl_view_reborrow!(MergePhotoFaceGroupsView);
+/** Self-contained, `'static` owned view of a `MergePhotoFaceGroups` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`MergePhotoFaceGroupsView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`MergePhotoFaceGroupsView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct MergePhotoFaceGroupsOwnedView(
+    ::buffa::OwnedView<MergePhotoFaceGroupsView<'static>>,
+);
+impl MergePhotoFaceGroupsOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            MergePhotoFaceGroupsOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            MergePhotoFaceGroupsOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::MergePhotoFaceGroups,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            MergePhotoFaceGroupsOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`MergePhotoFaceGroupsView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &MergePhotoFaceGroupsView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::MergePhotoFaceGroups {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `group_ids`
+    #[must_use]
+    pub fn group_ids(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().group_ids
+    }
+    /// Field 2: `name`
+    #[must_use]
+    pub fn name(&self) -> &'_ str {
+        self.0.reborrow().name
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<MergePhotoFaceGroupsView<'static>>>
+for MergePhotoFaceGroupsOwnedView {
+    fn from(inner: ::buffa::OwnedView<MergePhotoFaceGroupsView<'static>>) -> Self {
+        MergePhotoFaceGroupsOwnedView(inner)
+    }
+}
+impl ::core::convert::From<MergePhotoFaceGroupsOwnedView>
+for ::buffa::OwnedView<MergePhotoFaceGroupsView<'static>> {
+    fn from(wrapper: MergePhotoFaceGroupsOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<MergePhotoFaceGroupsView<'static>>>
+for MergePhotoFaceGroupsOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<MergePhotoFaceGroupsView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::MergePhotoFaceGroups {
+    type View<'a> = MergePhotoFaceGroupsView<'a>;
+    type ViewHandle = MergePhotoFaceGroupsOwnedView;
+}
+impl ::serde::Serialize for MergePhotoFaceGroupsOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
 pub struct UpdatePhotoFaceRequestView<'a> {
     /// Field 1: `entry_id`
     pub entry_id: &'a str,
@@ -9306,7 +10090,8 @@ pub struct UpdatePhotoFaceRequestView<'a> {
     pub expected_revision: &'a str,
     /// Field 3: `face_id`
     pub face_id: &'a str,
-    /// When set for group_name, reject a rename if the selected face left this group.
+    /// Required for merge_groups and optional for group_name.
+    /// Reject the correction if the selected face left this group.
     ///
     /// Field 9: `expected_group_id`
     pub expected_group_id: &'a str,
@@ -9428,6 +10213,37 @@ impl<'a> ::buffa::MessageView<'a> for UpdatePhotoFaceRequestView<'a> {
                     ),
                 );
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::update_photo_face_request::Change::MergeGroups(
+                        ref mut existing,
+                    ),
+                ) = view.change
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.change = Some(
+                        super::super::__buffa::view::oneof::update_photo_face_request::Change::MergeGroups(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::MergePhotoFaceGroupsView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -9460,46 +10276,59 @@ impl<'a> ::buffa::MessageView<'a> for UpdatePhotoFaceRequestView<'a> {
             expected_revision: self.expected_revision.to_string(),
             face_id: self.face_id.to_string(),
             expected_group_id: self.expected_group_id.to_string(),
-            change: self
-                .change
-                .as_ref()
-                .map(|v| match v {
-                    super::super::__buffa::view::oneof::update_photo_face_request::Change::GroupName(
-                        v,
-                    ) => {
-                        super::super::__buffa::oneof::update_photo_face_request::Change::GroupName(
-                            v.to_string(),
-                        )
-                    }
-                    super::super::__buffa::view::oneof::update_photo_face_request::Change::MoveToGroup(
-                        v,
-                    ) => {
-                        super::super::__buffa::oneof::update_photo_face_request::Change::MoveToGroup(
-                            v.to_string(),
-                        )
-                    }
-                    super::super::__buffa::view::oneof::update_photo_face_request::Change::Separate(
-                        v,
-                    ) => {
-                        super::super::__buffa::oneof::update_photo_face_request::Change::Separate(
-                            *v,
-                        )
-                    }
-                    super::super::__buffa::view::oneof::update_photo_face_request::Change::Hidden(
-                        v,
-                    ) => {
-                        super::super::__buffa::oneof::update_photo_face_request::Change::Hidden(
-                            *v,
-                        )
-                    }
-                    super::super::__buffa::view::oneof::update_photo_face_request::Change::Ungroup(
-                        v,
-                    ) => {
-                        super::super::__buffa::oneof::update_photo_face_request::Change::Ungroup(
-                            v.to_string(),
-                        )
-                    }
-                }),
+            change: match self.change.as_ref() {
+                ::core::option::Option::Some(v) => {
+                    ::core::option::Option::Some(
+                        match v {
+                            super::super::__buffa::view::oneof::update_photo_face_request::Change::GroupName(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::update_photo_face_request::Change::GroupName(
+                                    v.to_string(),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::update_photo_face_request::Change::MoveToGroup(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::update_photo_face_request::Change::MoveToGroup(
+                                    v.to_string(),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::update_photo_face_request::Change::Separate(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::update_photo_face_request::Change::Separate(
+                                    *v,
+                                )
+                            }
+                            super::super::__buffa::view::oneof::update_photo_face_request::Change::Hidden(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::update_photo_face_request::Change::Hidden(
+                                    *v,
+                                )
+                            }
+                            super::super::__buffa::view::oneof::update_photo_face_request::Change::Ungroup(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::update_photo_face_request::Change::Ungroup(
+                                    v.to_string(),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::update_photo_face_request::Change::MergeGroups(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::update_photo_face_request::Change::MergeGroups(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
+                ::core::option::Option::None => ::core::option::Option::None,
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -9507,7 +10336,7 @@ impl<'a> ::buffa::MessageView<'a> for UpdatePhotoFaceRequestView<'a> {
 }
 impl<'a> ::buffa::ViewEncode<'a> for UpdatePhotoFaceRequestView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -9549,6 +10378,16 @@ impl<'a> ::buffa::ViewEncode<'a> for UpdatePhotoFaceRequestView<'a> {
                 ) => {
                     size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
                 }
+                super::super::__buffa::view::oneof::update_photo_face_request::Change::MergeGroups(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         if !self.expected_group_id.is_empty() {
@@ -9562,7 +10401,7 @@ impl<'a> ::buffa::ViewEncode<'a> for UpdatePhotoFaceRequestView<'a> {
     #[allow(clippy::needless_borrow)]
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -9602,6 +10441,16 @@ impl<'a> ::buffa::ViewEncode<'a> for UpdatePhotoFaceRequestView<'a> {
                     x,
                 ) => {
                     ::buffa::types::put_string_field(8u32, x, buf);
+                }
+                super::super::__buffa::view::oneof::update_photo_face_request::Change::MergeGroups(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        10u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
                 }
             }
         }
@@ -9667,6 +10516,11 @@ impl<'__a> ::serde::Serialize for UpdatePhotoFaceRequestView<'__a> {
                     v,
                 ) => {
                     __map.serialize_entry("ungroup", v)?;
+                }
+                super::super::__buffa::view::oneof::update_photo_face_request::Change::MergeGroups(
+                    v,
+                ) => {
+                    __map.serialize_entry("mergeGroups", v)?;
                 }
             }
         }
@@ -9780,7 +10634,8 @@ impl UpdatePhotoFaceRequestOwnedView {
     pub fn face_id(&self) -> &'_ str {
         self.0.reborrow().face_id
     }
-    /// When set for group_name, reject a rename if the selected face left this group.
+    /// Required for merge_groups and optional for group_name.
+    /// Reject the correction if the selected face left this group.
     ///
     /// Field 9: `expected_group_id`
     #[must_use]

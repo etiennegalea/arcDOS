@@ -2,7 +2,7 @@
 
 Enable semantic ranking on an existing Linux file server configured for Cloudflare Access or isolated testing. ArcDOS sends bounded UTF-8 chunks, search queries, and optionally raster images to a private CPU worker. The worker authenticates requests with a shared bearer token and has read-only access to its model artifacts. Keyword search stays available during worker outages. [Cloudflare Access setup](cloudflare-tunnel.md)
 
-This is the M6.1 semantic-search deployment. The small embedding model converts documents and queries into vectors; it does not generate answers or run a chat model. No LLM service or GPU passthrough is required by this worker. Keyword search remains available independently.
+This is the M6.1 semantic-search deployment. The small embedding model converts documents and queries into vectors. Optional Florence-2 generates searchable descriptions of images. No LLM service or GPU passthrough is required by this worker. Keyword search remains available independently.
 
 ## Deploy with the existing Cloudflare Compose stack
 
@@ -78,6 +78,22 @@ In **File map**, choose **View → Topics** to group images by their predicted s
 Select an image and choose **Edit topic** to assign a label, leave the image unclassified, or restore its automatic topic. In Topics view, use **Select images** to apply one decision to a batch. Manually assigned topics are searchable as keywords and can be set while the embedding worker is offline.
 
 The private image vectors live in `/data/state/image-semantic.db` and its WAL. Set `ARCDOS_AI_IMAGE_SEARCH=false` and recreate the worker to turn off visual matching. Keyword results and document semantic search remain available.
+
+### Enable searchable image descriptions
+
+Set `ARCDOS_AI_IMAGE_CAPTIONS=true` in the Compose `.env`. Prepare the pinned quantized Florence-2 artifacts on the Docker host. Use the same model and credential paths as your running stack if you customized them.
+
+```bash
+sudo env ARCDOS_AI_IMAGE_CAPTIONS=true bash scripts/prepare-semantic-search.sh
+docker compose up --build -d --wait --wait-timeout 180 server ai-worker
+docker compose logs --tail=30 ai-worker
+```
+
+Look for `Image caption model ready` in the worker log. Keep the existing Compose overlays in your command or `COMPOSE_FILE`. If you already enable CLIP, keep its image-search setting and model artifacts. Florence-2 can also run with CLIP disabled. Its quantized artifacts use about 275 MB of disk. Measure memory on the Docker VM and increase `ARCDOS_AI_MEMORY_LIMIT` if you run several models together and hit the container limit.
+
+Hover over or click the bottom-left indexing indicator to see **Florence-2** worker status and processed, pending, skipped, and failed photo counts. The totals cover discovered open photos in the current workspace and can grow as discovery continues.
+
+The background scanner describes existing and new indexed JPEG, PNG, WebP, GIF, BMP, TIFF, and AVIF images up to 16 MiB and 16 megapixels. It generates an image description and region labels on the private CPU worker. Search files can match those words with semantic search enabled or disabled. In Photos, keep **Match image content** enabled to include indexed descriptions. Generated descriptions remain separate from manual tags, and results follow the source revision, vault visibility, and indexing rules. Try descriptive queries such as `blue pants`, `blue jeans`, or `black glove on a hand`. The words a model generates can vary with pose, lighting, and the size of the detail in the image. [Microsoft Florence-2 model card](https://huggingface.co/microsoft/Florence-2-base-ft) · [Pinned quantized ONNX artifacts](https://huggingface.co/onnx-community/Florence-2-base-ft/tree/c08885ed6e828ef96fa098377b8e028a166e6c4f)
 
 ### Enable local face matching
 

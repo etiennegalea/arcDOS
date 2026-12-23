@@ -4,6 +4,206 @@
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(i32)]
+pub enum CaptionWorkerStatus {
+    CAPTION_WORKER_STATUS_UNSPECIFIED = 0i32,
+    CAPTION_WORKER_STATUS_NOT_CONFIGURED = 1i32,
+    CAPTION_WORKER_STATUS_CHECKING = 2i32,
+    CAPTION_WORKER_STATUS_READY = 3i32,
+    CAPTION_WORKER_STATUS_UNAVAILABLE = 4i32,
+    CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE = 5i32,
+}
+impl CaptionWorkerStatus {
+    ///Idiomatic alias for [`Self::CAPTION_WORKER_STATUS_UNSPECIFIED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unspecified: Self = Self::CAPTION_WORKER_STATUS_UNSPECIFIED;
+    ///Idiomatic alias for [`Self::CAPTION_WORKER_STATUS_NOT_CONFIGURED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const NotConfigured: Self = Self::CAPTION_WORKER_STATUS_NOT_CONFIGURED;
+    ///Idiomatic alias for [`Self::CAPTION_WORKER_STATUS_CHECKING`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Checking: Self = Self::CAPTION_WORKER_STATUS_CHECKING;
+    ///Idiomatic alias for [`Self::CAPTION_WORKER_STATUS_READY`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Ready: Self = Self::CAPTION_WORKER_STATUS_READY;
+    ///Idiomatic alias for [`Self::CAPTION_WORKER_STATUS_UNAVAILABLE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unavailable: Self = Self::CAPTION_WORKER_STATUS_UNAVAILABLE;
+    ///Idiomatic alias for [`Self::CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ModelsUnavailable: Self = Self::CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE;
+}
+impl ::core::default::Default for CaptionWorkerStatus {
+    fn default() -> Self {
+        Self::CAPTION_WORKER_STATUS_UNSPECIFIED
+    }
+}
+impl ::serde::Serialize for CaptionWorkerStatus {
+    fn serialize<S: ::serde::Serializer>(
+        &self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        s.serialize_str(::buffa::Enumeration::proto_name(self))
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CaptionWorkerStatus {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl ::serde::de::Visitor<'_> for _V {
+            type Value = CaptionWorkerStatus;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str(
+                    concat!(
+                        "a string, integer, or null for ",
+                        stringify!(CaptionWorkerStatus)
+                    ),
+                )
+            }
+            fn visit_str<E: ::serde::de::Error>(
+                self,
+                v: &str,
+            ) -> ::core::result::Result<CaptionWorkerStatus, E> {
+                <CaptionWorkerStatus as ::buffa::Enumeration>::from_proto_name(v)
+                    .ok_or_else(|| { ::serde::de::Error::unknown_variant(v, &[]) })
+            }
+            fn visit_i64<E: ::serde::de::Error>(
+                self,
+                v: i64,
+            ) -> ::core::result::Result<CaptionWorkerStatus, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <CaptionWorkerStatus as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_u64<E: ::serde::de::Error>(
+                self,
+                v: u64,
+            ) -> ::core::result::Result<CaptionWorkerStatus, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <CaptionWorkerStatus as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_unit<E: ::serde::de::Error>(
+                self,
+            ) -> ::core::result::Result<CaptionWorkerStatus, E> {
+                ::core::result::Result::Ok(::core::default::Default::default())
+            }
+        }
+        d.deserialize_any(_V)
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for CaptionWorkerStatus {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+impl ::buffa::Enumeration for CaptionWorkerStatus {
+    fn from_i32(value: i32) -> ::core::option::Option<Self> {
+        match value {
+            0i32 => ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_UNSPECIFIED),
+            1i32 => {
+                ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_NOT_CONFIGURED)
+            }
+            2i32 => ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_CHECKING),
+            3i32 => ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_READY),
+            4i32 => ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_UNAVAILABLE),
+            5i32 => {
+                ::core::option::Option::Some(
+                    Self::CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE,
+                )
+            }
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn to_i32(&self) -> i32 {
+        *self as i32
+    }
+    fn proto_name(&self) -> &'static str {
+        match self {
+            Self::CAPTION_WORKER_STATUS_UNSPECIFIED => {
+                "CAPTION_WORKER_STATUS_UNSPECIFIED"
+            }
+            Self::CAPTION_WORKER_STATUS_NOT_CONFIGURED => {
+                "CAPTION_WORKER_STATUS_NOT_CONFIGURED"
+            }
+            Self::CAPTION_WORKER_STATUS_CHECKING => "CAPTION_WORKER_STATUS_CHECKING",
+            Self::CAPTION_WORKER_STATUS_READY => "CAPTION_WORKER_STATUS_READY",
+            Self::CAPTION_WORKER_STATUS_UNAVAILABLE => {
+                "CAPTION_WORKER_STATUS_UNAVAILABLE"
+            }
+            Self::CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE => {
+                "CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE"
+            }
+        }
+    }
+    fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
+        match name {
+            "CAPTION_WORKER_STATUS_UNSPECIFIED" => {
+                ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_UNSPECIFIED)
+            }
+            "CAPTION_WORKER_STATUS_NOT_CONFIGURED" => {
+                ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_NOT_CONFIGURED)
+            }
+            "CAPTION_WORKER_STATUS_CHECKING" => {
+                ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_CHECKING)
+            }
+            "CAPTION_WORKER_STATUS_READY" => {
+                ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_READY)
+            }
+            "CAPTION_WORKER_STATUS_UNAVAILABLE" => {
+                ::core::option::Option::Some(Self::CAPTION_WORKER_STATUS_UNAVAILABLE)
+            }
+            "CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE" => {
+                ::core::option::Option::Some(
+                    Self::CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE,
+                )
+            }
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn values() -> &'static [Self] {
+        &[
+            Self::CAPTION_WORKER_STATUS_UNSPECIFIED,
+            Self::CAPTION_WORKER_STATUS_NOT_CONFIGURED,
+            Self::CAPTION_WORKER_STATUS_CHECKING,
+            Self::CAPTION_WORKER_STATUS_READY,
+            Self::CAPTION_WORKER_STATUS_UNAVAILABLE,
+            Self::CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE,
+        ]
+    }
+}
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(i32)]
 pub enum FaceWorkerStatus {
     FACE_WORKER_STATUS_UNSPECIFIED = 0i32,
     FACE_WORKER_STATUS_NOT_CONFIGURED = 1i32,
@@ -1889,6 +2089,18 @@ pub struct GetIndexingStatusResponse {
         FaceScanningProgress,
         ::buffa::Inline<FaceScanningProgress>,
     >,
+    /// Background Florence-2 image descriptions.
+    ///
+    /// Field 8: `caption_scanning`
+    #[serde(
+        rename = "captionScanning",
+        alias = "caption_scanning",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub caption_scanning: ::buffa::MessageField<
+        CaptionScanningProgress,
+        ::buffa::Inline<CaptionScanningProgress>,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1903,6 +2115,7 @@ impl ::core::fmt::Debug for GetIndexingStatusResponse {
             .field("semantic_active", &self.semantic_active)
             .field("retrying", &self.retrying)
             .field("face_scanning", &self.face_scanning)
+            .field("caption_scanning", &self.caption_scanning)
             .finish()
     }
 }
@@ -1961,6 +2174,14 @@ impl ::buffa::Message for GetIndexingStatusResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.caption_scanning.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.caption_scanning.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1996,6 +2217,14 @@ impl ::buffa::Message for GetIndexingStatusResponse {
                 buf,
             );
             self.face_scanning.write_to(__cache, buf);
+        }
+        if self.caption_scanning.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.caption_scanning.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2063,6 +2292,17 @@ impl ::buffa::Message for GetIndexingStatusResponse {
                     ctx,
                 )?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.caption_scanning.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2078,6 +2318,7 @@ impl ::buffa::Message for GetIndexingStatusResponse {
         self.semantic_active = false;
         self.retrying = false;
         self.face_scanning = ::buffa::MessageField::none();
+        self.caption_scanning = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -2108,6 +2349,283 @@ pub const __GET_INDEXING_STATUS_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonA
     type_url: "type.googleapis.com/arcdos.search.v1.GetIndexingStatusResponse",
     to_json: ::buffa::type_registry::any_to_json::<GetIndexingStatusResponse>,
     from_json: ::buffa::type_registry::any_from_json::<GetIndexingStatusResponse>,
+    is_wkt: false,
+};
+/// Each observed open photo counts once. Counts track the current revision and model.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct CaptionScanningProgress {
+    /// Field 1: `processed_files`
+    #[serde(
+        rename = "processedFiles",
+        alias = "processed_files",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub processed_files: u64,
+    /// Field 2: `pending_files`
+    #[serde(
+        rename = "pendingFiles",
+        alias = "pending_files",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub pending_files: u64,
+    /// Field 3: `skipped_files`
+    #[serde(
+        rename = "skippedFiles",
+        alias = "skipped_files",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub skipped_files: u64,
+    /// Field 4: `failed_files`
+    #[serde(
+        rename = "failedFiles",
+        alias = "failed_files",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub failed_files: u64,
+    /// Field 5: `worker_status`
+    #[serde(
+        rename = "workerStatus",
+        alias = "worker_status",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
+    )]
+    pub worker_status: ::buffa::EnumValue<CaptionWorkerStatus>,
+    /// Field 6: `active`
+    #[serde(
+        rename = "active",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub active: bool,
+    /// False until the current model's counters have been read successfully.
+    ///
+    /// Field 7: `counts_ready`
+    #[serde(
+        rename = "countsReady",
+        alias = "counts_ready",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub counts_ready: bool,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for CaptionScanningProgress {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("CaptionScanningProgress")
+            .field("processed_files", &self.processed_files)
+            .field("pending_files", &self.pending_files)
+            .field("skipped_files", &self.skipped_files)
+            .field("failed_files", &self.failed_files)
+            .field("worker_status", &self.worker_status)
+            .field("active", &self.active)
+            .field("counts_ready", &self.counts_ready)
+            .finish()
+    }
+}
+impl CaptionScanningProgress {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.CaptionScanningProgress";
+}
+::buffa::impl_default_instance!(CaptionScanningProgress);
+impl ::buffa::MessageName for CaptionScanningProgress {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "CaptionScanningProgress";
+    const FULL_NAME: &'static str = "arcdos.search.v1.CaptionScanningProgress";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.CaptionScanningProgress";
+}
+impl ::buffa::Message for CaptionScanningProgress {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.processed_files != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.processed_files) as u64;
+        }
+        if self.pending_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.pending_files) as u64;
+        }
+        if self.skipped_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.skipped_files) as u64;
+        }
+        if self.failed_files != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.failed_files) as u64;
+        }
+        {
+            let val = self.worker_status.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if self.active {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.counts_ready {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.processed_files != 0u64 {
+            ::buffa::types::put_uint64_field(1u32, self.processed_files, buf);
+        }
+        if self.pending_files != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.pending_files, buf);
+        }
+        if self.skipped_files != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.skipped_files, buf);
+        }
+        if self.failed_files != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.failed_files, buf);
+        }
+        {
+            let val = self.worker_status.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(5u32, val, buf);
+            }
+        }
+        if self.active {
+            ::buffa::types::put_bool_field(6u32, self.active, buf);
+        }
+        if self.counts_ready {
+            ::buffa::types::put_bool_field(7u32, self.counts_ready, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.processed_files = ::buffa::types::decode_uint64(buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.pending_files = ::buffa::types::decode_uint64(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.skipped_files = ::buffa::types::decode_uint64(buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.failed_files = ::buffa::types::decode_uint64(buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.worker_status = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.active = ::buffa::types::decode_bool(buf)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.counts_ready = ::buffa::types::decode_bool(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.processed_files = 0u64;
+        self.pending_files = 0u64;
+        self.skipped_files = 0u64;
+        self.failed_files = 0u64;
+        self.worker_status = ::buffa::EnumValue::from(0);
+        self.active = false;
+        self.counts_ready = false;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for CaptionScanningProgress {
+    const PROTO_FQN: &'static str = "arcdos.search.v1.CaptionScanningProgress";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for CaptionScanningProgress {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __CAPTION_SCANNING_PROGRESS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.search.v1.CaptionScanningProgress",
+    to_json: ::buffa::type_registry::any_to_json::<CaptionScanningProgress>,
+    from_json: ::buffa::type_registry::any_from_json::<CaptionScanningProgress>,
     is_wkt: false,
 };
 /// Counts cover observed, visible, supported files below the configured size
@@ -6068,6 +6586,159 @@ pub const __GET_PHOTO_FACES_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEn
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct MergePhotoFaceGroups {
+    /// Field 1: `group_ids`
+    #[serde(
+        rename = "groupIds",
+        alias = "group_ids",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub group_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 2: `name`
+    #[serde(
+        rename = "name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub name: ::buffa::alloc::string::String,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for MergePhotoFaceGroups {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("MergePhotoFaceGroups")
+            .field("group_ids", &self.group_ids)
+            .field("name", &self.name)
+            .finish()
+    }
+}
+impl MergePhotoFaceGroups {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.MergePhotoFaceGroups";
+}
+::buffa::impl_default_instance!(MergePhotoFaceGroups);
+impl ::buffa::MessageName for MergePhotoFaceGroups {
+    const PACKAGE: &'static str = "arcdos.search.v1";
+    const NAME: &'static str = "MergePhotoFaceGroups";
+    const FULL_NAME: &'static str = "arcdos.search.v1.MergePhotoFaceGroups";
+    const TYPE_URL: &'static str = "type.googleapis.com/arcdos.search.v1.MergePhotoFaceGroups";
+}
+impl ::buffa::Message for MergePhotoFaceGroups {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        for v in &self.group_ids {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.group_ids {
+            ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.name, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.group_ids.push(__elem);
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.name, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.group_ids.clear();
+        self.name.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for MergePhotoFaceGroups {
+    const PROTO_FQN: &'static str = "arcdos.search.v1.MergePhotoFaceGroups";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for MergePhotoFaceGroups {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __MERGE_PHOTO_FACE_GROUPS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/arcdos.search.v1.MergePhotoFaceGroups",
+    to_json: ::buffa::type_registry::any_to_json::<MergePhotoFaceGroups>,
+    from_json: ::buffa::type_registry::any_from_json::<MergePhotoFaceGroups>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
 #[serde(default)]
 pub struct UpdatePhotoFaceRequest {
@@ -6095,7 +6766,8 @@ pub struct UpdatePhotoFaceRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub face_id: ::buffa::alloc::string::String,
-    /// When set for group_name, reject a rename if the selected face left this group.
+    /// Required for merge_groups and optional for group_name.
+    /// Reject the correction if the selected face left this group.
     ///
     /// Field 9: `expected_group_id`
     #[serde(
@@ -6147,7 +6819,7 @@ impl ::buffa::Message for UpdatePhotoFaceRequest {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -6179,6 +6851,14 @@ impl ::buffa::Message for UpdatePhotoFaceRequest {
                 __buffa::oneof::update_photo_face_request::Change::Ungroup(x) => {
                     size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
                 }
+                __buffa::oneof::update_photo_face_request::Change::MergeGroups(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         if !self.expected_group_id.is_empty() {
@@ -6191,7 +6871,7 @@ impl ::buffa::Message for UpdatePhotoFaceRequest {
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -6221,6 +6901,14 @@ impl ::buffa::Message for UpdatePhotoFaceRequest {
                 }
                 __buffa::oneof::update_photo_face_request::Change::Ungroup(x) => {
                     ::buffa::types::put_string_field(8u32, x, buf);
+                }
+                __buffa::oneof::update_photo_face_request::Change::MergeGroups(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        10u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
                 }
             }
         }
@@ -6315,6 +7003,28 @@ impl ::buffa::Message for UpdatePhotoFaceRequest {
                         ::buffa::types::decode_string(buf)?,
                     ),
                 );
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::update_photo_face_request::Change::MergeGroups(
+                        ref mut existing,
+                    ),
+                ) = self.change
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.change = ::core::option::Option::Some(
+                        __buffa::oneof::update_photo_face_request::Change::MergeGroups(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
             }
             9u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -6571,6 +7281,30 @@ impl<'de> ::serde::Deserialize<'de> for UpdatePhotoFaceRequest {
                                 __oneof_change = Some(
                                     __buffa::oneof::update_photo_face_request::Change::Ungroup(
                                         v,
+                                    ),
+                                );
+                            }
+                        }
+                        "mergeGroups" | "merge_groups" => {
+                            let v: ::core::option::Option<MergePhotoFaceGroups> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            MergePhotoFaceGroups,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_change.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'change'",
+                                        ),
+                                    );
+                                }
+                                __oneof_change = Some(
+                                    __buffa::oneof::update_photo_face_request::Change::MergeGroups(
+                                        ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
                             }

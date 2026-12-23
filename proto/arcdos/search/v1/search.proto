@@ -93,6 +93,29 @@ message GetIndexingStatusResponse {
   bool retrying = 6;
   // Background face scanning is independent of native and semantic indexing.
   FaceScanningProgress face_scanning = 7;
+  // Background Florence-2 image descriptions.
+  CaptionScanningProgress caption_scanning = 8;
+}
+
+enum CaptionWorkerStatus {
+  CAPTION_WORKER_STATUS_UNSPECIFIED = 0;
+  CAPTION_WORKER_STATUS_NOT_CONFIGURED = 1;
+  CAPTION_WORKER_STATUS_CHECKING = 2;
+  CAPTION_WORKER_STATUS_READY = 3;
+  CAPTION_WORKER_STATUS_UNAVAILABLE = 4;
+  CAPTION_WORKER_STATUS_MODELS_UNAVAILABLE = 5;
+}
+
+// Each observed open photo counts once. Counts track the current revision and model.
+message CaptionScanningProgress {
+  uint64 processed_files = 1;
+  uint64 pending_files = 2;
+  uint64 skipped_files = 3;
+  uint64 failed_files = 4;
+  CaptionWorkerStatus worker_status = 5;
+  bool active = 6;
+  // False until the current model's counters have been read successfully.
+  bool counts_ready = 7;
 }
 
 enum FaceWorkerStatus {
@@ -291,6 +314,11 @@ enum FaceScanStatus {
   FACE_SCAN_STATUS_UNSUPPORTED = 8;
 }
 
+message MergePhotoFaceGroups {
+  repeated string group_ids = 1;
+  string name = 2;
+}
+
 message UpdatePhotoFaceRequest {
   string entry_id = 1;
   string expected_revision = 2;
@@ -303,8 +331,11 @@ message UpdatePhotoFaceRequest {
     // Split the current, authorized members of this named group into unnamed groups.
     // The value must match the selected face's current group ID.
     string ungroup = 8;
+    // Merge current, authorized members into a new named group in one transaction.
+    MergePhotoFaceGroups merge_groups = 10;
   }
-  // When set for group_name, reject a rename if the selected face left this group.
+  // Required for merge_groups and optional for group_name.
+  // Reject the correction if the selected face left this group.
   string expected_group_id = 9;
 }
 

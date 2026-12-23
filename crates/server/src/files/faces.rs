@@ -15,7 +15,7 @@ use super::{
     catalog::{Action, VISIBLE_ENTRY, record_change},
     index::{Job, PHOTO_EXTENSIONS, normalized_photo_people},
     processing::FACES_ALLOWED,
-    progress::{FaceCounts, FaceWorkerStatus, IndexingProgress},
+    progress::{FaceCounts, IndexingProgress, ScanWorkerStatus},
     semantic::{ImageRead, read_bounded_file},
     store::{Store, parse_id},
 };
@@ -81,7 +81,7 @@ impl FaceScanner {
         worker: AiClient,
         progress: IndexingProgress,
     ) -> Self {
-        progress.face_worker(FaceWorkerStatus::Checking);
+        progress.face_worker(ScanWorkerStatus::Checking);
         Self(tokio::spawn(async move {
             let mut last_model = String::new();
             let mut after = String::new();
@@ -106,12 +106,12 @@ impl FaceScanner {
                         }
                     }
                     Ok(None) => {
-                        progress.face_worker(FaceWorkerStatus::ModelsUnavailable);
+                        progress.face_worker(ScanWorkerStatus::ModelsUnavailable);
                         sleep(MODEL_POLL).await;
                     }
                     Err(error) => {
                         tracing::debug!(%error, "face model is unavailable");
-                        progress.face_worker(FaceWorkerStatus::Unavailable);
+                        progress.face_worker(ScanWorkerStatus::Unavailable);
                         refresh_progress(&store, &progress).await;
                         sleep(Duration::from_secs(5)).await;
                     }
@@ -254,7 +254,7 @@ async fn scan(
                     super::index::file_extension(&job.path, arcdos_filesystem::Kind::File);
                 match infer_faces(worker, bytes, model, &extension, store, progress).await {
                     Ok(faces) => {
-                        progress.face_worker(FaceWorkerStatus::Ready);
+                        progress.face_worker(ScanWorkerStatus::Ready);
                         progress.face_active(true);
                         (Some(digest), faces, job)
                     }
@@ -262,7 +262,7 @@ async fn scan(
                         // Advance the cursor so a failing image cannot starve the rest of the library.
                         tracing::debug!(%error, "face inference will retry");
                         if matches!(error, AiError::Unavailable) {
-                            progress.face_worker(FaceWorkerStatus::Unavailable);
+                            progress.face_worker(ScanWorkerStatus::Unavailable);
                         } else {
                             let reason = match error {
                                 AiError::InvalidInput => {
@@ -475,6 +475,11 @@ pub(super) enum Correction {
     Separate,
     Hidden(bool),
     Ungroup(String),
+    Merge {
+        groups: Vec<String>,
+        name: String,
+        expected_group: String,
+    },
 }
 
 fn face_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Face> {
@@ -581,12 +586,58 @@ pub(super) fn correct(
         }
         Correction::Hidden(hidden) => face.hidden = hidden,
         Correction::Ungroup(group) => {
-            if parse_id(&group)? != face.group_id || face.name.is_empty() {
+            let group = parse_id(&group)?;
+            if group != face.group_id || face.name.is_empty() {
                 return Err(Error::Conflict(
                     "face group changed. Reopen it before editing",
                 ));
             }
-            ungroup(&tx, &mut face, vault_unlocked)?;
+            let members = group_members(&tx, &[group], vault_unlocked)?;
+            regroup(&tx, &mut face, members, None)?;
+            tx.commit()?;
+            return Ok(face);
+        }
+        Correction::Merge {
+            groups,
+            name,
+            expected_group,
+        } => {
+            if groups.len() < 2 || groups.len() > MAX_GROUP_PROTOTYPES as usize {
+                return Err(Error::Invalid("select between 2 and 4096 face groups"));
+            }
+            let groups = groups
+                .iter()
+                .map(|group| parse_id(group))
+                .collect::<Result<HashSet<_>>>()?;
+            if parse_id(&expected_group)? != face.group_id || !groups.contains(&face.group_id) {
+                return Err(Error::Conflict(
+                    "face group changed. Reopen it before editing",
+                ));
+            }
+            if groups.len() < 2 || name.trim().is_empty() {
+                return Err(Error::Invalid(
+                    "choose at least two distinct groups and a name",
+                ));
+            }
+            let name = normalized_photo_people(vec![name])?
+                .pop()
+                .ok_or(Error::Invalid("invalid name"))?;
+            let groups: Vec<_> = groups.into_iter().collect();
+            let members = group_members(&tx, &groups, vault_unlocked)?;
+            let visible_groups: HashSet<_> = members
+                .iter()
+                .filter(|member| !member.hidden)
+                .map(|member| &member.group)
+                .collect();
+            if visible_groups.len() != groups.len() {
+                return Err(Error::NotFound);
+            }
+            let group = new_group(&tx)?;
+            tx.execute(
+                "UPDATE face_groups SET name=?2 WHERE id=?1",
+                params![group, name],
+            )?;
+            regroup(&tx, &mut face, members, Some((&group, &name)))?;
             tx.commit()?;
             return Ok(face);
         }
@@ -601,20 +652,47 @@ pub(super) fn correct(
     Ok(face)
 }
 
-fn ungroup(conn: &Connection, selected: &mut Face, vault_unlocked: bool) -> Result<()> {
+struct GroupMember {
+    id: String,
+    entry: String,
+    group: String,
+    hidden: bool,
+}
+
+fn group_members(
+    conn: &Connection,
+    groups: &[String],
+    vault_unlocked: bool,
+) -> Result<Vec<GroupMember>> {
     let sql = format!(
-        "SELECT f.id, f.entry_id FROM photo_faces f JOIN entries e ON e.id=f.entry_id
+        "SELECT f.id, f.entry_id, f.group_id, f.hidden FROM photo_faces f JOIN entries e ON e.id=f.entry_id
          JOIN search_state s ON s.entry_id=f.entry_id
-         WHERE f.group_id=?1 AND e.area=0 AND f.revision=s.revision
+         WHERE f.group_id IN (SELECT value FROM json_each(?1)) AND e.area=0 AND f.revision=s.revision
            AND (?2 OR {VISIBLE_ENTRY})"
     );
     let mut statement = conn.prepare(&sql)?;
-    let members = statement
-        .query_map(params![selected.group_id, vault_unlocked], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if !members.iter().any(|(id, _)| id == &selected.id) {
+    Ok(statement
+        .query_map(
+            params![serde_json::to_string(groups)?, vault_unlocked],
+            |row| {
+                Ok(GroupMember {
+                    id: row.get(0)?,
+                    entry: row.get(1)?,
+                    group: row.get(2)?,
+                    hidden: row.get(3)?,
+                })
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn regroup(
+    conn: &Connection,
+    selected: &mut Face,
+    members: Vec<GroupMember>,
+    destination: Option<(&str, &str)>,
+) -> Result<()> {
+    if !members.iter().any(|member| member.id == selected.id) {
         return Err(Error::Conflict(
             "face group changed. Reopen it before editing",
         ));
@@ -623,15 +701,18 @@ fn ungroup(conn: &Connection, selected: &mut Face, vault_unlocked: bool) -> Resu
     let mut entries = HashSet::new();
     let mut update =
         conn.prepare_cached("UPDATE photo_faces SET group_id=?2, manual=1 WHERE id=?1")?;
-    for (id, entry) in members {
-        let group = new_group(conn)?;
-        update.execute(params![id, group])?;
-        if id == selected.id {
+    for member in members {
+        let (group, name) = match destination {
+            Some((group, name)) => (group.to_owned(), name),
+            None => (new_group(conn)?, ""),
+        };
+        update.execute(params![member.id, group])?;
+        if member.id == selected.id {
             selected.group_id = group;
-            selected.name.clear();
+            selected.name = name.to_owned();
             selected.manual = true;
         }
-        entries.insert(entry);
+        entries.insert(member.entry);
     }
     for entry in entries {
         record_change(conn, &entry, Action::Modified)?;
@@ -974,6 +1055,82 @@ mod tests {
             ),
             Err(Error::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn merges_named_and_unnamed_groups_without_moving_locked_members() {
+        let catalog = Catalog::open(std::path::Path::new(":memory:")).unwrap();
+        let conn = catalog.connection();
+        let a = fixture(conn, "first");
+        let b = fixture(conn, "second");
+        let vault = fixture(conn, "private");
+        save(conn, &a, "v1", Some(&[1; 32]), vec![detection(0, 0.1)]).unwrap();
+        save(conn, &b, "v1", Some(&[2; 32]), vec![detection(1, 0.1)]).unwrap();
+        save(
+            conn,
+            &vault,
+            "v1",
+            Some(&[3; 32]),
+            vec![detection(0, 0.1), detection(2, 0.5)],
+        )
+        .unwrap();
+        let first = list(conn, &a.id, "r1").unwrap().pop().unwrap();
+        let second = list(conn, &b.id, "r1").unwrap().pop().unwrap();
+        let locked = list(conn, &vault.id, "r1").unwrap();
+        assert_eq!(locked[0].group_id, first.group_id);
+        correct(
+            conn,
+            &a.id,
+            "r1",
+            &first.id,
+            Correction::Name("Maya".into(), first.group_id.clone()),
+            false,
+        )
+        .unwrap();
+        conn.execute("UPDATE entries SET hidden=1 WHERE id=?1", [&vault.id])
+            .unwrap();
+
+        assert!(matches!(
+            correct(
+                conn,
+                &a.id,
+                "r1",
+                &first.id,
+                Correction::Merge {
+                    groups: vec![first.group_id.clone(), locked[1].group_id.clone()],
+                    name: "Merged".into(),
+                    expected_group: first.group_id.clone(),
+                },
+                false
+            ),
+            Err(Error::NotFound)
+        ));
+        assert_eq!(list(conn, &a.id, "r1").unwrap()[0].group_id, first.group_id);
+
+        let merged = correct(
+            conn,
+            &a.id,
+            "r1",
+            &first.id,
+            Correction::Merge {
+                groups: vec![first.group_id.clone(), second.group_id.clone()],
+                name: "Maya".into(),
+                expected_group: first.group_id.clone(),
+            },
+            false,
+        )
+        .unwrap();
+        let other = list(conn, &b.id, "r1").unwrap().pop().unwrap();
+        assert_ne!(merged.group_id, first.group_id);
+        assert_ne!(merged.group_id, second.group_id);
+        assert_eq!(merged.group_id, other.group_id);
+        assert_eq!(merged.name, "Maya");
+        assert_eq!(other.name, "Maya");
+        assert!(merged.manual && other.manual);
+        assert_eq!(
+            list(conn, &vault.id, "r1").unwrap()[0].group_id,
+            first.group_id
+        );
     }
 
     #[test]

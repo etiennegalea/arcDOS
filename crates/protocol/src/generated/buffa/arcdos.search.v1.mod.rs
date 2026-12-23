@@ -39,6 +39,7 @@ pub mod __buffa {
         reg.register_json_any(super::__SEARCH_FILES_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_INDEXING_STATUS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_INDEXING_STATUS_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__CAPTION_SCANNING_PROGRESS_JSON_ANY);
         reg.register_json_any(super::__FACE_SCANNING_PROGRESS_JSON_ANY);
         reg.register_json_any(super::__SET_TAGS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SET_TAGS_RESPONSE_JSON_ANY);
@@ -58,6 +59,7 @@ pub mod __buffa {
         reg.register_json_any(super::__GET_PHOTO_FACES_REQUEST_JSON_ANY);
         reg.register_json_any(super::__PHOTO_FACE_GROUP_JSON_ANY);
         reg.register_json_any(super::__GET_PHOTO_FACES_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__MERGE_PHOTO_FACE_GROUPS_JSON_ANY);
         reg.register_json_any(super::__UPDATE_PHOTO_FACE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__UPDATE_PHOTO_FACE_RESPONSE_JSON_ANY);
     }
@@ -90,6 +92,10 @@ pub use self::__buffa::view::GetIndexingStatusRequestOwnedView;
 pub use self::__buffa::view::GetIndexingStatusResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::GetIndexingStatusResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::CaptionScanningProgressView;
+#[doc(inline)]
+pub use self::__buffa::view::CaptionScanningProgressOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::FaceScanningProgressView;
 #[doc(inline)]
@@ -166,6 +172,10 @@ pub use self::__buffa::view::PhotoFaceGroupOwnedView;
 pub use self::__buffa::view::GetPhotoFacesResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::GetPhotoFacesResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::MergePhotoFaceGroupsView;
+#[doc(inline)]
+pub use self::__buffa::view::MergePhotoFaceGroupsOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::UpdatePhotoFaceRequestView;
 #[doc(inline)]

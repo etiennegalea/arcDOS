@@ -15,7 +15,7 @@ pub(super) struct FaceCounts {
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub(super) enum FaceWorkerStatus {
+pub(super) enum ScanWorkerStatus {
     #[default]
     NotConfigured,
     Checking,
@@ -28,10 +28,26 @@ pub(super) enum FaceWorkerStatus {
 pub(super) struct FaceSnapshot {
     pub counts: FaceCounts,
     pub counts_ready: bool,
-    pub worker: FaceWorkerStatus,
+    pub worker: ScanWorkerStatus,
     pub active: bool,
     pub model: Option<String>,
     pub max_file_bytes: u64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct CaptionCounts {
+    pub processed: u64,
+    pub pending: u64,
+    pub skipped: u64,
+    pub failed: u64,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct CaptionSnapshot {
+    pub counts: Option<CaptionCounts>,
+    pub worker: ScanWorkerStatus,
+    pub active: bool,
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -55,6 +71,7 @@ struct State {
     document_generation: u64,
     semantic: [Option<SemanticProgress>; 2],
     faces: FaceSnapshot,
+    captions: CaptionSnapshot,
 }
 
 #[derive(Default)]
@@ -70,6 +87,40 @@ struct SemanticProgress {
 pub(super) struct IndexingProgress(Arc<Mutex<State>>);
 
 impl IndexingProgress {
+    pub fn caption_snapshot(&self) -> CaptionSnapshot {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .captions
+            .clone()
+    }
+
+    pub fn caption_worker(&self, worker: ScanWorkerStatus, model: Option<&str>) {
+        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let captions = &mut state.captions;
+        if worker != ScanWorkerStatus::Unavailable && captions.model.as_deref() != model {
+            captions.model = model.map(str::to_owned);
+            captions.counts = None;
+        }
+        captions.worker = worker;
+        captions.active = false;
+    }
+
+    pub fn caption_active(&self, active: bool) {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .captions
+            .active = active;
+    }
+
+    pub fn caption_counts(&self, model: &str, counts: Option<CaptionCounts>) {
+        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if state.captions.model.as_deref() == Some(model) {
+            state.captions.counts = counts;
+        }
+    }
+
     pub fn face_snapshot(&self) -> FaceSnapshot {
         self.0
             .lock()
@@ -78,13 +129,13 @@ impl IndexingProgress {
             .clone()
     }
 
-    pub fn face_worker(&self, worker: FaceWorkerStatus) {
+    pub fn face_worker(&self, worker: ScanWorkerStatus) {
         let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
         state.faces.worker = worker;
         state.faces.active = false;
         if matches!(
             worker,
-            FaceWorkerStatus::NotConfigured | FaceWorkerStatus::ModelsUnavailable
+            ScanWorkerStatus::NotConfigured | ScanWorkerStatus::ModelsUnavailable
         ) {
             state.faces.model = None;
             state.faces.counts = FaceCounts::default();
@@ -100,7 +151,7 @@ impl IndexingProgress {
         }
         state.faces.model = Some(model);
         state.faces.max_file_bytes = max_file_bytes;
-        state.faces.worker = FaceWorkerStatus::Ready;
+        state.faces.worker = ScanWorkerStatus::Ready;
     }
 
     pub fn face_active(&self, active: bool) {
@@ -248,9 +299,9 @@ mod tests {
         let progress = IndexingProgress::new();
         assert_eq!(
             progress.face_snapshot().worker,
-            FaceWorkerStatus::NotConfigured
+            ScanWorkerStatus::NotConfigured
         );
-        progress.face_worker(FaceWorkerStatus::Checking);
+        progress.face_worker(ScanWorkerStatus::Checking);
         progress.face_model("faces-v1".into(), 1000);
         let counts = FaceCounts {
             processed: 4,
@@ -261,7 +312,7 @@ mod tests {
         };
         progress.face_counts(Some(counts));
         progress.face_active(true);
-        progress.face_worker(FaceWorkerStatus::Unavailable);
+        progress.face_worker(ScanWorkerStatus::Unavailable);
         let unavailable = progress.face_snapshot();
         assert_eq!(unavailable.counts, counts);
         assert!(unavailable.counts_ready);
@@ -269,7 +320,7 @@ mod tests {
         progress.face_model("faces-v2".into(), 1000);
         assert!(!progress.face_snapshot().counts_ready);
         assert_eq!(progress.face_snapshot().counts, FaceCounts::default());
-        progress.face_worker(FaceWorkerStatus::ModelsUnavailable);
+        progress.face_worker(ScanWorkerStatus::ModelsUnavailable);
         assert!(progress.face_snapshot().model.is_none());
     }
 

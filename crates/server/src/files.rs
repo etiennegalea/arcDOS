@@ -1,4 +1,5 @@
 mod ai_client;
+mod captions;
 mod capture_date;
 mod catalog;
 mod extract_client;
@@ -142,6 +143,7 @@ pub(super) struct FileApi {
     indexing: progress::IndexingProgress,
     _observer: observer::Observer,
     _faces: Option<faces::FaceScanner>,
+    _captions: Option<captions::CaptionScanner>,
 }
 
 #[derive(Clone)]
@@ -300,6 +302,9 @@ fn build_workspace(
         indexing.clone(),
     )?;
     let api = Arc::new(FileApi {
+        _captions: worker.clone().map(|worker| {
+            captions::CaptionScanner::start(&data_root, files.clone(), worker, indexing.clone())
+        }),
         _faces: worker.clone().map(|worker| {
             faces::FaceScanner::start(files.clone(), store.clone(), worker, indexing.clone())
         }),

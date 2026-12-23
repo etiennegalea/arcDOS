@@ -22,7 +22,7 @@ use super::{
     faces::{Correction, Face, ScanStatus},
     index,
     live_transfers::Observer,
-    progress::FaceWorkerStatus,
+    progress::ScanWorkerStatus,
     semantic::{Candidate, EmbeddingKind, SemanticIndex, image_extension, project},
     store::{Resource, SearchHit, parse_id},
 };
@@ -211,11 +211,13 @@ impl search_service::SearchService for FileApi {
     ) -> ServiceResult<search_pb::GetIndexingStatusResponse> {
         let mut progress = self.indexing.snapshot();
         let mut faces = self.indexing.face_snapshot();
+        let mut captions = self.indexing.caption_snapshot();
         let model = faces.model.clone();
+        let caption_model = captions.model.clone();
         let max_file_bytes = faces.max_file_bytes;
         let access = self.rpc_vault_access(&ctx);
         if !access.validate()?
-            && let Some(((total, pending, waiting), visible_faces)) = self
+            && let Some(((total, pending, waiting), visible_faces, visible_captions)) = self
                 .run_with_access(access, move |store| {
                     let Some(native) = store.visible_indexing_progress()? else {
                         return Ok(None);
@@ -225,7 +227,10 @@ impl search_service::SearchService for FileApi {
                     let faces = model
                         .map(|model| store.face_progress(&model, max_file_bytes))
                         .transpose()?;
-                    Ok(Some((native, faces)))
+                    let captions = caption_model
+                        .map(|model| store.caption_progress(&model))
+                        .transpose()?;
+                    Ok(Some((native, faces, captions)))
                 })
                 .await?
         {
@@ -238,7 +243,12 @@ impl search_service::SearchService for FileApi {
                 faces.counts = counts;
                 faces.counts_ready = true;
             }
+            if let Some(counts) = visible_captions {
+                captions.counts = Some(counts);
+                captions.active &= counts.pending > 0;
+            }
         }
+        let caption_counts = captions.counts.unwrap_or_default();
         Response::ok(search_pb::GetIndexingStatusResponse {
             scanning: progress.scanning,
             pending_items: progress.pending_items,
@@ -261,6 +271,17 @@ impl search_service::SearchService for FileApi {
                 max_file_bytes: faces.max_file_bytes,
                 ..Default::default()
             }
+            .into(),
+            caption_scanning: Some(search_pb::CaptionScanningProgress {
+                processed_files: caption_counts.processed,
+                pending_files: caption_counts.pending,
+                skipped_files: caption_counts.skipped,
+                failed_files: caption_counts.failed,
+                worker_status: caption_worker_status(captions.worker).into(),
+                active: captions.active,
+                counts_ready: captions.counts.is_some(),
+                ..Default::default()
+            })
             .into(),
             ..Default::default()
         })
@@ -537,6 +558,11 @@ impl search_service::SearchService for FileApi {
             Some(Change::Separate(true)) => Correction::Separate,
             Some(Change::Hidden(hidden)) => Correction::Hidden(hidden),
             Some(Change::Ungroup(group)) => Correction::Ungroup(group),
+            Some(Change::MergeGroups(merge)) => Correction::Merge {
+                groups: merge.group_ids,
+                name: merge.name,
+                expected_group: request.expected_group_id,
+            },
             _ => return Err(Error::Invalid("choose a face correction").into()),
         };
         let face = self
@@ -556,13 +582,23 @@ impl search_service::SearchService for FileApi {
     }
 }
 
-fn face_worker_status(status: FaceWorkerStatus) -> search_pb::FaceWorkerStatus {
+fn face_worker_status(status: ScanWorkerStatus) -> search_pb::FaceWorkerStatus {
     match status {
-        FaceWorkerStatus::NotConfigured => search_pb::FaceWorkerStatus::NotConfigured,
-        FaceWorkerStatus::Checking => search_pb::FaceWorkerStatus::Checking,
-        FaceWorkerStatus::Ready => search_pb::FaceWorkerStatus::Ready,
-        FaceWorkerStatus::Unavailable => search_pb::FaceWorkerStatus::Unavailable,
-        FaceWorkerStatus::ModelsUnavailable => search_pb::FaceWorkerStatus::ModelsUnavailable,
+        ScanWorkerStatus::NotConfigured => search_pb::FaceWorkerStatus::NotConfigured,
+        ScanWorkerStatus::Checking => search_pb::FaceWorkerStatus::Checking,
+        ScanWorkerStatus::Ready => search_pb::FaceWorkerStatus::Ready,
+        ScanWorkerStatus::Unavailable => search_pb::FaceWorkerStatus::Unavailable,
+        ScanWorkerStatus::ModelsUnavailable => search_pb::FaceWorkerStatus::ModelsUnavailable,
+    }
+}
+
+fn caption_worker_status(status: ScanWorkerStatus) -> search_pb::CaptionWorkerStatus {
+    match status {
+        ScanWorkerStatus::NotConfigured => search_pb::CaptionWorkerStatus::NotConfigured,
+        ScanWorkerStatus::Checking => search_pb::CaptionWorkerStatus::Checking,
+        ScanWorkerStatus::Ready => search_pb::CaptionWorkerStatus::Ready,
+        ScanWorkerStatus::Unavailable => search_pb::CaptionWorkerStatus::Unavailable,
+        ScanWorkerStatus::ModelsUnavailable => search_pb::CaptionWorkerStatus::ModelsUnavailable,
     }
 }
 

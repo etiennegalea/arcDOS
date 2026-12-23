@@ -216,6 +216,7 @@ pub(super) fn file_extension(name: &str, kind: Kind) -> String {
         .to_ascii_lowercase()
 }
 
+#[derive(Clone)]
 pub(super) struct Job {
     pub id: String,
     pub path: String,
@@ -651,21 +652,10 @@ pub(super) fn candidates(
     if expression.is_empty() && filters.is_empty() {
         return Ok(Vec::new());
     }
-    let (source, keyword, order) = if expression.is_empty() {
-        (
-            "entries e JOIN search_state s ON s.entry_id=e.id",
-            "",
-            "e.path",
-        )
-    } else {
-        (
-            "file_search JOIN search_state s ON s.document_id=file_search.rowid JOIN entries e ON e.id=s.entry_id",
-            "AND file_search MATCH ?1 AND e.path=s.indexed_path AND s.indexed_revision=s.revision
-             AND rank MATCH 'bm25(9.0, 4.0, 6.0, 1.0, 1.0)'",
-            "rank",
-        )
-    };
-    let sql = format!(
+    let extensions = serde_json::to_string(&filters.extensions)?;
+    let tags = serde_json::to_string(&filters.tags)?;
+    let query = |source: &str, keyword: &str, order: &str| -> Result<Vec<Job>> {
+        let sql = format!(
         "SELECT e.id, e.path, s.revision FROM {source}
          WHERE e.area=0 {keyword}
            AND (?9 OR {VISIBLE_ENTRY})
@@ -680,31 +670,61 @@ pub(super) fn candidates(
            AND (?8 IS NULL OR s.modified_seconds<?8)
          ORDER BY {order} LIMIT ?2"
     );
-    let mut statement = conn.prepare_cached(&sql)?;
-    let extensions = serde_json::to_string(&filters.extensions)?;
-    let tags = serde_json::to_string(&filters.tags)?;
-    Ok(statement
-        .query_map(
-            params![
-                expression,
-                count as i64,
-                filters.folder_prefix,
-                filters.kind,
-                extensions,
-                tags,
-                filters.modified_from,
-                filters.modified_before,
-                vault_unlocked,
-            ],
-            |row| {
-                Ok(Job {
-                    id: row.get(0)?,
-                    path: row.get(1)?,
-                    revision: row.get(2)?,
-                })
-            },
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut statement = conn.prepare_cached(&sql)?;
+        Ok(statement
+            .query_map(
+                params![
+                    expression,
+                    count as i64,
+                    filters.folder_prefix,
+                    filters.kind,
+                    extensions,
+                    tags,
+                    filters.modified_from,
+                    filters.modified_before,
+                    vault_unlocked,
+                ],
+                |row| {
+                    Ok(Job {
+                        id: row.get(0)?,
+                        path: row.get(1)?,
+                        revision: row.get(2)?,
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    };
+    if expression.is_empty() {
+        return query(
+            "entries e JOIN search_state s ON s.entry_id=e.id",
+            "",
+            "e.path",
+        );
+    }
+    let mut files = query(
+        "file_search JOIN search_state s ON s.document_id=file_search.rowid JOIN entries e ON e.id=s.entry_id",
+        "AND file_search MATCH ?1 AND e.path=s.indexed_path AND s.indexed_revision=s.revision
+         AND rank MATCH 'bm25(9.0, 4.0, 6.0, 1.0, 1.0)'",
+        "rank",
+    )?;
+    let remaining = count.saturating_sub(files.len());
+    if remaining > 0 {
+        let known: HashSet<_> = files.iter().map(|job| job.id.clone()).collect();
+        let caption_matches = query(
+            "image_caption_search JOIN image_captions c ON c.rowid=image_caption_search.rowid
+             JOIN search_state s ON s.entry_id=c.entry_id AND s.revision=c.revision
+             JOIN entries e ON e.id=s.entry_id",
+            "AND image_caption_search MATCH ?1 AND e.path=s.indexed_path AND s.indexed_revision=s.revision",
+            "image_caption_search.rank",
+        )?;
+        files.extend(
+            caption_matches
+                .into_iter()
+                .filter(|job| !known.contains(&job.id))
+                .take(remaining),
+        );
+    }
+    Ok(files)
 }
 
 pub(super) fn normalized_extensions(mut extensions: Vec<String>) -> Result<Vec<String>> {

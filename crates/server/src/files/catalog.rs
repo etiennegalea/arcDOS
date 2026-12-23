@@ -208,7 +208,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 18 {
+        if version > 20 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -345,6 +345,44 @@ impl Catalog {
                 "BEGIN IMMEDIATE;
                  ALTER TABLE face_scans ADD COLUMN animal_types TEXT NOT NULL DEFAULT '[]';
                  PRAGMA user_version=18;
+                 COMMIT;",
+            )?;
+        }
+        if version < 19 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE image_captions (
+                   entry_id TEXT NOT NULL UNIQUE REFERENCES entries(id) ON DELETE CASCADE,
+                   revision TEXT NOT NULL,
+                   model TEXT NOT NULL,
+                   caption TEXT NOT NULL
+                 );
+                 CREATE VIRTUAL TABLE image_caption_search USING fts5(
+                   caption, content='image_captions', tokenize='unicode61 remove_diacritics 2'
+                 );
+                 CREATE TRIGGER image_caption_insert AFTER INSERT ON image_captions BEGIN
+                   INSERT INTO image_caption_search(rowid, caption) VALUES (new.rowid, new.caption);
+                 END;
+                 CREATE TRIGGER image_caption_update AFTER UPDATE ON image_captions BEGIN
+                   INSERT INTO image_caption_search(image_caption_search, rowid, caption)
+                     VALUES ('delete', old.rowid, old.caption);
+                   INSERT INTO image_caption_search(rowid, caption) VALUES (new.rowid, new.caption);
+                 END;
+                 CREATE TRIGGER image_caption_delete AFTER DELETE ON image_captions BEGIN
+                   INSERT INTO image_caption_search(image_caption_search, rowid, caption)
+                     VALUES ('delete', old.rowid, old.caption);
+                 END;
+                 PRAGMA user_version=19;
+                 COMMIT;",
+            )?;
+        }
+        if version < 20 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE image_captions ADD COLUMN outcome INTEGER NOT NULL DEFAULT 0
+                     CHECK(outcome IN (0, 1, 2));
+                 DELETE FROM image_captions WHERE caption='';
+                 PRAGMA user_version=20;
                  COMMIT;",
             )?;
         }
@@ -1272,7 +1310,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            18
+            20
         );
     }
 
@@ -1284,7 +1322,9 @@ mod tests {
         catalog
             .connection()
             .execute_batch(
-                "ALTER TABLE photo_faces DROP COLUMN thumbnail;
+                "DROP TABLE image_captions;
+                 DROP TABLE image_caption_search;
+                 ALTER TABLE photo_faces DROP COLUMN thumbnail;
                  ALTER TABLE photo_faces DROP COLUMN source_label;
                  CREATE TABLE thumbnails (cache_key TEXT NOT NULL UNIQUE, image BLOB NOT NULL);
              INSERT INTO thumbnails VALUES ('synthetic-frame', X'010203');
@@ -1324,7 +1364,9 @@ mod tests {
         let db = directory.path().join("metadata.db");
         let catalog = Catalog::open(&db).unwrap();
         catalog.connection().execute_batch(
-            "INSERT INTO entries (id, area, path, identity) VALUES ('source', 0, 'old.jpg', '{}');
+            "DROP TABLE image_captions;
+             DROP TABLE image_caption_search;
+             INSERT INTO entries (id, area, path, identity) VALUES ('source', 0, 'old.jpg', '{}');
              INSERT INTO face_groups (id, name) VALUES ('person', 'Maya');
              INSERT INTO photo_faces (id, entry_id, revision, model, group_id, left, top, right, bottom, embedding, manual)
                VALUES ('face', 'source', 'rev', 'model', 'person', .1, .1, .4, .4, X'00', 1);
@@ -1359,7 +1401,9 @@ mod tests {
         catalog
             .connection()
             .execute_batch(
-                "INSERT INTO entries (id, area, path, identity, face_matching_disabled)
+                "DROP TABLE image_captions;
+             DROP TABLE image_caption_search;
+             INSERT INTO entries (id, area, path, identity, face_matching_disabled)
                VALUES ('fixture', 0, 'photo.jpg', '{}', 1);
              INSERT INTO face_scans (entry_id, revision, model, digest) VALUES ('fixture', 'revision', 'model', X'01');
              ALTER TABLE face_scans DROP COLUMN animal_types;
@@ -1402,7 +1446,9 @@ mod tests {
         catalog
             .connection()
             .execute_batch(
-                "ALTER TABLE photo_faces DROP COLUMN thumbnail;
+                "DROP TABLE image_captions;
+                 DROP TABLE image_caption_search;
+                 ALTER TABLE photo_faces DROP COLUMN thumbnail;
                  ALTER TABLE photo_faces DROP COLUMN source_label;
                  ALTER TABLE search_state DROP COLUMN capture_date;
                  ALTER TABLE search_state DROP COLUMN size_bytes;

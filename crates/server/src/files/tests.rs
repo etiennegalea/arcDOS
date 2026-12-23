@@ -8,7 +8,8 @@ use std::{
 };
 
 use arcdos_protocol::proto::arcdos::search::v1::{
-    GetIndexingStatusRequest, GetIndexingStatusResponse, SearchFilesRequest, SearchFilesResponse,
+    CaptionWorkerStatus, GetIndexingStatusRequest, GetIndexingStatusResponse, SearchFilesRequest,
+    SearchFilesResponse,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use buffa::Message;
@@ -641,6 +642,204 @@ async fn background_face_matching_lists_groups_and_validates_corrections() {
         .await
         .expect("indexed documents and videos should receive automatic face scans");
     }
+    service.abort();
+}
+
+#[tokio::test]
+async fn image_captions_are_keyword_searchable_and_follow_the_current_file_revision() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let worker = AiClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        AI_TOKEN,
+    )
+    .unwrap();
+    let fake = Router::new()
+        .route(
+            "/healthz",
+            get(|headers: HeaderMap| async move {
+                verify_worker_token(&headers);
+                Json(
+                    json!({"ready":true, "embedding":{"model":"words","dimensions":2},
+                "image_caption_model":"test-captions-v1"}),
+                )
+            }),
+        )
+        .route(
+            "/v1/caption-image",
+            post(|headers: HeaderMap, body: Bytes| async move {
+                verify_worker_token(&headers);
+                assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+                let caption = match body.as_ref() {
+                    b"original raster" => {
+                        "A person wearing blue pants with a black glove on one hand."
+                    }
+                    b"replacement raster" => "A picture of red boots.",
+                    _ => panic!("unexpected image"),
+                };
+                Json(json!({"model":"test-captions-v1","caption":caption}))
+            }),
+        );
+    let service = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let fixture = tempdir().unwrap();
+    let data = fixture.path().join("data");
+    let web = fixture.path().join("web");
+    let token_file = fixture.path().join("token");
+    let files = data.join("files");
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("frame.jpg"), b"original raster").unwrap();
+    fs::write(&token_file, FILE_TOKEN).unwrap();
+    let app = router(
+        router_with_worker(&web, &data, Some(worker)).unwrap(),
+        Access::development(&web, &data, &token_file).unwrap(),
+    );
+    let search = |query: &'static str| {
+        let app = &app;
+        async move {
+            search_rpc_json(
+                app,
+                SEARCH,
+                json!({"query":query,"semanticEnabled":false}),
+                true,
+            )
+            .await
+        }
+    };
+    for (query, expected) in [("blue pants", "frame.jpg"), ("black hand", "frame.jpg")] {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let (status, response) = search(query).await;
+                assert_eq!(status, StatusCode::OK, "{response}");
+                if response["hits"][0]["path"] == expected {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("caption should be indexed");
+    }
+    let (status, _) = search_rpc_json(&app, SEARCH, json!({"query":"blue pants"}), false).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    fs::write(files.join("frame.jpg"), b"replacement raster").unwrap();
+    let (_, stale) = search("blue pants").await;
+    assert!(stale["hits"].is_null() || stale["hits"].as_array().is_some_and(Vec::is_empty));
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let (status, response) = search("red boots").await;
+            assert_eq!(status, StatusCode::OK, "{response}");
+            if response["hits"][0]["path"] == "frame.jpg" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("caption should update after replacement");
+    service.abort();
+}
+
+#[tokio::test]
+async fn caption_progress_distinguishes_pending_skipped_and_failed_photos() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let worker = AiClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        AI_TOKEN,
+    )
+    .unwrap();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let inference = release.clone();
+    let fake = Router::new()
+        .route(
+            "/healthz",
+            get(|| async {
+                Json(
+                    json!({"ready":true, "embedding":{"model":"words","dimensions":2},
+                        "image_caption_model":"test-captions-v1"}),
+                )
+            }),
+        )
+        .route(
+            "/v1/caption-image",
+            post(move |body: Bytes| {
+                let inference = inference.clone();
+                async move {
+                    match body.as_ref() {
+                        b"slow photo" => {
+                            inference.notified().await;
+                            (
+                                StatusCode::OK,
+                                Json(json!({"model":"test-captions-v1","caption":""})),
+                            )
+                        }
+                        b"oversized pixels" => (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({}))),
+                        b"corrupt image" => (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({}))),
+                        _ => panic!("excluded file reached the worker"),
+                    }
+                }
+            }),
+        );
+    let service = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let fixture = tempdir().unwrap();
+    let data = fixture.path().join("data");
+    let web = fixture.path().join("web");
+    let token_file = fixture.path().join("token");
+    let files = data.join("files");
+    fs::create_dir_all(&files).unwrap();
+    for (name, bytes) in [
+        ("ready.jpg", &b"slow photo"[..]),
+        ("tall.png", &b"oversized pixels"[..]),
+        ("corrupt.jpg", &b"corrupt image"[..]),
+        ("empty.png", &b""[..]),
+        ("phone.heic", &b"unsupported"[..]),
+        ("readme.txt", &b"not a photo"[..]),
+    ] {
+        fs::write(files.join(name), bytes).unwrap();
+    }
+    fs::File::create(files.join("large.jpg"))
+        .unwrap()
+        .set_len(super::ai_client::MAX_IMAGE_BYTES + 1)
+        .unwrap();
+    fs::write(&token_file, FILE_TOKEN).unwrap();
+    let app = router(
+        router_with_worker(&web, &data, Some(worker)).unwrap(),
+        Access::development(&web, &data, &token_file).unwrap(),
+    );
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let status = indexing_snapshot(&app).await;
+            let captions = &status.caption_scanning;
+            if captions.counts_ready && captions.active && captions.pending_files > 0 {
+                assert_eq!(
+                    captions.worker_status.as_known(),
+                    Some(CaptionWorkerStatus::Ready)
+                );
+                assert_eq!(captions.processed_files, 0);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("caption counts should be published while inference is running");
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let status = indexing_snapshot(&app).await;
+            let captions = &status.caption_scanning;
+            if captions.counts_ready
+                && !captions.active
+                && captions.pending_files == 0
+                && captions.processed_files == 1
+            {
+                assert_eq!(captions.skipped_files, 4);
+                assert_eq!(captions.failed_files, 1);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("only the supported photo should complete");
     service.abort();
 }
 

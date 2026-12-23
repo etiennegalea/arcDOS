@@ -49,6 +49,7 @@ struct Health {
     embedding: EmbeddingModel,
     image_embedding: Option<EmbeddingModel>,
     face_embedding: Option<EmbeddingModel>,
+    image_caption_model: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +223,54 @@ impl AiClient {
             return Err(AiError::InvalidResponse);
         }
         Ok(health.face_embedding.map(|model| model.model))
+    }
+
+    pub async fn caption_model(&self) -> Result<Option<String>, AiError> {
+        let response = self.http.get(self.endpoint("/healthz")).send().await;
+        let health: Health = parse(response, 4096).await?;
+        if !health.ready
+            || health
+                .image_caption_model
+                .as_deref()
+                .is_some_and(|model| !valid_model(model))
+        {
+            return Err(AiError::InvalidResponse);
+        }
+        Ok(health.image_caption_model)
+    }
+
+    pub async fn caption_image(
+        &self,
+        bytes: Vec<u8>,
+        model: &str,
+    ) -> Result<Option<String>, AiError> {
+        if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+            return Err(AiError::InvalidInput);
+        }
+        let response = self
+            .http
+            .post(self.endpoint("/v1/caption-image"))
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .timeout(Duration::from_secs(90))
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|_| AiError::Unavailable)?;
+        match response.status() {
+            reqwest::StatusCode::PAYLOAD_TOO_LARGE => return Ok(None),
+            reqwest::StatusCode::UNPROCESSABLE_ENTITY => return Err(AiError::InvalidInput),
+            _ => {}
+        }
+        #[derive(Deserialize)]
+        struct Caption {
+            model: String,
+            caption: String,
+        }
+        let result: Caption = parse(Ok(response), 16 * 1024).await?;
+        if result.model != model || result.caption.len() > 4096 || result.caption.contains('\0') {
+            return Err(AiError::InvalidResponse);
+        }
+        Ok(Some(result.caption))
     }
 
     pub async fn embed_faces(

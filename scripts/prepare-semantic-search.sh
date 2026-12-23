@@ -64,6 +64,17 @@ if [[ ${ARCDOS_AI_IMAGE_SEARCH:-false} == true ]]; then
   prepare_artifact tokenizer.json f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd
 fi
 
+if [[ ${ARCDOS_AI_IMAGE_CAPTIONS:-false} == true ]]; then
+  model_dir=$model_root/florence
+  model_base=https://huggingface.co/onnx-community/Florence-2-base-ft/resolve/c08885ed6e828ef96fa098377b8e028a166e6c4f
+  install -d -o 10001 -g 10001 -m 0750 -- "$model_dir" "$model_dir/onnx"
+  prepare_artifact tokenizer.json d69dcdb2323e124ac4f800cb9863ddccea0d7bb11e16125e8df3bd60f2f8aeac
+  prepare_artifact onnx/vision_encoder_quantized.onnx 3b79d54f23f666f731549db23cb070c35a979ce19cbd9720e90e67a78dc9768c
+  prepare_artifact onnx/embed_tokens_quantized.onnx 6b2258db1c8ee9b160576ccde3cd3814d83a2edaed0dd1c6ca9ff3c38fa62214
+  prepare_artifact onnx/encoder_model_quantized.onnx f4ad7a68f1fb875d3bcf735ea14a7021b7ba7e83baf7cf10289881b4ed6d9b85
+  prepare_artifact onnx/decoder_model_merged_quantized.onnx f22f52f980c33df0efa15932c2f3db6d9d3595ce6387eca938b8cfe23dc4c641
+fi
+
 if [[ ${ARCDOS_AI_FACE_MATCHING:-true} == true ]]; then
   model_dir=$model_root/faces
   zoo=https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models

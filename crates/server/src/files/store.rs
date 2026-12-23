@@ -19,6 +19,7 @@ use uuid::Uuid;
 use super::{
     Error, Result,
     ai_client::FaceScan,
+    captions,
     catalog::{
         Action, Area, Catalog, Change, Identity, Intent, Location, Origin, Record, VISIBLE_ENTRY,
     },
@@ -739,6 +740,10 @@ impl Store {
         max_file_bytes: u64,
     ) -> Result<super::progress::FaceCounts> {
         faces::progress(self.catalog.connection(), model, max_file_bytes)
+    }
+
+    pub fn caption_progress(&self, model: &str) -> Result<super::progress::CaptionCounts> {
+        Ok(captions::counts(self.catalog.connection(), model)?)
     }
 
     pub fn fail_face_scan(&self, job: &Job, model: &str) -> Result<bool> {

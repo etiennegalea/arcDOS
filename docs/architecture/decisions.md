@@ -344,4 +344,12 @@ Use the pinned Pillow HEIF integration in the existing resource-limited decoder 
 
 **Status** Accepted. Extends ADR 040.
 
-Use the existing face correction RPC with a revision-checked representative and the expected group ID. The server separates current members the caller can access in a single transaction, keeps the detections and their visibility, and marks the new memberships as manual. Locked vault members stay in their existing group. Photos reloads its authorized gallery after the operation.
+Use the existing face correction RPC with a revision-checked representative and the expected group ID. The server separates current members the caller can access in a single transaction, keeps the detections and their visibility, and marks the new memberships as manual. Locked vault members stay in their existing group. The same RPC merges selected groups into a new named group in one transaction. It requires a visible representative in each source group and leaves locked vault matches in their original groups. Photos reloads its authorized gallery after the operation.
+
+## ADR 043 · Index local image descriptions for attribute search
+
+**Status** Accepted.
+
+Run the pinned quantized Florence-2 encoder and decoder in the existing private CPU worker. A bounded background queue reads live eligible rasters through the confined root and checks visibility, indexing settings, path and revision before publishing. Store the generated description and region labels, source revision, and model identity in the workspace catalog. Index the descriptions separately from native content and manual tags. Keyword retrieval preserves native ranking and adds deduplicated caption hits. CLIP stays available for image similarity and File map links.
+
+Report Florence-2 progress through the existing indexing snapshot. Persist terminal per-image outcomes alongside the caption so the outcome follows the same source revision and model checks. Re-evaluate old empty caption records whose outcomes were ambiguous, and preserve searchable captions. An independent background count refresh keeps the footer usable during inference. Exclude vaulted photos and refresh visibility for locked reads after vault changes.

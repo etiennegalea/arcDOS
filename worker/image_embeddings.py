@@ -8,6 +8,10 @@ class UnsupportedImage(ValueError):
     pass
 
 
+class ImageLimitExceeded(UnsupportedImage):
+    pass
+
+
 class ClipEmbedder:
     dimensions = 512
     image_size = 224
@@ -72,20 +76,24 @@ class ClipEmbedder:
         return (vectors / norms).tolist()
 
 
-def load_image(data: bytes | bytearray, size: int, *, square: bool = True):
+def load_image(data: bytes | bytearray, size: int, *, square: bool = True, stretch: bool = False):
     from PIL import Image, ImageOps
 
     formats = ["JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF", "AVIF"]
     try:
         with Image.open(BytesIO(data), formats=formats) as source:
             if source.width * source.height > 16_000_000:
-                raise UnsupportedImage("image exceeds the pixel limit")
+                raise ImageLimitExceeded("image exceeds the pixel limit")
             rgb = ImageOps.exif_transpose(source).convert("RGB")
+            if stretch:
+                return rgb.resize((size, size), Image.Resampling.BICUBIC)
             if square:
                 return ImageOps.fit(rgb, (size, size), method=Image.Resampling.BICUBIC)
             rgb.thumbnail((size, size), resample=Image.Resampling.BICUBIC)
             return rgb
-    except (
-        OSError, ValueError, SyntaxError, EOFError, OverflowError, Image.DecompressionBombError
-    ) as error:
+    except Image.DecompressionBombError as error:
+        raise ImageLimitExceeded("image exceeds the pixel limit") from error
+    except ImageLimitExceeded:
+        raise
+    except (OSError, ValueError, SyntaxError, EOFError, OverflowError) as error:
         raise UnsupportedImage("unsupported or invalid raster image") from error

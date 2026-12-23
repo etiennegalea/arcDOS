@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FaceWorkerStatus, type GetIndexingStatusResponse } from '../gen/arcdos/search/v1/search_pb';
+  import { CaptionWorkerStatus, FaceWorkerStatus, type GetIndexingStatusResponse } from '../gen/arcdos/search/v1/search_pb';
   import { rpcOptions, type FileClient } from './client';
   import Icon from './Icon.svelte';
 
@@ -65,8 +65,24 @@
       [faces.pausedFiles, 'paused']
     ].flatMap(([count, label]) => count === 0n ? [] : [`${count.toLocaleString()} ${label}`]);
   });
-  const pollingActive = $derived(display.active || faceActive);
-  const nativeText = $derived(faces && display.text === 'Index up to date' ? 'Content index up to date' : display.text);
+  const captions = $derived(unavailable || snapshot?.captionScanning?.workerStatus === CaptionWorkerStatus.NOT_CONFIGURED
+    ? undefined : snapshot?.captionScanning);
+  const captionWorker = $derived.by(() => {
+    switch (captions?.workerStatus) {
+      case CaptionWorkerStatus.CHECKING: return 'Connecting…';
+      case CaptionWorkerStatus.READY: return captions.active ? 'Scanning' : 'Ready';
+      case CaptionWorkerStatus.UNAVAILABLE: return 'Unavailable · retrying';
+      case CaptionWorkerStatus.MODELS_UNAVAILABLE: return 'Disabled or model unavailable';
+      default: return 'Unknown';
+    }
+  });
+  const captionTotal = $derived(captions ? captions.processedFiles + captions.pendingFiles + captions.failedFiles : 0n);
+  const captionActive = $derived(!!captions && (captions.active || captions.pendingFiles > 0n
+    || captions.workerStatus === CaptionWorkerStatus.CHECKING || captions.workerStatus === CaptionWorkerStatus.UNAVAILABLE
+    || (captions.workerStatus === CaptionWorkerStatus.READY && !captions.countsReady)));
+  const captionWarning = $derived(!!captions && (captions.failedFiles > 0n || captions.workerStatus === CaptionWorkerStatus.UNAVAILABLE));
+  const pollingActive = $derived(display.active || faceActive || captionActive);
+  const nativeText = $derived((faces || captions) && display.text === 'Index up to date' ? 'Content index up to date' : display.text);
   const faceWarning = $derived(!!faces && (faces.failedFiles > 0n || faces.workerStatus === FaceWorkerStatus.UNAVAILABLE
     || faces.workerStatus === FaceWorkerStatus.MODELS_UNAVAILABLE));
 
@@ -171,8 +187,14 @@
       <Icon name={faces.active ? 'face-scan' : 'person'} size={17} />
     </span>
   {/if}
+  {#if captions}
+    <span class="status-icon" class:working={captions.active} class:warning={captionWarning}
+      class:muted={captions.workerStatus === CaptionWorkerStatus.MODELS_UNAVAILABLE}>
+      <Icon name="sparkles" size={16} />
+    </span>
+  {/if}
 </button>
-<span class="drive-sr-only" id={`${detailsId}-summary`}>{nativeText}{faces ? `. Face worker: ${faceWorker}` : ''}</span>
+<span class="drive-sr-only" id={`${detailsId}-summary`}>{nativeText}{faces ? `. Face worker: ${faceWorker}` : ''}{captions ? `. Florence-2: ${captionWorker}` : ''}</span>
 <section class="indexing-details" id={detailsId} aria-label="Indexing details" popover="auto" bind:this={details}
   onpointerenter={() => clearTimeout(hoverTimer)} onpointerleave={hideOnLeave}
   ontoggle={(event) => { expanded = event.newState === 'open'; if (!expanded) pinned = false; }}>
@@ -188,7 +210,7 @@
     <span class="face-worker">Face worker: {faceWorker}</span>
     {#if faces.countsReady}
       <span>{faceTotal.toLocaleString()} eligible {faceTotal === 1n ? 'file' : 'files'} · Open only</span>
-      <div class="face-counts" aria-label="Face scanning counts">
+      <div class="scan-counts" aria-label="Face scanning counts">
         <span>{faces.processedFiles.toLocaleString()} processed</span>
         <span>{faces.pendingFiles.toLocaleString()} pending</span>
         <span class:failed={faces.failedFiles > 0n}>{faces.failedFiles.toLocaleString()} failed</span>
@@ -203,6 +225,23 @@
       {/if}
     {:else if faces.workerStatus === FaceWorkerStatus.READY || faces.workerStatus === FaceWorkerStatus.CHECKING}
       <span>Checking face counts…</span>
+    {/if}
+  {/if}
+  {#if captions}
+    <span>Florence-2: {captionWorker}</span>
+    {#if captions.countsReady}
+      <div class="scan-counts" aria-label="Florence-2 scanning counts">
+        <span>{captions.processedFiles.toLocaleString()} processed</span>
+        <span>{captions.pendingFiles.toLocaleString()} pending</span>
+        <span>{captions.skippedFiles.toLocaleString()} skipped</span>
+        <span class:failed={captions.failedFiles > 0n}>{captions.failedFiles.toLocaleString()} failed</span>
+      </div>
+      {#if captionTotal > 0n && captions.pendingFiles > 0n}
+        <progress aria-label="Florence-2 scanning progress" max="100"
+          value={Number((captions.processedFiles + captions.failedFiles) * 10000n / captionTotal) / 100}></progress>
+      {/if}
+    {:else if captions.workerStatus === CaptionWorkerStatus.READY || captions.workerStatus === CaptionWorkerStatus.CHECKING}
+      <span>Checking photo counts…</span>
     {/if}
   {/if}
 </section>
@@ -221,8 +260,8 @@
   .indexing-details:popover-open { display: grid; gap: .32rem; }
   .face-worker { overflow-wrap: anywhere; }
   .face-exclusions { line-height: 1.35; }
-  .face-counts { display: flex; flex-wrap: wrap; column-gap: 0.6rem; row-gap: 0.15rem; font-variant-numeric: tabular-nums; }
-  .face-counts span { white-space: nowrap; }
+  .scan-counts { display: flex; flex-wrap: wrap; column-gap: 0.6rem; row-gap: 0.15rem; font-variant-numeric: tabular-nums; }
+  .scan-counts span { white-space: nowrap; }
   .failed { color: var(--drive-error); }
   progress { display: block; width: 100%; height: 0.3rem; accent-color: var(--drive-accent); }
 </style>
