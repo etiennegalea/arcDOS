@@ -498,7 +498,8 @@
     {:else}
       {#if faces.length && client}
         <PhotoFaces {client} {entry} {faces} groups={faceGroups} bind:activeId={activeFaceId} onChange={updateFace}
-          imageUrl={preview.kind === 'image' ? preview.url : undefined} {imageWidth} {imageHeight} />
+          imageUrl={preview.kind === 'image' && !decodeError ? (isGif(entry.name) && !preview.thumbnail ? stillUrl : preview.url) : undefined}
+          {imageWidth} {imageHeight} />
       {:else if faceScan?.scanStatus === FaceScanStatus.PROCESSED
           || (facesScanned && (!faceScan || faceScan.scanStatus === FaceScanStatus.UNSPECIFIED))}<p>No faces detected.</p>
       {/if}

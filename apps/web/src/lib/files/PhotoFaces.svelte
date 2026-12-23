@@ -24,6 +24,7 @@
   let error = $state('');
   let request = $state.raw<AbortController>();
   let crops = $state.raw<SvelteMap<string, string>>(new SvelteMap());
+  const clipId = $props.id();
   const active = $derived(faces.find((face) => face.faceId === activeId));
 
   $effect(() => {
@@ -50,6 +51,19 @@
     destination = '';
     action = 'name';
     error = '';
+  }
+
+  function paddedCrop(face: PhotoFace) {
+    const horizontalMargin = (face.right - face.left) * .12;
+    const verticalMargin = (face.bottom - face.top) * .12;
+    const left = Math.max(0, face.left - horizontalMargin);
+    const top = Math.max(0, face.top - verticalMargin);
+    const right = Math.min(1, face.right + horizontalMargin);
+    const bottom = Math.min(1, face.bottom + verticalMargin);
+    return {
+      x: left * imageWidth, y: top * imageHeight,
+      width: (right - left) * imageWidth, height: (bottom - top) * imageHeight
+    };
   }
 
   async function save(event: SubmitEvent) {
@@ -94,17 +108,21 @@
     <button type="button" class="face-tile" class:current={face.faceId === activeId} class:hidden-face={face.hidden}
       aria-label={`Face ${index + 1}${face.groupName ? `, ${face.groupName}` : ', ungrouped'}${face.hidden ? ', hidden' : ''}`}
       aria-pressed={face.faceId === activeId} disabled={!!request} onclick={() => { activeId = face.faceId; }}>
-      {#if crops.has(face.faceId)}
-        <img src={crops.get(face.faceId)} alt="" />
-      {:else if imageUrl && imageWidth && imageHeight}
-        <svg viewBox={`${face.left * imageWidth} ${face.top * imageHeight} ${(face.right - face.left) * imageWidth} ${(face.bottom - face.top) * imageHeight}`}
-          preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <image href={imageUrl} width={imageWidth} height={imageHeight} />
-        </svg>
-      {:else}
-        <span class="placeholder" aria-hidden="true">{index + 1}</span>
-      {/if}
-      {#if face.groupName}<span class="face-name">{face.groupName}</span>{/if}
+      <span class="face-picture">
+        {#if !face.sourceLabel && imageUrl && imageWidth && imageHeight}
+          {@const crop = paddedCrop(face)}
+          {@const clip = `${clipId}-face-${index}`}
+          <svg viewBox={`0 0 ${crop.width} ${crop.height}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+            <defs><clipPath id={clip}><rect width={crop.width} height={crop.height} /></clipPath></defs>
+            <image href={imageUrl} x={-crop.x} y={-crop.y} width={imageWidth} height={imageHeight} clip-path={`url(#${clip})`} />
+          </svg>
+        {:else if crops.has(face.faceId)}
+          <img src={crops.get(face.faceId)} alt="" />
+        {:else}
+          <span aria-hidden="true">{index + 1}</span>
+        {/if}
+      </span>
+      {#if face.groupName}<span class="face-name" title={face.groupName}>{face.groupName}</span>{/if}
     </button>
   {/each}
 </div>
@@ -142,14 +160,14 @@
 {/if}
 
 <style>
-  .face-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: .6rem; }
-  .face-tile { position: relative; display: grid; padding: 0; overflow: hidden; aspect-ratio: 1; }
-  .face-tile svg, .placeholder { display: block; width: 100%; height: 100%; }
-  .face-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .placeholder { display: grid; place-items: center; background: var(--drive-bg); }
+  .face-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 5rem), 1fr)); align-items: start; gap: .6rem; }
+  .face-tile { display: grid; min-width: 0; padding: .2rem; }
+  .face-picture { display: grid; place-items: center; overflow: hidden; aspect-ratio: 4 / 5; border-radius: .25rem; background: var(--drive-bg); }
+  .face-picture svg, .face-picture img { display: block; width: 100%; height: 100%; }
+  .face-picture img { object-fit: contain; }
   .face-tile.current { outline: 2px solid var(--drive-accent); outline-offset: 2px; }
   .hidden-face { opacity: .55; }
-  .face-name { position: absolute; inset: auto 0 0; padding: .2rem; background: #141719cc; color: #fff; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .face-name { padding: .25rem .15rem .1rem; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   form { display: grid; gap: .6rem; margin-top: 1rem; }
   h3 { margin: 0; font-size: .95rem; }
   label { display: grid; min-width: 0; gap: .25rem; }

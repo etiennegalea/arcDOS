@@ -576,6 +576,7 @@
     searchOpen = false;
     if (action === 'info') inspectEntry(entry);
     else if (action === 'favorite') drive.toggleFavorite(entry);
+    else if (action === 'cut' || action === 'copy') stash(action === 'cut' ? 'move' : 'copy', items ?? [entry]);
     else if (action === 'hide' || action === 'unhide') void setHidden(items ?? [entry], action === 'hide');
     else if (action === 'indexing' || action === 'face-matching') void setProcessing(entry, action);
     else if (!entry.trashed && !operationBusy) {
@@ -745,8 +746,8 @@
     return client.files.getEntry({ entryId }, rpcOptions(signal)).then((response) => requireEntry(response.entry));
   }
 
-  function stash(mode: Clipboard['mode']) {
-    const items = selection.filter((entry) => !entry.trashed && (mode !== 'copy' || entry.kind === EntryKind.FILE));
+  function stash(mode: Clipboard['mode'], entries = selection) {
+    const items = entries.filter((entry) => !entry.trashed && (mode !== 'copy' || entry.kind === EntryKind.FILE));
     if (!items.length) return;
     clipboard = { mode, entries: items };
     notify(`${items.length} ${items.length === 1 ? 'item' : 'items'} ready to ${mode}. Open a destination folder and choose Paste.`);
@@ -1241,7 +1242,8 @@
           favorite={entryMenu.entry && favorites.has(entryMenu.entry.entryId)}
           directoryToHide={canHideCurrentDirectory ? drive.folder ?? undefined : undefined}
           directoryToConfigure={section === 'files' ? drive.folder ?? undefined : undefined}
-          allowVisibilityChanges={canSetHidden} visibilitySelection={contextSelection} onAction={runEntryAction}
+          allowVisibilityChanges={canSetHidden} selection={contextSelection} onAction={runEntryAction}
+          canPaste={Boolean(clipboard)} onPaste={section === 'files' ? paste : undefined}
           onCreate={(kind) => { if (writable) pickDialog({ kind }); }}
           onDismiss={() => { entryMenu = undefined; }} />
       {/key}

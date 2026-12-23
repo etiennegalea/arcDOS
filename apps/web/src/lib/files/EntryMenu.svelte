@@ -1,7 +1,7 @@
 <script module lang="ts">
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
 
-  export type EntryAction = 'info' | 'favorite' | 'rename' | 'trash' | 'hide' | 'unhide' | 'indexing' | 'face-matching';
+  export type EntryAction = 'info' | 'favorite' | 'rename' | 'trash' | 'cut' | 'copy' | 'hide' | 'unhide' | 'indexing' | 'face-matching';
   type MenuAnchor = {
     anchor: HTMLElement;
     point?: { x: number; y: number };
@@ -12,25 +12,30 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { EntryKind } from '../gen/arcdos/files/v1/files_pb';
   import Icon from './Icon.svelte';
 
-  let { target, allowChanges, allowVisibilityChanges = false, visibilitySelection, directoryToHide, directoryToConfigure, favorite, onAction, onCreate, onDismiss }: {
+  let { target, allowChanges, allowVisibilityChanges = false, selection, directoryToHide, directoryToConfigure,
+    favorite, canPaste = false, onAction, onCreate, onPaste, onDismiss }: {
     target: EntryMenuTarget | CanvasMenuTarget;
     allowChanges: boolean;
     allowVisibilityChanges?: boolean;
-    visibilitySelection?: readonly Entry[];
+    selection?: Entry[];
     directoryToHide?: Entry;
     directoryToConfigure?: Entry;
     favorite?: boolean;
+    canPaste?: boolean;
     onAction: (action: EntryAction, entry: Entry, items?: Entry[]) => void;
     onCreate?: (kind: 'create-folder' | 'create-file') => void;
+    onPaste?: () => void;
     onDismiss: () => void;
   } = $props();
 
   let menu: HTMLDivElement;
-  const visibilityEntries = $derived(visibilitySelection ?? (target.entry ? [target.entry] : []));
-  const openEntries = $derived(visibilityEntries.filter((entry) => !entry.hidden && !entry.trashed));
-  const hiddenEntries = $derived(visibilityEntries.filter((entry) => entry.hidden && !entry.trashed));
+  const entries = $derived(selection ?? (target.entry ? [target.entry] : []));
+  const openEntries = $derived(entries.filter((entry) => !entry.hidden && !entry.trashed));
+  const hiddenEntries = $derived(entries.filter((entry) => entry.hidden && !entry.trashed));
+  const canCopy = $derived(entries.some((entry) => !entry.trashed && entry.kind === EntryKind.FILE));
 
   onMount(() => {
     target.anchor.focus({ preventScroll: true });
@@ -50,6 +55,11 @@
   function create(kind: 'create-folder' | 'create-file') {
     menu.hidePopover();
     onCreate?.(kind);
+  }
+
+  function paste() {
+    menu.hidePopover();
+    onPaste?.();
   }
 
   function navigate(event: KeyboardEvent) {
@@ -102,13 +112,19 @@
     {/if}
     <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges || target.entry.trashed}
       onclick={() => choose('rename')}><Icon name="rename" size={16} /> Rename</button>
+    {#if !target.entry.trashed}
+      <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
+        onclick={() => choose('cut', target.entry, entries)}><Icon name="scissors" size={16} /> Cut</button>
+      <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges || !canCopy}
+        onclick={() => choose('copy', target.entry, entries)}><Icon name="copy" size={16} /> Copy</button>
+    {/if}
     {#if allowVisibilityChanges && !target.entry.trashed}
       {#each [{ label: 'Hide', action: 'hide', icon: 'lock', items: openEntries },
         { label: 'Unhide', action: 'unhide', icon: 'unlock', items: hiddenEntries }] as { label, action, icon, items } (action)}
         {#if items.length}
           <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
             onclick={() => choose(action as EntryAction, target.entry, items)}>
-            <Icon name={icon} size={16} />{label}{visibilityEntries.length > 1 ? ` ${items.length} ${items.length === 1 ? 'item' : 'items'}` : ''}
+            <Icon name={icon} size={16} />{label}{entries.length > 1 ? ` ${items.length} ${items.length === 1 ? 'item' : 'items'}` : ''}
           </button>
         {/if}
       {/each}
@@ -121,6 +137,10 @@
       onclick={() => create('create-folder')}><Icon name="folder-plus" size={16} /> New folder</button>
     <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
       onclick={() => create('create-file')}><Icon name="file" size={16} /> Create file</button>
+    {#if onPaste}
+      <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges || !canPaste}
+        onclick={paste}><Icon name="clipboard" size={16} /> Paste</button>
+    {/if}
     {#if directoryToHide}
       <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
         onclick={() => choose('hide', directoryToHide)}><Icon name="lock" size={16} /> Make hidden</button>
@@ -134,6 +154,9 @@
     position: fixed;
     inset: auto;
     min-width: 9.5rem;
+    max-height: calc(100dvh - 8px);
+    box-sizing: border-box;
+    overflow: auto;
     margin: 0;
     padding: 0.3rem;
     border: 1px solid var(--drive-border);

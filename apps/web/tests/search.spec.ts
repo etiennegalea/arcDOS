@@ -688,6 +688,75 @@ test('filters automatic face groups and keeps a corrected face out of its origin
   await expect(filter.getByRole('option', { name: 'Maya (1)' })).toHaveCount(1);
 });
 
+test('copies a context selection and cuts a single item using Paste on the folder background', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const secondFile = { ...file, entryId: 'second-file', name: 'notes.md' };
+  let movedFile = { ...file, entryId: 'move-file', parentId: root.entryId, name: 'move.txt' };
+  const copies: typeof file[] = [];
+  const copiedIds: string[] = [];
+  await page.route('**/arcdos.files.v1.FileService/ListEntries', (route) => {
+    const request = fromBinary(ListEntriesRequestSchema, route.request().postDataBuffer()!);
+    const parentId = request.parentId || root.entryId;
+    const entries = parentId === folder.entryId ? [file, secondFile] : [folder, ...copies];
+    if (movedFile.parentId === parentId) entries.push(movedFile);
+    return route.fulfill(wire(ListEntriesResponseSchema, { entries, totalEntries: BigInt(entries.length) }));
+  });
+  await page.route('**/arcdos.files.v1.FileService/CopyEntry', (route) => {
+    const request = fromBinary(CopyEntryRequestSchema, route.request().postDataBuffer()!);
+    expect(request.destinationParentId).toBe(root.entryId);
+    copiedIds.push(request.entryId);
+    const entry = { ...file, entryId: `copy-${request.entryId}`, parentId: root.entryId, name: request.name };
+    copies.push(entry);
+    return route.fulfill(wire(CopyEntryResponseSchema, { entry }));
+  });
+  await page.route('**/arcdos.files.v1.FileService/MoveEntry', (route) => {
+    const request = fromBinary(MoveEntryRequestSchema, route.request().postDataBuffer()!);
+    expect(request).toMatchObject({ entryId: movedFile.entryId, destinationParentId: folder.entryId });
+    movedFile = { ...movedFile, parentId: request.destinationParentId };
+    return route.fulfill(wire(MoveEntryResponseSchema, { entry: movedFile }));
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(folderUrl);
+  const canvas = page.getByRole('region', { name: 'File entries' });
+  const folderMenu = page.getByRole('menu', { name: 'Folder actions' });
+  const paste = folderMenu.getByRole('menuitem', { name: 'Paste', exact: true });
+  const openFolderMenu = () => canvas.click({ button: 'right', position: { x: 16, y: 300 } });
+  const tile = (name: string) => canvas.getByRole('button', { name, exact: true });
+  await openFolderMenu();
+  await expect(paste).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  await tile(file.name).click();
+  await tile(secondFile.name).click({ modifiers: ['ControlOrMeta'] });
+  await tile(secondFile.name).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeEnabled();
+  await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'My files', exact: true }).click();
+  await expect(tile(folder.name)).toBeVisible();
+  await openFolderMenu();
+  await paste.click();
+  await expect(tile(file.name)).toBeVisible();
+  await expect(tile(secondFile.name)).toBeVisible();
+  expect(copiedIds.sort()).toEqual([file.entryId, secondFile.entryId].sort());
+
+  await tile(folder.name).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Cut', exact: true })).toBeEnabled();
+  await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await tile(file.name).click();
+  await tile(movedFile.name).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Cut', exact: true }).click();
+  await tile(folder.name).dblclick();
+  await expect(page).toHaveURL(folderUrl);
+  await openFolderMenu();
+  await paste.click();
+  await expect(tile(movedFile.name)).toBeVisible();
+  await openFolderMenu();
+  await expect(paste).toBeDisabled();
+});
+
 test('manages media with the shared file controls in Photos', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);

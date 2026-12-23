@@ -48,7 +48,7 @@
   });
 </script>
 
-<span class="cover" bind:this={cover}>
+<span class="cover" class:face-cover={Boolean(faceId)} bind:this={cover}>
   {#if url}<img src={url} alt="" draggable="false" />
   {:else}<Icon name={faceId ? 'person' : 'paw'} size={28} />{/if}
 </span>
@@ -56,4 +56,5 @@
 <style>
   .cover { display: grid; place-items: center; aspect-ratio: 1; width: 100%; overflow: hidden; background: var(--drive-bg); color: var(--drive-muted); }
   img { width: 100%; height: 100%; object-fit: cover; }
+  .face-cover img { object-fit: contain; }
 </style>

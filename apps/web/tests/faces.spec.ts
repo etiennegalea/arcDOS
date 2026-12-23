@@ -21,7 +21,7 @@ const other = { ...photo, entryId: 'other', name: 'no-faces.png' };
 async function fixture(page: Page, pending = false) {
   const image = await readFile(new URL('./fixtures/graph-photo.png', import.meta.url));
   let faces = [
-    create(PhotoFaceSchema, { faceId: 'named', groupId: 'maya', groupName: 'Maya', left: .05, top: .1, right: .45, bottom: .7 }),
+    create(PhotoFaceSchema, { faceId: 'named', groupId: 'maya', groupName: 'Maya', left: .03, top: .1, right: .45, bottom: .7 }),
     create(PhotoFaceSchema, { faceId: 'new', groupId: 'unassigned', left: .55, top: .15, right: .95, bottom: .75 })
   ];
   const corrections: ReturnType<typeof fromBinary<typeof UpdatePhotoFaceRequestSchema>>[] = [];
@@ -112,6 +112,14 @@ for (const source of ['files', 'photo info', 'photos', 'fullscreen'] as const) {
     const grid = preview.getByLabel('Detected faces', { exact: true });
     await expect(grid.getByRole('button')).toHaveCount(2);
     await expect(grid.locator('svg image')).toHaveCount(2);
+    const namedFace = grid.getByRole('button', { name: 'Face 1, Maya', exact: true });
+    const crop = namedFace.locator('svg');
+    await expect(crop).toHaveAttribute('preserveAspectRatio', 'xMidYMid meet');
+    await expect(crop.locator('image')).toHaveAttribute('x', '0');
+    const cropBounds = await crop.boundingBox();
+    const nameBounds = await namedFace.getByText('Maya', { exact: true }).boundingBox();
+    if (!cropBounds || !nameBounds) throw new Error('Expected the face and its label to be visible.');
+    expect(nameBounds.y).toBeGreaterThanOrEqual(cropBounds.y + cropBounds.height);
     await expect(preview.getByRole('form', { name: 'Face corrections' })).toHaveCount(0);
     const newFace = grid.getByRole('button', { name: 'Face 2, ungrouped', exact: true });
     await expect(newFace).toHaveText('');
@@ -218,10 +226,11 @@ for (const name of ['meeting.docx', 'meeting.mp4']) {
     await fixture(page);
     const thumbnail = Buffer.from(await page.evaluate(() => {
       const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 64;
+      canvas.width = 36;
+      canvas.height = 64;
       const context = canvas.getContext('2d')!;
       context.fillStyle = 'orange';
-      context.fillRect(0, 0, 64, 64);
+      context.fillRect(0, 0, 36, 64);
       return canvas.toDataURL('image/jpeg').split(',')[1];
     }), 'base64');
     await page.route('**/arcdos.files.v1.FileService/GetEntry', route => {
@@ -237,7 +246,8 @@ for (const name of ['meeting.docx', 'meeting.mp4']) {
     const preview = page.getByRole('dialog', { name });
     await preview.getByRole('tab', { name: 'Faces', exact: true }).click();
     const crop = preview.getByRole('button', { name: 'Face 1, ungrouped', exact: true });
-    await expect(crop.locator('img')).toHaveJSProperty('naturalWidth', 64);
+    await expect(crop.locator('img')).toHaveJSProperty('naturalHeight', 64);
+    await expect(crop.locator('img')).toHaveCSS('object-fit', 'contain');
     await expect(preview.locator('.face-box')).toHaveCount(0);
     await expect(preview.getByRole('form', { name: 'Face corrections' })).toHaveCount(0);
     await crop.click();
