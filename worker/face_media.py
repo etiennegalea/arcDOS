@@ -217,7 +217,7 @@ def embed_media(data, kind, encoder, detect_animals=None):
         if time.monotonic() >= deadline:
             break
         if detect_animals is not None:
-            detect_animals(image)
+            detect_animals(image, label)
         if len(output) == 16:
             continue
         previous_frames = output.copy()

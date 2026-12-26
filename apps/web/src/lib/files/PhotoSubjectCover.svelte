@@ -4,13 +4,14 @@
   import Icon from './Icon.svelte';
   import { cachedThumbnail } from './thumbnail-frame';
 
-  let { client, entry, faceId }: { client: FileClient; entry: Entry; faceId?: string } = $props();
+  let { client, entry, faceId, pet = false }: { client: FileClient; entry: Entry; faceId?: string; pet?: boolean } = $props();
   let url = $state('');
 
   $effect(() => {
     const source = client;
     const file = entry;
     const face = faceId;
+    const petsOnly = pet;
     const request = new AbortController();
     url = '';
     void load();
@@ -21,7 +22,7 @@
         let blob: Blob | undefined;
         if (face) {
           const result = await source.search.getPhotoFaces({
-            entryId: file.entryId, expectedRevision: file.revision, omitGroups: true
+            entryId: file.entryId, expectedRevision: file.revision, omitGroups: true, petsOnly
           }, rpcOptions(signal));
           const bytes = result.faces.find((item) => item.faceId === face && !item.hidden)?.thumbnail;
           if (bytes?.length) blob = new Blob([new Uint8Array(bytes).buffer], { type: 'image/jpeg' });
@@ -43,5 +44,5 @@
 
 <span class="face-tile-picture">
   {#if url}<img src={url} alt="" draggable="false" />
-  {:else}<Icon name={faceId ? 'person' : 'paw'} size={28} />{/if}
+  {:else}<Icon name={pet ? 'paw' : 'person'} size={28} />{/if}
 </span>

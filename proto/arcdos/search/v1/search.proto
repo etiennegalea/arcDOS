@@ -207,6 +207,8 @@ message VectorFile {
   string capture_date = 11;
   // Distinct animal types detected in this revision by the background scanner.
   repeated string animal_types = 12;
+  // Individual animal detections for the current file revision.
+  repeated PhotoFace pets = 13;
 }
 
 message ListVectorFilesResponse {
@@ -276,6 +278,8 @@ message PhotoFace {
   bytes thumbnail = 10;
   // Page/image or video timestamp label. Empty for a standalone picture.
   string source_label = 11;
+  // Detected animal type. Empty for people.
+  string animal_type = 12;
 }
 
 message GetPhotoFacesRequest {
@@ -283,6 +287,8 @@ message GetPhotoFacesRequest {
   string expected_revision = 2;
   // Skip the workspace-wide group list when only face crops are needed.
   bool omit_groups = 3;
+  // Return animal detections and pet groups.
+  bool pets_only = 4;
 }
 
 message PhotoFaceGroup {
@@ -317,6 +323,8 @@ enum FaceScanStatus {
 message MergePhotoFaceGroups {
   repeated string group_ids = 1;
   string name = 2;
+  // Merge into this existing group instead of creating a named group.
+  string target_group_id = 3;
 }
 
 message UpdatePhotoFaceRequest {
@@ -331,7 +339,7 @@ message UpdatePhotoFaceRequest {
     // Split the current, authorized members of this named group into unnamed groups.
     // The value must match the selected face's current group ID.
     string ungroup = 8;
-    // Merge current, authorized members into a new named group in one transaction.
+    // Merge current, authorized members into a group in one transaction.
     MergePhotoFaceGroups merge_groups = 10;
   }
   // Required for merge_groups and optional for group_name.

@@ -1,4 +1,8 @@
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use arcdos_filesystem::Root;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -11,7 +15,7 @@ use uuid::Uuid;
 
 use super::{
     Error, Result,
-    ai_client::{AiClient, AiError, FACE_DIMENSIONS, FaceScan},
+    ai_client::{AiClient, AiError, FACE_DIMENSIONS, FaceScan, PET_DIMENSIONS},
     catalog::{Action, VISIBLE_ENTRY, record_change},
     index::{Job, PHOTO_EXTENSIONS, normalized_photo_people},
     processing::FACES_ALLOWED,
@@ -348,7 +352,7 @@ pub(super) fn progress(
                   (scan.revision=s.revision AND scan.model=?1 AND scan.digest IS NOT NULL) IS TRUE AS done,
                   (failure.revision=s.revision AND failure.model=?1) IS TRUE AS failed,
                   (SELECT count(*) FROM photo_faces f WHERE f.entry_id=e.id
-                     AND f.revision=s.revision AND f.hidden=0) AS faces
+                     AND f.revision=s.revision AND f.hidden=0 AND f.animal_type='') AS faces
            FROM entries e JOIN search_state s ON s.entry_id=e.id
            LEFT JOIN face_scans scan ON scan.entry_id=e.id
            LEFT JOIN face_scan_failures failure ON failure.entry_id=e.id
@@ -456,6 +460,7 @@ pub(super) struct Face {
     pub manual: bool,
     pub thumbnail: Vec<u8>,
     pub source_label: String,
+    pub animal_type: String,
 }
 
 pub(super) type PhotoFaces = (Vec<Face>, Vec<(String, String)>, bool);
@@ -480,6 +485,7 @@ pub(super) enum Correction {
     Merge {
         groups: Vec<String>,
         name: String,
+        target_group: String,
         expected_group: String,
     },
 }
@@ -494,6 +500,7 @@ fn face_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Face> {
         manual: row.get(8)?,
         thumbnail: row.get(9)?,
         source_label: row.get(10)?,
+        animal_type: row.get(11)?,
     })
 }
 
@@ -513,7 +520,7 @@ fn list_with_thumbnails(
 ) -> Result<Vec<Face>> {
     let mut statement = conn.prepare_cached(
         "SELECT f.id, f.group_id, g.name, f.left, f.top, f.right, f.bottom, f.hidden, f.manual,
-           CASE WHEN ?3 THEN f.thumbnail ELSE X'' END, f.source_label
+           CASE WHEN ?3 THEN f.thumbnail ELSE X'' END, f.source_label, f.animal_type
          FROM photo_faces f JOIN face_groups g ON g.id=f.group_id
          WHERE f.entry_id=?1 AND f.revision=?2 ORDER BY f.top, f.left, f.ordinal",
     )?;
@@ -542,6 +549,7 @@ pub(super) fn correct(
         .into_iter()
         .find(|face| face.id == id)
         .ok_or(Error::NotFound)?;
+    let pet = !face.animal_type.is_empty();
     match correction {
         Correction::Name(name, expected_group_id) => {
             if !expected_group_id.is_empty() && parse_id(&expected_group_id)? != face.group_id {
@@ -568,11 +576,11 @@ pub(super) fn correct(
                    SELECT 1 FROM photo_faces f JOIN entries e ON e.id=f.entry_id
                    JOIN search_state s ON s.entry_id=e.id
                    WHERE f.group_id=g.id AND e.area=0 AND f.revision=s.revision AND f.hidden=0
-                     AND (?2 OR {VISIBLE_ENTRY})
+                     AND (?2 OR {VISIBLE_ENTRY}) AND (f.animal_type<>'')=?3
                  )"
             );
             let name = tx
-                .query_row(&sql, params![&group, vault_unlocked], |row| {
+                .query_row(&sql, params![&group, vault_unlocked, pet], |row| {
                     row.get::<_, String>(0)
                 })
                 .optional()?
@@ -594,7 +602,7 @@ pub(super) fn correct(
                     "face group changed. Reopen it before editing",
                 ));
             }
-            let members = group_members(&tx, &[group], vault_unlocked)?;
+            let members = group_members(&tx, &[group], vault_unlocked, pet)?;
             regroup(&tx, &mut face, members, None)?;
             tx.commit()?;
             return Ok(face);
@@ -602,12 +610,13 @@ pub(super) fn correct(
         Correction::Merge {
             groups,
             name,
+            target_group,
             expected_group,
         } => {
-            if groups.len() < 2 || groups.len() > MAX_GROUP_PROTOTYPES as usize {
-                return Err(Error::Invalid("select between 2 and 4096 face groups"));
+            if groups.is_empty() || groups.len() > MAX_GROUP_PROTOTYPES as usize {
+                return Err(Error::Invalid("select between 1 and 4096 groups"));
             }
-            let groups = groups
+            let mut groups = groups
                 .iter()
                 .map(|group| parse_id(group))
                 .collect::<Result<HashSet<_>>>()?;
@@ -616,16 +625,22 @@ pub(super) fn correct(
                     "face group changed. Reopen it before editing",
                 ));
             }
-            if groups.len() < 2 || name.trim().is_empty() {
-                return Err(Error::Invalid(
-                    "choose at least two distinct groups and a name",
-                ));
-            }
-            let name = normalized_photo_people(vec![name])?
-                .pop()
-                .ok_or(Error::Invalid("invalid name"))?;
+            let destination = if target_group.is_empty() {
+                if groups.len() < 2 || name.trim().is_empty() {
+                    return Err(Error::Invalid(
+                        "choose at least two distinct groups and a name",
+                    ));
+                }
+                None
+            } else {
+                let target = parse_id(&target_group)?;
+                if !name.trim().is_empty() || !groups.insert(target.clone()) {
+                    return Err(Error::Invalid("choose a separate destination group"));
+                }
+                Some(target)
+            };
             let groups: Vec<_> = groups.into_iter().collect();
-            let members = group_members(&tx, &groups, vault_unlocked)?;
+            let members = group_members(&tx, &groups, vault_unlocked, pet)?;
             let visible_groups: HashSet<_> = members
                 .iter()
                 .filter(|member| !member.hidden)
@@ -634,12 +649,33 @@ pub(super) fn correct(
             if visible_groups.len() != groups.len() {
                 return Err(Error::NotFound);
             }
-            let group = new_group(&tx)?;
-            tx.execute(
-                "UPDATE face_groups SET name=?2 WHERE id=?1",
-                params![group, name],
-            )?;
+            let (group, name) = match destination {
+                Some(group) => {
+                    let name = tx.query_row(
+                        "SELECT name FROM face_groups WHERE id=?1",
+                        [&group],
+                        |row| row.get(0),
+                    )?;
+                    (group, name)
+                }
+                None => {
+                    let name = normalized_photo_people(vec![name])?
+                        .pop()
+                        .ok_or(Error::Invalid("invalid name"))?;
+                    let group = new_group(&tx)?;
+                    tx.execute(
+                        "UPDATE face_groups SET name=?2 WHERE id=?1",
+                        params![group, name],
+                    )?;
+                    (group, name)
+                }
+            };
             regroup(&tx, &mut face, members, Some((&group, &name)))?;
+            tx.execute(
+                "DELETE FROM face_groups WHERE id IN (SELECT value FROM json_each(?1))
+                 AND id<>?2 AND NOT EXISTS (SELECT 1 FROM photo_faces WHERE group_id=face_groups.id)",
+                params![serde_json::to_string(&groups)?, group],
+            )?;
             tx.commit()?;
             return Ok(face);
         }
@@ -665,17 +701,18 @@ fn group_members(
     conn: &Connection,
     groups: &[String],
     vault_unlocked: bool,
+    pet: bool,
 ) -> Result<Vec<GroupMember>> {
     let sql = format!(
         "SELECT f.id, f.entry_id, f.group_id, f.hidden FROM photo_faces f JOIN entries e ON e.id=f.entry_id
          JOIN search_state s ON s.entry_id=f.entry_id
          WHERE f.group_id IN (SELECT value FROM json_each(?1)) AND e.area=0 AND f.revision=s.revision
-           AND (?2 OR {VISIBLE_ENTRY})"
+           AND (?2 OR {VISIBLE_ENTRY}) AND (f.animal_type<>'')=?3"
     );
     let mut statement = conn.prepare(&sql)?;
     Ok(statement
         .query_map(
-            params![serde_json::to_string(groups)?, vault_unlocked],
+            params![serde_json::to_string(groups)?, vault_unlocked, pet],
             |row| {
                 Ok(GroupMember {
                     id: row.get(0)?,
@@ -724,29 +761,32 @@ fn regroup(
 
 type Prototype = (String, Vec<f32>);
 
-fn prototypes(conn: &Connection, model: &str, entry: &str) -> Result<Vec<Prototype>> {
+fn prototypes(conn: &Connection, model: &str, entry: &str, pet: bool) -> Result<Vec<Prototype>> {
     // A public photo can only join a group represented by another public photo.
     let sql = format!(
         "WITH source AS (
            SELECT NOT ({VISIBLE_ENTRY}) AS hidden FROM entries e WHERE e.id=?2 AND e.area=0
          )
          SELECT g.id, sample.embedding
-         FROM face_groups g JOIN photo_faces sample ON sample.ordinal=(
+         FROM face_groups g JOIN photo_faces sample ON sample.ordinal IN (
            SELECT f.ordinal FROM photo_faces f
            JOIN entries e ON e.id=f.entry_id JOIN search_state s ON s.entry_id=e.id
            WHERE f.group_id=g.id AND f.model=?1 AND f.hidden=0 AND f.entry_id<>?2
              AND e.area=0 AND s.revision=f.revision
              AND ((SELECT hidden FROM source) OR ({VISIBLE_ENTRY}))
-           ORDER BY f.ordinal LIMIT 1
+             AND (f.animal_type<>'')=?4 AND (NOT ?4 OR f.manual=1)
+             AND length(f.embedding)>0
+           ORDER BY f.manual DESC, f.ordinal LIMIT 4
          )
          ORDER BY (g.name<>'') DESC, g.id LIMIT ?3"
     );
     let mut query = conn.prepare_cached(&sql)?;
-    let mut rows = query.query(params![model, entry, MAX_GROUP_PROTOTYPES])?;
+    let mut rows = query.query(params![model, entry, MAX_GROUP_PROTOTYPES, pet])?;
+    let dimensions = if pet { PET_DIMENSIONS } else { FACE_DIMENSIONS };
     let mut groups = Vec::new();
     while let Some(row) = rows.next()? {
         let encoded: Vec<u8> = row.get(1)?;
-        if encoded.len() != FACE_DIMENSIONS * size_of::<f32>() {
+        if encoded.len() != dimensions * size_of::<f32>() {
             return Err(Error::Inconsistent);
         }
         let vector = encoded
@@ -766,8 +806,10 @@ fn match_group<'a>(
     groups: &'a [Prototype],
     occupied: &HashSet<String>,
 ) -> Option<&'a str> {
-    let mut best = ("", f32::NEG_INFINITY);
-    let mut second = f32::NEG_INFINITY;
+    if vector.is_empty() {
+        return None;
+    }
+    let mut scores = HashMap::<&str, f32>::new();
     for (id, prototype) in groups {
         if occupied.contains(id) {
             continue;
@@ -777,6 +819,14 @@ fn match_group<'a>(
             .zip(prototype)
             .map(|(a, b)| a * b)
             .sum::<f32>();
+        scores
+            .entry(id)
+            .and_modify(|best| *best = best.max(score))
+            .or_insert(score);
+    }
+    let mut best = ("", f32::NEG_INFINITY);
+    let mut second = f32::NEG_INFINITY;
+    for (id, score) in scores {
         if score > best.1 {
             second = best.1;
             best = (id, score);
@@ -784,7 +834,12 @@ fn match_group<'a>(
             second = second.max(score);
         }
     }
-    (best.1 >= MIN_FACE_SIMILARITY && best.1 - second >= MIN_FACE_MARGIN).then_some(best.0)
+    let (threshold, margin) = if vector.len() == PET_DIMENSIONS {
+        (0.94, 0.04)
+    } else {
+        (MIN_FACE_SIMILARITY, MIN_FACE_MARGIN)
+    };
+    (best.1 >= threshold && best.1 - second >= margin).then_some(best.0)
 }
 
 pub(super) fn save(
@@ -797,6 +852,7 @@ pub(super) fn save(
     let FaceScan {
         faces: detections,
         animal_types,
+        pets,
     } = scan.into();
     let tx = conn.unchecked_transaction()?;
     tx.execute(
@@ -811,7 +867,7 @@ pub(super) fn save(
         )
         .optional()?;
     let mut previous = Vec::new();
-    if digest.is_none() && detections.is_empty() {
+    if digest.is_none() && detections.is_empty() && pets.is_empty() {
         // A lower size limit must not erase confirmed faces on unchanged content.
         tx.execute(
             "INSERT INTO face_scans (entry_id, revision, model, digest) VALUES (?1,?2,?3,NULL)
@@ -832,7 +888,12 @@ pub(super) fn save(
     let groups = if detections.is_empty() {
         Vec::new()
     } else {
-        prototypes(&tx, model, &job.id)?
+        prototypes(&tx, model, &job.id, false)?
+    };
+    let pet_groups = if pets.iter().any(|pet| !pet.vector.is_empty()) {
+        prototypes(&tx, model, &job.id, true)?
+    } else {
+        Vec::new()
     };
     let mut occupied: HashSet<_> = previous
         .iter()
@@ -840,11 +901,14 @@ pub(super) fn save(
         .map(|face| face.group_id.clone())
         .collect();
     let mut retained = Vec::new();
-    for detection in detections {
+    for detection in detections.into_iter().chain(pets) {
+        let is_pet = !detection.animal_type.is_empty();
         let matched = previous
             .iter()
             .enumerate()
-            .filter(|(_, face)| face.source_label == detection.source_label)
+            .filter(|(_, face)| {
+                face.source_label == detection.source_label && face.animal_type.is_empty() != is_pet
+            })
             .map(|(index, face)| (index, overlap(face.bounds, detection.bounds)))
             .filter(|(_, score)| *score >= 0.65)
             .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -855,7 +919,8 @@ pub(super) fn save(
         let (id, group, hidden, manual) = match matched {
             Some(face) => (face.id, face.group_id, face.hidden, face.manual),
             None => {
-                let group = match match_group(&detection.vector, &groups, &occupied) {
+                let prototypes = if is_pet { &pet_groups } else { &groups };
+                let group = match match_group(&detection.vector, prototypes, &occupied) {
                     Some(group) => group.to_owned(),
                     None => new_group(&tx)?,
                 };
@@ -872,12 +937,12 @@ pub(super) fn save(
             .flat_map(|value| value.to_le_bytes())
             .collect();
         tx.execute(
-            "INSERT INTO photo_faces (id, entry_id, revision, model, group_id, left, top, right, bottom, embedding, hidden, manual, thumbnail, source_label)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+            "INSERT INTO photo_faces (id, entry_id, revision, model, group_id, left, top, right, bottom, embedding, hidden, manual, thumbnail, source_label, animal_type)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
              ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, model=excluded.model,
                left=excluded.left, top=excluded.top, right=excluded.right, bottom=excluded.bottom, embedding=excluded.embedding,
-               thumbnail=excluded.thumbnail, source_label=excluded.source_label",
-            params![id, job.id, job.revision, model, group, left, top, right, bottom, embedding, hidden, manual, detection.thumbnail, detection.source_label],
+               thumbnail=excluded.thumbnail, source_label=excluded.source_label, animal_type=excluded.animal_type",
+            params![id, job.id, job.revision, model, group, left, top, right, bottom, embedding, hidden, manual, detection.thumbnail, detection.source_label, detection.animal_type],
         )?;
         retained.push(id);
     }
@@ -1106,6 +1171,7 @@ mod tests {
                 Correction::Merge {
                     groups: vec![first.group_id.clone(), locked[1].group_id.clone()],
                     name: "Merged".into(),
+                    target_group: String::new(),
                     expected_group: first.group_id.clone(),
                 },
                 false
@@ -1122,6 +1188,7 @@ mod tests {
             Correction::Merge {
                 groups: vec![first.group_id.clone(), second.group_id.clone()],
                 name: "Maya".into(),
+                target_group: String::new(),
                 expected_group: first.group_id.clone(),
             },
             false,
@@ -1171,6 +1238,66 @@ mod tests {
         assert_eq!(list(conn, &job.id, "r1").unwrap()[0].name, "Maya");
         save(conn, &job, "large", Some(&[1; 32]), vec![detection(0, 0.1)]).unwrap();
         assert_eq!(list(conn, &job.id, "r1").unwrap()[0].id, face.id);
+    }
+
+    #[test]
+    fn existing_group_merge_uses_each_confirmed_example_for_future_matches() {
+        for animal_type in ["", "cat"] {
+            let catalog = Catalog::open(std::path::Path::new(":memory:")).unwrap();
+            let conn = catalog.connection();
+            let exemplar = |file: &Job, index: usize| {
+                let mut detection = detection(index, 0.1);
+                detection.animal_type = animal_type.into();
+                let scan = if animal_type.is_empty() {
+                    vec![detection].into()
+                } else {
+                    detection.vector.resize(PET_DIMENSIONS, 0.0);
+                    FaceScan {
+                        pets: vec![detection],
+                        ..Default::default()
+                    }
+                };
+                save(conn, file, "v1", Some(&[1; 32]), scan).unwrap();
+                list(conn, &file.id, &file.revision).unwrap().pop().unwrap()
+            };
+            let original = fixture(conn, "original");
+            let destination = exemplar(&original, 0);
+            correct(
+                conn,
+                &original.id,
+                "r1",
+                &destination.id,
+                Correction::Name("Maya".into(), destination.group_id.clone()),
+                true,
+            )
+            .unwrap();
+            let first = fixture(conn, "first");
+            let source = exemplar(&first, 1);
+            let second = fixture(conn, "second");
+            let other = exemplar(&second, 2);
+            assert_ne!(source.group_id, destination.group_id);
+            let moved = correct(
+                conn,
+                &first.id,
+                "r1",
+                &source.id,
+                Correction::Merge {
+                    groups: vec![source.group_id.clone(), other.group_id],
+                    target_group: destination.group_id.clone(),
+                    expected_group: source.group_id,
+                    name: String::new(),
+                },
+                true,
+            )
+            .unwrap();
+            assert_eq!(moved.group_id, destination.group_id);
+            assert_eq!(moved.name, "Maya");
+            assert!(moved.manual);
+            let later = fixture(conn, "later");
+            assert_eq!(exemplar(&later, 2).group_id, destination.group_id);
+            let unmatched = fixture(conn, "unrelated");
+            assert_ne!(exemplar(&unmatched, 3).group_id, destination.group_id);
+        }
     }
 
     #[test]

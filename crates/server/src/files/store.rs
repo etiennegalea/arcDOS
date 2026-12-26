@@ -786,13 +786,15 @@ impl Store {
         id: &str,
         revision: &str,
         omit_groups: bool,
+        pets_only: bool,
     ) -> Result<faces::PhotoFaces> {
         let entry = self.live_entry(id, revision)?;
         if entry.entry.kind != Kind::File {
             return Err(Error::Invalid("face details require a file"));
         }
         let conn = self.catalog.connection();
-        let faces = faces::list(conn, &entry.id, &entry.revision)?;
+        let mut faces = faces::list(conn, &entry.id, &entry.revision)?;
+        faces.retain(|face| face.animal_type.is_empty() != pets_only);
         let scanned = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM face_scans WHERE entry_id=?1 AND revision=?2)",
             rusqlite::params![entry.id, entry.revision],
@@ -806,18 +808,19 @@ impl Store {
              JOIN photo_faces f ON f.group_id=g.id
              JOIN entries e ON e.id=f.entry_id JOIN search_state s ON s.entry_id=e.id
              WHERE e.area=0 AND f.revision=s.revision AND f.hidden=0
-               AND (?1 OR {VISIBLE_ENTRY})
+               AND (?1 OR {VISIBLE_ENTRY}) AND (f.animal_type<>'')=?2
              ORDER BY (g.name<>'') DESC, g.id, f.ordinal LIMIT 16384"
         );
         let mut query = conn.prepare(&sql)?;
-        let candidates = query.query_map([self.vault_unlocked()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?;
+        let candidates =
+            query.query_map(rusqlite::params![self.vault_unlocked(), pets_only], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?;
         let mut groups = Vec::new();
         let mut seen = HashSet::new();
         for candidate in candidates {

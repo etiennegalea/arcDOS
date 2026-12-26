@@ -2400,6 +2400,62 @@ test('buffers two screens of people and loads more faces on scroll and resize', 
   expect(new Set(covers).size).toBe(loaded);
 });
 
+test('merges one pet or multiple people into an existing group', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('The Playwright base URL is required.');
+  await mockWorkspace(page, baseURL);
+  const rows = ['one.jpg', 'two.jpg', 'three.jpg'].map((name, index) => ({
+    entry: { ...file, name, entryId: `merge-file-${index}` },
+    path: name,
+    faces: [{ faceId: `face-${index}`, groupId: `person-${index}`, groupName: ['Maya', 'First', 'Second'][index] }],
+    pets: [{ faceId: `pet-${index}`, groupId: `animal-${index}`, groupName: ['Milo', 'New cat', 'Other'][index], animalType: 'cat' }],
+    animalTypes: ['cat']
+  }));
+  await page.route('**/arcdos.search.v1.SearchService/ListVectorFiles', route =>
+    route.fulfill(wire(ListVectorFilesResponseSchema, { files: rows })));
+  await page.route('**/arcdos.search.v1.SearchService/GetPhotoFaces', route =>
+    route.fulfill(wire(GetPhotoFacesResponseSchema)));
+  const merges: string[] = [];
+  await page.route('**/arcdos.search.v1.SearchService/UpdatePhotoFace', route => {
+    const request = fromBinary(UpdatePhotoFaceRequestSchema, route.request().postDataBuffer()!);
+    if (request.change.case !== 'mergeGroups') throw new Error('Expected a merge');
+    const { targetGroupId, groupIds, name } = request.change.value;
+    const pets = targetGroupId === 'animal-0';
+    const field = pets ? 'pets' : 'faces';
+    expect(name).toBe('');
+    expect([...groupIds].sort()).toEqual(pets ? ['animal-1'] : ['person-1', 'person-2']);
+    const destination = rows[0][field][0];
+    for (const row of rows) {
+      for (const face of row[field]) {
+        if (groupIds.includes(face.groupId)) {
+          face.groupId = destination.groupId;
+          face.groupName = destination.groupName;
+        }
+      }
+    }
+    merges.push(targetGroupId);
+    return route.fulfill(wire(UpdatePhotoFaceResponseSchema, { face: rows[1][field][0] }));
+  });
+  const submenu = page.getByRole('group', { name: 'Photos submenu' });
+  const merge = async (target: string) => {
+    await page.getByRole('menuitem', { name: 'Merge into existing group', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Merge into existing group' });
+    await dialog.getByLabel('Destination group').selectOption(target);
+    await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+  };
+  await page.goto('/files/?view=photos&photos=pets');
+  await page.getByRole('button', { name: 'New cat, 1 file', exact: true }).click({ button: 'right' });
+  await merge('animal-0');
+  await expect(page.getByRole('button', { name: 'Milo, 2 files', exact: true })).toBeVisible();
+  await submenu.getByRole('button', { name: 'People', exact: true }).click();
+  await page.getByRole('button', { name: 'First, 1 file', exact: true }).click({ modifiers: ['ControlOrMeta'] });
+  const second = page.getByRole('button', { name: 'Second, 1 file', exact: true });
+  await second.click({ modifiers: ['ControlOrMeta'] });
+  await second.click({ button: 'right' });
+  await merge('person-0');
+  await expect(page.getByRole('button', { name: 'Maya, 3 files', exact: true })).toBeVisible();
+  expect(merges).toEqual(['animal-0', 'person-0']);
+});
+
 test('browses named people and detected animals by file count and opens matching photos', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The Playwright base URL is required.');
   await mockWorkspace(page, baseURL);

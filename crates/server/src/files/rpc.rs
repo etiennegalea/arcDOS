@@ -367,6 +367,11 @@ impl search_service::SearchService for FileApi {
                     let image_topic = file
                         .image_topic_override
                         .unwrap_or_else(|| suggested_image_topic.clone());
+                    let (faces, pets) = file
+                        .faces
+                        .into_iter()
+                        .map(photo_face)
+                        .partition(|face| face.animal_type.is_empty());
                     Ok(search_pb::VectorFile {
                         entry: to_entry(hit.entry).into(),
                         path: hit.path,
@@ -377,7 +382,8 @@ impl search_service::SearchService for FileApi {
                         suggested_image_topic,
                         supports_image_topic: file.supports_image_topic,
                         photo_people: file.photo_people,
-                        faces: file.faces.into_iter().map(photo_face).collect(),
+                        faces,
+                        pets,
                         animal_types: file.animal_types,
                         capture_date: file.capture_date,
                         ..Default::default()
@@ -511,6 +517,7 @@ impl search_service::SearchService for FileApi {
                     &request.entry_id,
                     &request.expected_revision,
                     request.omit_groups,
+                    request.pets_only,
                 )?;
                 let status = store.face_scan_status(
                     &request.entry_id,
@@ -563,6 +570,7 @@ impl search_service::SearchService for FileApi {
             Some(Change::MergeGroups(merge)) => Correction::Merge {
                 groups: merge.group_ids,
                 name: merge.name,
+                target_group: merge.target_group_id,
                 expected_group: request.expected_group_id,
             },
             _ => return Err(Error::Invalid("choose a face correction").into()),
@@ -618,6 +626,7 @@ fn photo_face(face: Face) -> search_pb::PhotoFace {
         manual: face.manual,
         thumbnail: face.thumbnail,
         source_label: face.source_label,
+        animal_type: face.animal_type,
         ..Default::default()
     }
 }

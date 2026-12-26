@@ -19,6 +19,7 @@ fn photo_listing_exposes_animal_types_only_for_the_authorized_current_revision()
             FaceScan {
                 faces: Vec::new(),
                 animal_types: Some(vec!["cat".into(), "dog".into()]),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -264,9 +265,11 @@ fn vaulted_faces_are_scanned_without_labeling_public_photos_from_private_groups(
         .save_face_scan(&job(&other), MODEL, Some(&[2; 32]), vec![face(0.1)])
         .unwrap();
     let private_faces = store
-        .photo_faces(&vaulted.id, &vaulted.revision, true)
+        .photo_faces(&vaulted.id, &vaulted.revision, true, false)
         .unwrap();
-    let other_faces = store.photo_faces(&other.id, &other.revision, true).unwrap();
+    let other_faces = store
+        .photo_faces(&other.id, &other.revision, true, false)
+        .unwrap();
     assert_eq!(private_faces.0[0].group_id, other_faces.0[0].group_id);
 
     let public = entry(&store, "public.jpg");
@@ -275,11 +278,11 @@ fn vaulted_faces_are_scanned_without_labeling_public_photos_from_private_groups(
         .unwrap();
     store.with_vault_access(false, |store| {
         assert!(matches!(
-            store.photo_faces(&vaulted.id, &vaulted.revision, true),
+            store.photo_faces(&vaulted.id, &vaulted.revision, true, false),
             Err(Error::NotFound)
         ));
         let public_faces = store
-            .photo_faces(&public.id, &public.revision, true)
+            .photo_faces(&public.id, &public.revision, true, false)
             .unwrap();
         assert_ne!(private_faces.0[0].group_id, public_faces.0[0].group_id);
         assert_eq!(store.face_progress(MODEL, 1000).unwrap().processed, 1);

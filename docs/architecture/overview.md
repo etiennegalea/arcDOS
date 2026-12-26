@@ -45,7 +45,7 @@ Persistent file and folder rules independently pause content indexing (including
 
 Background document extraction, embeddings, image captions, and face scanning include eligible vaulted content. The server checks vault visibility when serving search, embeddings, face detections, and progress. Background tasks refresh totals independently of browser polling. Locked requests count only visible files, and an unlocked session can use existing results immediately. [Progress API](../api/search-v1.md) · [Decision](decisions.md#adr-044--process-vaulted-content-in-the-background)
 
-Photos groups current face detections under People and detected animal types under Pets. The private worker runs NanoDet alongside face recognition on the same bounded inputs. The server stores only distinct animal labels for a file revision and serves them in authorized gallery pages. [Decision](decisions.md#adr-040--browse-detected-people-and-animal-types-in-photos)
+Photos groups current face detections under People and animal detections under Pets. The private worker extracts animal regions with NanoDet and embeds their crops with CLIP. Manual group merges store examples for future matches. Authorized gallery pages expose the groups for the current file revision. [Decision](decisions.md#adr-045--merge-people-and-pet-groups-using-confirmed-examples)
 
 The Android client uses generated Connect bindings and a Room change journal. It signs in through Keycloak and uses an authentication-bound Android Keystore key to unlock its saved session. [Android setup](../android.md)
 

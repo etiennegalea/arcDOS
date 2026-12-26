@@ -97,6 +97,8 @@ The background scanner describes existing and new indexed JPEG, PNG, WebP, GIF, 
 
 ### Enable local face matching
 
+Rerun the preparation helper and rebuild the worker to enable individual pet groups and appearance matching. The helper also prepares the pinned CLIP vision encoder when face matching is enabled. ArcDOS reuses the loaded vision encoder if CLIP image search is active. The worker backfills detections and supports manual pet grouping if the vision artifact is unavailable.
+
 Human face matching is enabled by default with the AI worker. The standard preparation helper includes the pinned YuNet detector and SFace encoder:
 
 ```sh

@@ -5003,6 +5003,10 @@ pub struct VectorFileView<'a> {
     ///
     /// Field 12: `animal_types`
     pub animal_types: ::buffa::RepeatedView<'a, &'a str>,
+    /// Individual animal detections for the current file revision.
+    ///
+    /// Field 13: `pets`
+    pub pets: ::buffa::RepeatedView<'a, super::super::__buffa::view::PhotoFaceView<'a>>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for VectorFileView<'a> {
@@ -5170,6 +5174,24 @@ impl<'a> ::buffa::MessageView<'a> for VectorFileView<'a> {
                 )?;
                 view.animal_types.push(__elem);
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<super::super::__buffa::view::PhotoFaceView>(),
+                )?;
+                view.pets
+                    .push(
+                        <super::super::__buffa::view::PhotoFaceView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -5224,6 +5246,11 @@ impl<'a> ::buffa::MessageView<'a> for VectorFileView<'a> {
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             capture_date: self.capture_date.to_string(),
             animal_types: self.animal_types.iter().map(|s| s.to_string()).collect(),
+            pets: self
+                .pets
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -5289,6 +5316,14 @@ impl<'a> ::buffa::ViewEncode<'a> for VectorFileView<'a> {
         for v in &self.animal_types {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        for v in &self.pets {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5351,6 +5386,14 @@ impl<'a> ::buffa::ViewEncode<'a> for VectorFileView<'a> {
         for v in &self.animal_types {
             ::buffa::types::put_string_field(12u32, v, buf);
         }
+        for v in &self.pets {
+            ::buffa::types::put_len_delimited_header(
+                13u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -5411,6 +5454,9 @@ impl<'__a> ::serde::Serialize for VectorFileView<'__a> {
         }
         if !self.animal_types.is_empty() {
             __map.serialize_entry("animalTypes", &*self.animal_types)?;
+        }
+        if !self.pets.is_empty() {
+            __map.serialize_entry("pets", &*self.pets)?;
         }
         __map.end()
     }
@@ -5591,6 +5637,15 @@ impl VectorFileOwnedView {
     #[must_use]
     pub fn animal_types(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
         &self.0.reborrow().animal_types
+    }
+    /// Individual animal detections for the current file revision.
+    ///
+    /// Field 13: `pets`
+    #[must_use]
+    pub fn pets(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::PhotoFaceView<'_>> {
+        &self.0.reborrow().pets
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<VectorFileView<'static>>>
@@ -8269,6 +8324,10 @@ pub struct PhotoFaceView<'a> {
     ///
     /// Field 11: `source_label`
     pub source_label: &'a str,
+    /// Detected animal type. Empty for people.
+    ///
+    /// Field 12: `animal_type`
+    pub animal_type: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for PhotoFaceView<'a> {
@@ -8378,6 +8437,13 @@ impl<'a> ::buffa::MessageView<'a> for PhotoFaceView<'a> {
                 )?;
                 view.source_label = ::buffa::types::borrow_str(&mut cur)?;
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.animal_type = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -8411,6 +8477,7 @@ impl<'a> ::buffa::MessageView<'a> for PhotoFaceView<'a> {
             manual: self.manual,
             thumbnail: (self.thumbnail).to_vec(),
             source_label: self.source_label.to_string(),
+            animal_type: self.animal_type.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -8455,6 +8522,9 @@ impl<'a> ::buffa::ViewEncode<'a> for PhotoFaceView<'a> {
         if !self.source_label.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.source_label) as u64;
         }
+        if !self.animal_type.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.animal_type) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -8498,6 +8568,9 @@ impl<'a> ::buffa::ViewEncode<'a> for PhotoFaceView<'a> {
         }
         if !self.source_label.is_empty() {
             ::buffa::types::put_string_field(11u32, &self.source_label, buf);
+        }
+        if !self.animal_type.is_empty() {
+            ::buffa::types::put_string_field(12u32, &self.animal_type, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -8565,6 +8638,9 @@ impl<'__a> ::serde::Serialize for PhotoFaceView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.source_label) {
             __map.serialize_entry("sourceLabel", self.source_label)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.animal_type) {
+            __map.serialize_entry("animalType", self.animal_type)?;
         }
         __map.end()
     }
@@ -8718,6 +8794,13 @@ impl PhotoFaceOwnedView {
     pub fn source_label(&self) -> &'_ str {
         self.0.reborrow().source_label
     }
+    /// Detected animal type. Empty for people.
+    ///
+    /// Field 12: `animal_type`
+    #[must_use]
+    pub fn animal_type(&self) -> &'_ str {
+        self.0.reborrow().animal_type
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<PhotoFaceView<'static>>>
 for PhotoFaceOwnedView {
@@ -8759,6 +8842,10 @@ pub struct GetPhotoFacesRequestView<'a> {
     ///
     /// Field 3: `omit_groups`
     pub omit_groups: bool,
+    /// Return animal detections and pet groups.
+    ///
+    /// Field 4: `pets_only`
+    pub pets_only: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for GetPhotoFacesRequestView<'a> {
@@ -8812,6 +8899,13 @@ impl<'a> ::buffa::MessageView<'a> for GetPhotoFacesRequestView<'a> {
                 )?;
                 view.omit_groups = ::buffa::types::decode_bool(&mut cur)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.pets_only = ::buffa::types::decode_bool(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -8843,6 +8937,7 @@ impl<'a> ::buffa::MessageView<'a> for GetPhotoFacesRequestView<'a> {
             entry_id: self.entry_id.to_string(),
             expected_revision: self.expected_revision.to_string(),
             omit_groups: self.omit_groups,
+            pets_only: self.pets_only,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -8865,6 +8960,9 @@ impl<'a> ::buffa::ViewEncode<'a> for GetPhotoFacesRequestView<'a> {
         if self.omit_groups {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.pets_only {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -8884,6 +8982,9 @@ impl<'a> ::buffa::ViewEncode<'a> for GetPhotoFacesRequestView<'a> {
         }
         if self.omit_groups {
             ::buffa::types::put_bool_field(3u32, self.omit_groups, buf);
+        }
+        if self.pets_only {
+            ::buffa::types::put_bool_field(4u32, self.pets_only, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -8914,6 +9015,9 @@ impl<'__a> ::serde::Serialize for GetPhotoFacesRequestView<'__a> {
         }
         if self.omit_groups {
             __map.serialize_entry("omitGroups", &self.omit_groups)?;
+        }
+        if self.pets_only {
+            __map.serialize_entry("petsOnly", &self.pets_only)?;
         }
         __map.end()
     }
@@ -9026,6 +9130,13 @@ impl GetPhotoFacesRequestOwnedView {
     #[must_use]
     pub fn omit_groups(&self) -> bool {
         self.0.reborrow().omit_groups
+    }
+    /// Return animal detections and pet groups.
+    ///
+    /// Field 4: `pets_only`
+    #[must_use]
+    pub fn pets_only(&self) -> bool {
+        self.0.reborrow().pets_only
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<GetPhotoFacesRequestView<'static>>>
@@ -9805,6 +9916,10 @@ pub struct MergePhotoFaceGroupsView<'a> {
     pub group_ids: ::buffa::RepeatedView<'a, &'a str>,
     /// Field 2: `name`
     pub name: &'a str,
+    /// Merge into this existing group instead of creating a named group.
+    ///
+    /// Field 3: `target_group_id`
+    pub target_group_id: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for MergePhotoFaceGroupsView<'a> {
@@ -9843,6 +9958,13 @@ impl<'a> ::buffa::MessageView<'a> for MergePhotoFaceGroupsView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.name = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.target_group_id = ::buffa::types::borrow_str(&mut cur)?;
             }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -9885,6 +10007,7 @@ impl<'a> ::buffa::MessageView<'a> for MergePhotoFaceGroupsView<'a> {
         ::core::result::Result::Ok(super::super::MergePhotoFaceGroups {
             group_ids: self.group_ids.iter().map(|s| s.to_string()).collect(),
             name: self.name.to_string(),
+            target_group_id: self.target_group_id.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -9902,6 +10025,11 @@ impl<'a> ::buffa::ViewEncode<'a> for MergePhotoFaceGroupsView<'a> {
         if !self.name.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
         }
+        if !self.target_group_id.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.target_group_id) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -9918,6 +10046,9 @@ impl<'a> ::buffa::ViewEncode<'a> for MergePhotoFaceGroupsView<'a> {
         }
         if !self.name.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.name, buf);
+        }
+        if !self.target_group_id.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.target_group_id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -9945,6 +10076,9 @@ impl<'__a> ::serde::Serialize for MergePhotoFaceGroupsView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.name) {
             __map.serialize_entry("name", self.name)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.target_group_id) {
+            __map.serialize_entry("targetGroupId", self.target_group_id)?;
         }
         __map.end()
     }
@@ -10050,6 +10184,13 @@ impl MergePhotoFaceGroupsOwnedView {
     #[must_use]
     pub fn name(&self) -> &'_ str {
         self.0.reborrow().name
+    }
+    /// Merge into this existing group instead of creating a named group.
+    ///
+    /// Field 3: `target_group_id`
+    #[must_use]
+    pub fn target_group_id(&self) -> &'_ str {
+        self.0.reborrow().target_group_id
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<MergePhotoFaceGroupsView<'static>>>

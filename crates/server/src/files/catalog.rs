@@ -208,7 +208,7 @@ impl Catalog {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 20 {
+        if version > 21 {
             return Err(Error::Inconsistent);
         }
         conn.execute_batch(
@@ -383,6 +383,14 @@ impl Catalog {
                      CHECK(outcome IN (0, 1, 2));
                  DELETE FROM image_captions WHERE caption='';
                  PRAGMA user_version=20;
+                 COMMIT;",
+            )?;
+        }
+        if version < 21 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE photo_faces ADD COLUMN animal_type TEXT NOT NULL DEFAULT '';
+                 PRAGMA user_version=21;
                  COMMIT;",
             )?;
         }
@@ -1310,7 +1318,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            20
+            21
         );
     }
 
@@ -1324,6 +1332,7 @@ mod tests {
             .execute_batch(
                 "DROP TABLE image_captions;
                  DROP TABLE image_caption_search;
+                 ALTER TABLE photo_faces DROP COLUMN animal_type;
                  ALTER TABLE photo_faces DROP COLUMN thumbnail;
                  ALTER TABLE photo_faces DROP COLUMN source_label;
                  CREATE TABLE thumbnails (cache_key TEXT NOT NULL UNIQUE, image BLOB NOT NULL);
@@ -1370,7 +1379,8 @@ mod tests {
              INSERT INTO face_groups (id, name) VALUES ('person', 'Maya');
              INSERT INTO photo_faces (id, entry_id, revision, model, group_id, left, top, right, bottom, embedding, manual)
                VALUES ('face', 'source', 'rev', 'model', 'person', .1, .1, .4, .4, X'00', 1);
-             ALTER TABLE photo_faces DROP COLUMN thumbnail;
+             ALTER TABLE photo_faces DROP COLUMN animal_type;
+                 ALTER TABLE photo_faces DROP COLUMN thumbnail;
              ALTER TABLE photo_faces DROP COLUMN source_label;
              ALTER TABLE face_scans DROP COLUMN animal_types;
              DROP TABLE face_scan_failures;
@@ -1406,6 +1416,7 @@ mod tests {
              INSERT INTO entries (id, area, path, identity, face_matching_disabled)
                VALUES ('fixture', 0, 'photo.jpg', '{}', 1);
              INSERT INTO face_scans (entry_id, revision, model, digest) VALUES ('fixture', 'revision', 'model', X'01');
+             ALTER TABLE photo_faces DROP COLUMN animal_type;
              ALTER TABLE face_scans DROP COLUMN animal_types;
              DROP TABLE face_scan_failures;
              PRAGMA user_version=16;",
@@ -1448,6 +1459,7 @@ mod tests {
             .execute_batch(
                 "DROP TABLE image_captions;
                  DROP TABLE image_caption_search;
+                 ALTER TABLE photo_faces DROP COLUMN animal_type;
                  ALTER TABLE photo_faces DROP COLUMN thumbnail;
                  ALTER TABLE photo_faces DROP COLUMN source_label;
                  ALTER TABLE search_state DROP COLUMN capture_date;

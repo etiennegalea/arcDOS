@@ -3862,6 +3862,15 @@ pub struct VectorFile {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub animal_types: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Individual animal detections for the current file revision.
+    ///
+    /// Field 13: `pets`
+    #[serde(
+        rename = "pets",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub pets: ::buffa::alloc::vec::Vec<PhotoFace>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3881,6 +3890,7 @@ impl ::core::fmt::Debug for VectorFile {
             .field("faces", &self.faces)
             .field("capture_date", &self.capture_date)
             .field("animal_types", &self.animal_types)
+            .field("pets", &self.pets)
             .finish()
     }
 }
@@ -3965,6 +3975,14 @@ impl ::buffa::Message for VectorFile {
         for v in &self.animal_types {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        for v in &self.pets {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4025,6 +4043,14 @@ impl ::buffa::Message for VectorFile {
         }
         for v in &self.animal_types {
             ::buffa::types::put_string_field(12u32, v, buf);
+        }
+        for v in &self.pets {
+            ::buffa::types::put_len_delimited_header(
+                13u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4148,6 +4174,18 @@ impl ::buffa::Message for VectorFile {
                 )?;
                 self.animal_types.push(__elem);
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.pets.push(elem);
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -4168,6 +4206,7 @@ impl ::buffa::Message for VectorFile {
         self.faces.clear();
         self.capture_date.clear();
         self.animal_types.clear();
+        self.pets.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5701,6 +5740,16 @@ pub struct PhotoFace {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub source_label: ::buffa::alloc::string::String,
+    /// Detected animal type. Empty for people.
+    ///
+    /// Field 12: `animal_type`
+    #[serde(
+        rename = "animalType",
+        alias = "animal_type",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub animal_type: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5719,6 +5768,7 @@ impl ::core::fmt::Debug for PhotoFace {
             .field("manual", &self.manual)
             .field("thumbnail", &self.thumbnail)
             .field("source_label", &self.source_label)
+            .field("animal_type", &self.animal_type)
             .finish()
     }
 }
@@ -5782,6 +5832,9 @@ impl ::buffa::Message for PhotoFace {
         if !self.source_label.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.source_label) as u64;
         }
+        if !self.animal_type.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.animal_type) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5824,6 +5877,9 @@ impl ::buffa::Message for PhotoFace {
         }
         if !self.source_label.is_empty() {
             ::buffa::types::put_string_field(11u32, &self.source_label, buf);
+        }
+        if !self.animal_type.is_empty() {
+            ::buffa::types::put_string_field(12u32, &self.animal_type, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5915,6 +5971,13 @@ impl ::buffa::Message for PhotoFace {
                 )?;
                 ::buffa::types::merge_string(&mut self.source_label, buf)?;
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.animal_type, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -5934,6 +5997,7 @@ impl ::buffa::Message for PhotoFace {
         self.manual = false;
         self.thumbnail.clear();
         self.source_label.clear();
+        self.animal_type.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5996,6 +6060,16 @@ pub struct GetPhotoFacesRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub omit_groups: bool,
+    /// Return animal detections and pet groups.
+    ///
+    /// Field 4: `pets_only`
+    #[serde(
+        rename = "petsOnly",
+        alias = "pets_only",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub pets_only: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -6006,6 +6080,7 @@ impl ::core::fmt::Debug for GetPhotoFacesRequest {
             .field("entry_id", &self.entry_id)
             .field("expected_revision", &self.expected_revision)
             .field("omit_groups", &self.omit_groups)
+            .field("pets_only", &self.pets_only)
             .finish()
     }
 }
@@ -6047,6 +6122,9 @@ impl ::buffa::Message for GetPhotoFacesRequest {
         if self.omit_groups {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.pets_only {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -6065,6 +6143,9 @@ impl ::buffa::Message for GetPhotoFacesRequest {
         }
         if self.omit_groups {
             ::buffa::types::put_bool_field(3u32, self.omit_groups, buf);
+        }
+        if self.pets_only {
+            ::buffa::types::put_bool_field(4u32, self.pets_only, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6100,6 +6181,13 @@ impl ::buffa::Message for GetPhotoFacesRequest {
                 )?;
                 self.omit_groups = ::buffa::types::decode_bool(buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.pets_only = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -6111,6 +6199,7 @@ impl ::buffa::Message for GetPhotoFacesRequest {
         self.entry_id.clear();
         self.expected_revision.clear();
         self.omit_groups = false;
+        self.pets_only = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -6604,6 +6693,16 @@ pub struct MergePhotoFaceGroups {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub name: ::buffa::alloc::string::String,
+    /// Merge into this existing group instead of creating a named group.
+    ///
+    /// Field 3: `target_group_id`
+    #[serde(
+        rename = "targetGroupId",
+        alias = "target_group_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub target_group_id: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -6613,6 +6712,7 @@ impl ::core::fmt::Debug for MergePhotoFaceGroups {
         f.debug_struct("MergePhotoFaceGroups")
             .field("group_ids", &self.group_ids)
             .field("name", &self.name)
+            .field("target_group_id", &self.target_group_id)
             .finish()
     }
 }
@@ -6649,6 +6749,11 @@ impl ::buffa::Message for MergePhotoFaceGroups {
         if !self.name.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
         }
+        if !self.target_group_id.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.target_group_id) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -6664,6 +6769,9 @@ impl ::buffa::Message for MergePhotoFaceGroups {
         }
         if !self.name.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.name, buf);
+        }
+        if !self.target_group_id.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.target_group_id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6696,6 +6804,13 @@ impl ::buffa::Message for MergePhotoFaceGroups {
                 )?;
                 ::buffa::types::merge_string(&mut self.name, buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.target_group_id, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -6706,6 +6821,7 @@ impl ::buffa::Message for MergePhotoFaceGroups {
     fn clear(&mut self) {
         self.group_ids.clear();
         self.name.clear();
+        self.target_group_id.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

@@ -127,7 +127,7 @@ fn face_pause_keeps_detections_names_and_blocks_new_or_inflight_scans() {
         )
         .unwrap();
     let original = store
-        .photo_faces(&photo.id, &photo.revision, false)
+        .photo_faces(&photo.id, &photo.revision, false, false)
         .unwrap()
         .0
         .pop()
@@ -149,7 +149,7 @@ fn face_pause_keeps_detections_names_and_blocks_new_or_inflight_scans() {
         .save_face_scan(&job, "faces-v2", Some(&[2; 32]), Vec::new())
         .unwrap();
     let (cached, _, scanned) = store
-        .photo_faces(&photo.id, &photo.revision, false)
+        .photo_faces(&photo.id, &photo.revision, false, false)
         .unwrap();
     assert!(scanned);
     assert_eq!(cached[0].id, original.id);

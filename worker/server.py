@@ -1,5 +1,6 @@
 """Private embedding service. Run with python -m worker.server."""
 
+import hashlib
 import hmac
 import json
 import os
@@ -15,9 +16,9 @@ from typing import Protocol
 
 from .embeddings import OnnxEmbedder
 from .face_embeddings import FaceEmbedder, FaceModelError
-from .animal_detection import AnimalDetector, MODEL_FILE as ANIMAL_MODEL_FILE, MODEL_VERSION as ANIMAL_MODEL_VERSION
+from .animal_detection import AnimalDetector, MAX_PETS, MODEL_FILE as ANIMAL_MODEL_FILE, MODEL_VERSION as ANIMAL_MODEL_VERSION
 from .face_media import DOCUMENT_FORMATS, HEIF_FORMATS, VIDEO_FORMATS, embed_media, file_limit
-from .image_embeddings import ClipEmbedder, ImageLimitExceeded, UnsupportedImage
+from .image_embeddings import ClipEmbedder, ClipVisionEmbedder, ImageLimitExceeded, UnsupportedImage
 from .image_captions import FlorenceCaptioner
 
 
@@ -27,6 +28,7 @@ MAX_BATCH = 16
 CONNECTION_LIMIT = 4
 SOCKET_TIMEOUT = 5
 DEFAULT_FACE_MODEL = "yunet-sface@48b10fa505aeb51fbd127fc60a5c660040e823b7:cpu-v1"
+DEFAULT_IMAGE_MODEL = "clip-vit-base-patch32@07f731b0c5a8788359c7d34d35f248f341159dbb:quantized-v1"
 FACE_PIPELINE_VERSION = "frames-v1"
 
 
@@ -61,6 +63,7 @@ class WorkerServer(ThreadingHTTPServer):
         faces: tuple[str, FaceEncoder] | None = None,
         animals: AnimalDetector | None = None,
         captioner: FlorenceCaptioner | None = None,
+        pet_encoder: ClipVisionEmbedder | None = None,
     ):
         self.authorization = f"Bearer {token}".encode("ascii")
         self.model = model
@@ -70,6 +73,7 @@ class WorkerServer(ThreadingHTTPServer):
         self.image_inference = threading.Lock()
         self.faces = faces
         self.animals = animals
+        self.pet_encoder = pet_encoder
         self.captioner = captioner
         self.caption_inference = threading.Lock()
         self.face_inference = threading.Lock()
@@ -219,18 +223,30 @@ class WorkerHandler(BaseHTTPRequestHandler):
             kind = self.headers.get("x-arcdos-file-extension", "jpg")
             result = {"model": model}
             animals = set()
+            pets = []
             detect_animals = None
             if self.server.animals is not None:
-                def detect_animals(image):
-                    animals.update(self.server.animals.detect(image))
+                embed_pet = None
+                if self.server.pet_encoder is not None:
+                    def embed_pet(crop):
+                        with self.server.image_inference:
+                            return self.server.pet_encoder.embed_image(crop)
+
+                def detect_animals(image, label):
+                    types, detections = self.server.animals.detect(image, MAX_PETS - len(pets), embed_pet)
+                    animals.update(types)
+                    for pet in detections:
+                        pet["source_label"] = label
+                        pets.append(pet)
             if kind in DOCUMENT_FORMATS or kind in VIDEO_FORMATS or kind in HEIF_FORMATS:
                 result["faces"] = embed_media(data, kind, encoder, detect_animals)
             else:
                 result["faces"] = encoder.embed_faces(data)
                 if detect_animals is not None:
-                    detect_animals(data)
+                    detect_animals(data, "")
             if detect_animals is not None:
                 result["animal_types"] = sorted(animals)
+                result["pets"] = pets
             self.respond(HTTPStatus.OK, result)
         except RequestError as error:
             self.respond(error.status, {"error": str(error)})
@@ -363,6 +379,7 @@ def main():
     faces = None
     animals = None
     captioner = None
+    pet_encoder = None
     if os.environ.get("ARCDOS_AI_IMAGE_SEARCH", "false") == "true":
         image_model = os.environ["ARCDOS_AI_IMAGE_MODEL"]
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}", image_model):
@@ -394,6 +411,20 @@ def main():
                 print("Animal detection unavailable. Prepare the NanoDet model on the Docker host.", file=sys.stderr, flush=True)
             if animals is not None:
                 face_model = f"{face_model}:{ANIMAL_MODEL_VERSION}"
+                if image is not None:
+                    pet_model, pet_encoder = image
+                else:
+                    pet_model = os.environ.get("ARCDOS_AI_IMAGE_MODEL", DEFAULT_IMAGE_MODEL)
+                    pet_path = Path(os.environ.get(
+                        "ARCDOS_AI_IMAGE_MODEL_DIR", model_path.parent.parent / "clip"
+                    ))
+                    try:
+                        pet_encoder = ClipVisionEmbedder(pet_path, threads)
+                    except Exception:
+                        print("Pet matching unavailable. Prepare the CLIP vision artifact on the Docker host.", file=sys.stderr, flush=True)
+                if pet_encoder is not None:
+                    pet_model = hashlib.sha256(pet_model.encode("utf-8")).hexdigest()[:16]
+                    face_model = f"{face_model}:pet-{pet_model}"
             faces = (face_model, encoder)
         except FaceModelError as error:
             print(
@@ -403,7 +434,9 @@ def main():
                 file=sys.stderr, flush=True,
             )
     signal.signal(signal.SIGTERM, stop)
-    with WorkerServer((host, port), token, model, embedder, image, faces, animals, captioner=captioner) as server:
+    with WorkerServer(
+        (host, port), token, model, embedder, image, faces, animals, captioner=captioner, pet_encoder=pet_encoder
+    ) as server:
         print(f"ArcDOS embedding worker listening on {host}:{port}", flush=True)
         try:
             server.serve_forever()

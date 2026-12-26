@@ -361,3 +361,11 @@ Report Florence-2 progress through the existing indexing snapshot. Persist termi
 Include vaulted files in the queues for extraction, text and image embeddings, Florence-2 captions, and face and animal scans. Continue to enforce inherited processing rules, input limits, current source revisions, and confined reads. The existing background passes pick up files with missing results for the current model.
 
 Check vault access when returning search hits, map positions, image links, face groups, and indexing progress. Compute locked progress from visible files. Automatic face matching for open files uses prototypes from open photos. Vaulted photos may match prototypes from either scope.
+
+## ADR 045 · Merge people and pet groups using confirmed examples
+
+**Status** Accepted. Extends ADR 040 and ADR 042.
+
+Keep the destination group ID and name when merging one or more source groups into an existing group. Check the source revision, expected membership, and visible representatives for every group in the transaction. Preserve detection visibility and use the authorized merged members as confirmed examples.
+
+Decode bounded animal regions from the pinned NanoDet model and use the existing CLIP vision encoder for crop embeddings. The worker advertises the detector and encoder revision so existing eligible photos backfill. People and pets use separate matching spaces. Compare up to four current examples per group, prioritizing confirmed detections, and measure ambiguity across distinct groups. Automatic pet matching uses confirmed examples and a conservative threshold. Open photos use open examples. Species labels and appearance-based matching can be inaccurate. [NanoDet export reference](https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/object_detection_nanodet/nanodet.py)

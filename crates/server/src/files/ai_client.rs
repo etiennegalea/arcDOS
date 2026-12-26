@@ -13,7 +13,12 @@ const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DIMENSIONS: usize = 4096;
 pub(super) const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 pub(super) const FACE_DIMENSIONS: usize = 128;
+pub(super) const PET_DIMENSIONS: usize = 512;
 pub(super) const MAX_FACES: usize = 16;
+const MAX_PETS: usize = 8;
+const ANIMAL_TYPES: [&str; 10] = [
+    "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe",
+];
 pub(super) const MAX_FACE_THUMBNAIL_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, thiserror::Error)]
@@ -66,12 +71,16 @@ pub(super) struct FaceEmbedding {
     pub thumbnail: Vec<u8>,
     #[serde(default)]
     pub source_label: String,
+    #[serde(default)]
+    pub animal_type: String,
 }
 
 #[derive(Default, Deserialize)]
 pub(super) struct FaceScan {
     pub faces: Vec<FaceEmbedding>,
     pub animal_types: Option<Vec<String>>,
+    #[serde(default)]
+    pub pets: Vec<FaceEmbedding>,
 }
 
 impl From<Vec<FaceEmbedding>> for FaceScan {
@@ -79,6 +88,7 @@ impl From<Vec<FaceEmbedding>> for FaceScan {
         Self {
             faces,
             animal_types: None,
+            pets: Vec::new(),
         }
     }
 }
@@ -295,31 +305,31 @@ impl AiClient {
         if response.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
             return Err(AiError::InvalidInput);
         }
-        let result: FaceEmbeddings = parse(Ok(response), 512 * 1024).await?;
+        let result: FaceEmbeddings = parse(Ok(response), 1024 * 1024).await?;
         if result.model != model
             || result.scan.animal_types.as_ref().is_some_and(|types| {
-                const TYPES: [&str; 10] = [
-                    "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra",
-                    "giraffe",
-                ];
-                types.len() > TYPES.len()
-                    || types.iter().any(|kind| !TYPES.contains(&kind.as_str()))
+                types.len() > ANIMAL_TYPES.len()
+                    || types
+                        .iter()
+                        .any(|kind| !ANIMAL_TYPES.contains(&kind.as_str()))
             })
             || result.scan.faces.len() > MAX_FACES
-            || result.scan.faces.iter().any(|face| {
-                let [left, top, right, bottom] = face.bounds;
-                let norm = face.vector.iter().map(|value| value * value).sum::<f32>();
-                face.vector.len() != FACE_DIMENSIONS
-                    || face.source_label.len() > 128
-                    || face.source_label.chars().any(char::is_control)
-                    || face.thumbnail.len() > MAX_FACE_THUMBNAIL_BYTES
-                    || (!face.thumbnail.is_empty()
-                        && !face.thumbnail.starts_with(&[0xff, 0xd8, 0xff]))
-                    || !(0.98..=1.02).contains(&norm)
-                    || !(0.0..right).contains(&left)
-                    || !(0.0..bottom).contains(&top)
-                    || right > 1.0
-                    || bottom > 1.0
+            || result.scan.pets.len() > MAX_PETS
+            || result
+                .scan
+                .faces
+                .iter()
+                .any(|face| !face.animal_type.is_empty() || !valid_detection(face, FACE_DIMENSIONS))
+            || result.scan.pets.iter().any(|pet| {
+                !ANIMAL_TYPES.contains(&pet.animal_type.as_str())
+                    || !valid_detection(
+                        pet,
+                        if pet.vector.is_empty() {
+                            0
+                        } else {
+                            PET_DIMENSIONS
+                        },
+                    )
             })
         {
             return Err(AiError::InvalidResponse);
@@ -355,6 +365,21 @@ impl AiClient {
         url.set_path(path);
         url
     }
+}
+
+fn valid_detection(face: &FaceEmbedding, dimensions: usize) -> bool {
+    let [left, top, right, bottom] = face.bounds;
+    let norm = face.vector.iter().map(|value| value * value).sum::<f32>();
+    face.vector.len() == dimensions
+        && (dimensions == 0 || (0.98..=1.02).contains(&norm))
+        && face.source_label.len() <= 128
+        && !face.source_label.chars().any(char::is_control)
+        && face.thumbnail.len() <= MAX_FACE_THUMBNAIL_BYTES
+        && (face.thumbnail.is_empty() || face.thumbnail.starts_with(&[0xff, 0xd8, 0xff]))
+        && (0.0..right).contains(&left)
+        && (0.0..bottom).contains(&top)
+        && right <= 1.0
+        && bottom <= 1.0
 }
 
 fn decode_thumbnail<'de, D: serde::Deserializer<'de>>(
