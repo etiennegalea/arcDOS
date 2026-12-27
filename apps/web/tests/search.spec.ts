@@ -103,6 +103,52 @@ test('Clean trash confirms the whole paged bin and deletes only confirmed revisi
   expect(deleted).toEqual(['first.txt', 'second.txt']);
 });
 
+test('rubbish-bin context menu deletes only the confirmed selection or right-clicked item', async ({ page, baseURL }) => {
+  await mockWorkspace(page, baseURL!);
+  const items = ['one.txt', 'two.txt', 'three.txt', 'keep.txt'].map(name => ({
+    ...file, entryId: name, name, revision: `rev-${name}`, trashed: true
+  }));
+  const deleted: string[] = [];
+  await page.route('**/arcdos.files.v1.FileService/ListTrash', route =>
+    route.fulfill(wire(ListTrashResponseSchema, { entries: items.filter(item => !deleted.includes(item.entryId)) })));
+  await page.route('**/arcdos.files.v1.FileService/DeleteTrashEntry', route => {
+    const { entryId, expectedRevision } = fromBinary(DeleteTrashEntryRequestSchema, route.request().postDataBuffer()!);
+    expect(expectedRevision).toBe(`rev-${entryId}`);
+    deleted.push(entryId);
+    return route.fulfill(wire(DeleteTrashEntryResponseSchema));
+  });
+  await page.goto('/files/?view=trash');
+  const row = (name: string) => page.getByRole('button', { name, exact: true });
+  const action = page.getByRole('menuitem', { name: 'Delete permanently', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Delete permanently?' });
+  const confirm = dialog.getByRole('button', { name: 'Delete permanently' });
+
+  await row('one.txt').click();
+  await row('two.txt').click({ modifiers: ['ControlOrMeta'] });
+  await row('one.txt').click({ button: 'right' });
+  await action.click();
+  await expect(dialog).toContainText('2 selected items');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(deleted).toEqual([]);
+
+  await row('three.txt').click({ button: 'right' });
+  await action.click();
+  await expect(dialog).toContainText('“three.txt”');
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  expect(deleted).toEqual(['three.txt']);
+
+  await row('one.txt').click();
+  await row('two.txt').click({ modifiers: ['ControlOrMeta'] });
+  await row('two.txt').click({ button: 'right' });
+  await action.click();
+  await expect(dialog).toContainText('2 selected items');
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  expect(deleted).toEqual(['three.txt', 'one.txt', 'two.txt']);
+  await expect(row('keep.txt')).toBeVisible();
+});
+
 async function openSearch(page: Page) {
   await page.getByRole('searchbox', { name: 'Search workspace', exact: true }).click();
   return page.getByRole('dialog', { name: 'Search workspace' });

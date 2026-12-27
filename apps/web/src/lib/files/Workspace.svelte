@@ -52,7 +52,7 @@
 
   type Clipboard = { mode: 'move' | 'copy'; entries: Entry[] };
   type Dialog = { kind: 'create-folder' | 'create-file' } | { kind: 'rename'; entry: Entry }
-    | { kind: 'trash'; entries: Entry[] } | { kind: 'clean-trash' };
+    | { kind: 'trash'; entries: Entry[] } | { kind: 'clean-trash'; selection?: Entry[] };
 
   let token = $state('');
   let filter = $state('');
@@ -82,7 +82,8 @@
   let infoPath = $state('');
   let openedPhoto = $state.raw<Entry | null>(null);
   let dialog = $state.raw<Dialog | null>(null);
-  let trashTargets = $state.raw<Pick<Entry, 'entryId' | 'revision'>[] | null>(null);
+  let binTargets = $state.raw<Pick<Entry, 'entryId' | 'revision'>[] | null>(null);
+  const trashTargets = $derived(dialog?.kind === 'clean-trash' ? dialog.selection ?? binTargets : null);
   let dialogElement = $state<HTMLDialogElement>();
   let dialogName = $state('');
   let dialogError = $state('');
@@ -163,7 +164,7 @@
   const canCreateEntries = $derived(writable && (section !== 'photos' || !photoSection));
   const dialogTitle = $derived(dialog?.kind === 'create-folder' ? 'New folder'
     : dialog?.kind === 'create-file' ? 'Create file'
-    : dialog?.kind === 'rename' ? 'Rename item' : dialog?.kind === 'clean-trash' ? 'Clean trash?' : 'Move to trash');
+    : dialog?.kind === 'rename' ? 'Rename item' : dialog?.kind === 'clean-trash' ? (dialog.selection ? 'Delete permanently?' : 'Clean trash?') : 'Move to trash');
   const pageOptions = $derived(section === 'photos' ? 'Newest day first' : section === 'recent' ? 'Recently opened' : 'Name A–Z');
   const previewMaximum = $derived(Math.min(maxPreviewWidth,
     Math.max(minPreviewWidth, windowWidth - sidebarActualWidth - minFileListWidth)));
@@ -289,8 +290,9 @@
     const client = drive.client;
     if (dialog?.kind !== 'clean-trash' || !client) return;
     if (section !== 'trash') { dialog = null; return; }
+    if (dialog.selection) return;
     const request = new AbortController();
-    trashTargets = null;
+    binTargets = null;
     void (async () => {
       const items: Pick<Entry, 'entryId' | 'revision'>[] = [];
       let pageToken = '';
@@ -300,9 +302,9 @@
         items.push(...batch.entries.map(({ entryId, revision }) => ({ entryId, revision })));
         pageToken = batch.nextPageToken;
       } while (pageToken);
-      trashTargets = items;
+      binTargets = items;
     })().catch((error) => { if (!request.signal.aborted) dialogError = fileError(error); });
-    return () => { request.abort(); trashTargets = null; };
+    return () => { request.abort(); binTargets = null; };
   });
 
   async function connect(event: SubmitEvent) {
@@ -592,7 +594,12 @@
     else if (action === 'cut' || action === 'copy') stash(action === 'cut' ? 'move' : 'copy', items ?? [entry]);
     else if (action === 'hide' || action === 'unhide') void setHidden(items ?? [entry], action === 'hide');
     else if (action === 'indexing' || action === 'face-matching') void setProcessing(entry, action);
-    else if (!entry.trashed && !operationBusy) {
+    else if (action === 'delete-permanently') {
+      const targets = items ?? [entry];
+      if (section === 'trash' && !operationBusy && targets.length && targets.every((item) => item.trashed)) {
+        pickDialog({ kind: 'clean-trash', selection: targets });
+      }
+    } else if (!entry.trashed && !operationBusy) {
       pickDialog(action === 'rename' ? { kind: 'rename', entry } : { kind: 'trash', entries: [entry] });
     }
   }
@@ -720,7 +727,7 @@
         }
       }
       if (firstError) throw new Error(`${removed} of ${targets.length} items permanently deleted. ${firstError}`);
-    }, 'Trash cleaned.');
+    }, dialog?.kind === 'clean-trash' && dialog.selection ? 'Selection permanently deleted.' : 'Trash cleaned.');
     if (done || removed > 0) {
       if (!done && dialogError) notify(dialogError, true);
       dialog = null;
@@ -1325,7 +1332,9 @@
       <form onsubmit={submitDialog}>
         <h2 id="drive-dialog-title">{dialogTitle}</h2>
         {#if dialog.kind === 'clean-trash'}
-          {#if trashTargets}
+          {#if dialog.selection}
+            <p>Permanently delete {dialog.selection.length === 1 ? `“${dialog.selection[0].name}”` : `the ${dialog.selection.length} selected items`} from the rubbish bin? This includes any folder contents and cannot be undone.</p>
+          {:else if trashTargets}
             <p>Permanently delete {trashTargets.length} {trashTargets.length === 1 ? 'item' : 'items'} from this workspace’s rubbish bin, including folder contents? This cannot be undone.</p>
           {:else if !dialogError}
             <p role="status">Counting items in the rubbish bin…</p>

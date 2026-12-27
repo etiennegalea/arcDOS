@@ -2,7 +2,7 @@
   import type { Entry } from '../gen/arcdos/files/v1/files_pb';
   import type { MenuAnchor } from './ContextMenu.svelte';
 
-  export type EntryAction = 'info' | 'favorite' | 'rename' | 'trash' | 'cut' | 'copy' | 'hide' | 'unhide' | 'indexing' | 'face-matching';
+  export type EntryAction = 'info' | 'favorite' | 'rename' | 'trash' | 'delete-permanently' | 'cut' | 'copy' | 'hide' | 'unhide' | 'indexing' | 'face-matching';
   export type EntryMenuTarget = MenuAnchor & { entry: Entry };
   export type CanvasMenuTarget = MenuAnchor & { entry?: never };
 </script>
@@ -88,8 +88,13 @@
         {/each}
       {/if}
       {#if !target.entry.trashed}{@render processingOptions(close, target.entry)}{/if}
-      <button type="button" role="menuitem" tabindex="-1" class="delete" disabled={!allowChanges || target.entry.trashed}
-        onclick={() => choose(close, 'trash')}><Icon name="trash" size={16} /> Delete</button>
+      {#if target.entry.trashed}
+        <button type="button" role="menuitem" tabindex="-1" class="delete" disabled={!allowChanges}
+          onclick={() => choose(close, 'delete-permanently', target.entry, entries)}><Icon name="trash" size={16} /> Delete permanently</button>
+      {:else}
+        <button type="button" role="menuitem" tabindex="-1" class="delete" disabled={!allowChanges}
+          onclick={() => choose(close, 'trash')}><Icon name="trash" size={16} /> Delete</button>
+      {/if}
     {:else}
       <button type="button" role="menuitem" tabindex="-1" disabled={!allowChanges}
         onclick={() => create(close, 'create-folder')}><Icon name="folder-plus" size={16} /> New folder</button>
