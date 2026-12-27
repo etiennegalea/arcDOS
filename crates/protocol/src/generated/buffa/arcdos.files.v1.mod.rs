@@ -46,6 +46,8 @@ pub mod __buffa {
         reg.register_json_any(super::__COPY_ENTRY_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__TRASH_ENTRY_REQUEST_JSON_ANY);
         reg.register_json_any(super::__TRASH_ENTRY_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__DELETE_TRASH_ENTRY_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__DELETE_TRASH_ENTRY_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__RESTORE_ENTRY_REQUEST_JSON_ANY);
         reg.register_json_any(super::__RESTORE_ENTRY_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__LIST_TRASH_REQUEST_JSON_ANY);
@@ -172,6 +174,14 @@ pub use self::__buffa::view::TrashEntryRequestOwnedView;
 pub use self::__buffa::view::TrashEntryResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::TrashEntryResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::DeleteTrashEntryRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::DeleteTrashEntryRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::DeleteTrashEntryResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::DeleteTrashEntryResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::RestoreEntryRequestView;
 #[doc(inline)]

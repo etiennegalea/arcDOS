@@ -46,6 +46,14 @@ pub type OwnedTrashEntryRequestView = ::buffa::view::OwnedView<
 pub type OwnedTrashEntryResponseView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::TrashEntryResponseView<'static>,
 >;
+///Shorthand for `OwnedView<DeleteTrashEntryRequestView<'static>>`.
+pub type OwnedDeleteTrashEntryRequestView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::DeleteTrashEntryRequestView<'static>,
+>;
+///Shorthand for `OwnedView<DeleteTrashEntryResponseView<'static>>`.
+pub type OwnedDeleteTrashEntryResponseView = ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::DeleteTrashEntryResponseView<'static>,
+>;
 ///Shorthand for `OwnedView<RestoreEntryRequestView<'static>>`.
 pub type OwnedRestoreEntryRequestView = ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::RestoreEntryRequestView<'static>,
@@ -372,6 +380,40 @@ for crate::proto::arcdos::files::v1::__buffa::view::TrashEntryResponseView<'_> {
 impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::TrashEntryResponse>
 for ::buffa::view::OwnedView<
     crate::proto::arcdos::files::v1::__buffa::view::TrashEntryResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::DeleteTrashEntryResponse>
+for crate::proto::arcdos::files::v1::__buffa::view::DeleteTrashEntryResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::arcdos::files::v1::DeleteTrashEntryResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::arcdos::files::v1::__buffa::view::DeleteTrashEntryResponseView<'static>,
 > {
     fn encode(
         &self,
@@ -1002,6 +1044,12 @@ pub const FILE_SERVICE_TRASH_ENTRY_SPEC: ::connectrpc::Spec = ::connectrpc::Spec
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `DeleteTrashEntry` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const FILE_SERVICE_DELETE_TRASH_ENTRY_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/arcdos.files.v1.FileService/DeleteTrashEntry",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `RestoreEntry` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const FILE_SERVICE_RESTORE_ENTRY_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/arcdos.files.v1.FileService/RestoreEntry",
@@ -1230,6 +1278,29 @@ pub trait FileService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::arcdos::files::v1::TrashEntryResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the DeleteTrashEntry RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn delete_trash_entry<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::arcdos::files::v1::DeleteTrashEntryRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::arcdos::files::v1::DeleteTrashEntryResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -1602,6 +1673,35 @@ impl<S: FileService> FileServiceExt for S {
             .with_spec(FILE_SERVICE_TRASH_ENTRY_SPEC)
             .route_view(
                 FILE_SERVICE_SERVICE_NAME,
+                "DeleteTrashEntry",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::arcdos::files::v1::__buffa::view::DeleteTrashEntryRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::arcdos::files::v1::DeleteTrashEntryRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.delete_trash_entry(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::arcdos::files::v1::DeleteTrashEntryResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FILE_SERVICE_DELETE_TRASH_ENTRY_SPEC)
+            .route_view(
+                FILE_SERVICE_SERVICE_NAME,
                 "RestoreEntry",
                 {
                     let svc = ::std::sync::Arc::clone(&self);
@@ -1893,6 +1993,12 @@ impl<T: FileService> ::connectrpc::Dispatcher for FileServiceServer<T> {
                         .with_spec(FILE_SERVICE_TRASH_ENTRY_SPEC),
                 )
             }
+            "DeleteTrashEntry" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FILE_SERVICE_DELETE_TRASH_ENTRY_SPEC),
+                )
+            }
             "RestoreEntry" => {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
@@ -2079,6 +2185,28 @@ impl<T: FileService> ::connectrpc::Dispatcher for FileServiceServer<T> {
                         .await?
                         .encode::<
                             crate::proto::arcdos::files::v1::TrashEntryResponse,
+                        >(format)
+                })
+            }
+            "DeleteTrashEntry" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::arcdos::files::v1::DeleteTrashEntryRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::arcdos::files::v1::__buffa::view::DeleteTrashEntryRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::arcdos::files::v1::DeleteTrashEntryRequest,
+                    >::from_parts(&req, &body);
+                    svc.delete_trash_entry(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::arcdos::files::v1::DeleteTrashEntryResponse,
                         >(format)
                 })
             }
@@ -2628,6 +2756,51 @@ where
                 &self.transport,
                 &self.config,
                 FILE_SERVICE_TRASH_ENTRY_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the DeleteTrashEntry RPC. Sends a request to /arcdos.files.v1.FileService/DeleteTrashEntry.
+    pub async fn delete_trash_entry(
+        &self,
+        request: crate::proto::arcdos::files::v1::DeleteTrashEntryRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::DeleteTrashEntryResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.delete_trash_entry_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the DeleteTrashEntry RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn delete_trash_entry_with_options(
+        &self,
+        request: crate::proto::arcdos::files::v1::DeleteTrashEntryRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::arcdos::files::v1::__buffa::view::DeleteTrashEntryResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FILE_SERVICE_DELETE_TRASH_ENTRY_SPEC
                     .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,

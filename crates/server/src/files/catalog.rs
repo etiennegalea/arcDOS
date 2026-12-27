@@ -130,6 +130,8 @@ pub(super) enum Action {
     Modified = 7,
     Removed = 8,
     VisibilityChanged = 9,
+    // Private intent only. Both manual and automatic purges emit Removed.
+    Purged = 10,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -149,7 +151,7 @@ pub(super) struct Intent {
 
 impl Intent {
     pub fn is_purge(&self) -> bool {
-        matches!(self.action, Action::Removed)
+        matches!(self.action, Action::Removed | Action::Purged)
             && self.from.area == Area::Trash
             && self.to.area == Area::Stage
             && self.from.path == self.id
@@ -599,9 +601,10 @@ impl Catalog {
     pub fn finish(&self, intent: &Intent, entry: &Entry) -> Result<()> {
         let tx = self.0.unchecked_transaction()?;
         let source_hidden = location_hidden(&tx, &intent.from)?;
-        if matches!(intent.action, Action::Removed) && intent.to.area == Area::Stage {
-            // Recheck the persisted thirty-day deadline after the rename. Only
-            // expiry-authorized trash can enter the irreversible purge queue.
+        if matches!(intent.action, Action::Removed | Action::Purged)
+            && intent.to.area == Area::Stage
+        {
+            // Recheck the durable trash record and its purge authorization after staging.
             if !self.purge_allowed(intent, unix_seconds())? {
                 return Err(Error::Conflict("rubbish-bin item has not expired"));
             }
@@ -804,13 +807,18 @@ impl Catalog {
         }
         Ok(self.0.query_row(
             "SELECT EXISTS(SELECT 1 FROM entries e JOIN trash_retention t ON t.entry_id=e.id
-             WHERE e.id=?1 AND e.area=1 AND e.path=?2 AND t.expires_at<=?3)",
-            params![intent.id, intent.from.path, now],
+             WHERE e.id=?1 AND e.area=1 AND e.path=?2 AND (?4 OR t.expires_at<=?3))",
+            params![
+                intent.id,
+                intent.from.path,
+                now,
+                matches!(intent.action, Action::Purged)
+            ],
             |row| row.get(0),
         )?)
     }
 
-    pub fn begin_expired_purge(&self, intent: &Intent, now: i64) -> Result<bool> {
+    pub fn begin_purge(&self, intent: &Intent, now: i64) -> Result<bool> {
         let tx = self.0.unchecked_transaction()?;
         if !self.purge_allowed(intent, now)? {
             return Ok(false);

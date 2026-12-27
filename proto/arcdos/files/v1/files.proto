@@ -15,6 +15,7 @@ service FileService {
   rpc MoveEntry(MoveEntryRequest) returns (MoveEntryResponse) {}
   rpc CopyEntry(CopyEntryRequest) returns (CopyEntryResponse) {}
   rpc TrashEntry(TrashEntryRequest) returns (TrashEntryResponse) {}
+  rpc DeleteTrashEntry(DeleteTrashEntryRequest) returns (DeleteTrashEntryResponse) {}
   rpc RestoreEntry(RestoreEntryRequest) returns (RestoreEntryResponse) {}
   rpc ListTrash(ListTrashRequest) returns (ListTrashResponse) {}
   rpc ListChanges(ListChangesRequest) returns (ListChangesResponse) {}
@@ -206,6 +207,14 @@ message TrashEntryRequest {
 message TrashEntryResponse {
   Entry entry = 1;
 }
+
+// Permanently remove a top-level rubbish-bin item and its contents.
+message DeleteTrashEntryRequest {
+  string entry_id = 1;
+  string expected_revision = 2;
+}
+
+message DeleteTrashEntryResponse {}
 
 // RestoreEntryRequest returns a trashed entry to its original parent and name.
 message RestoreEntryRequest {

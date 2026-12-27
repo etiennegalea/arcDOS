@@ -35,7 +35,9 @@ Other clients can hold the short-lived token returned by `UnlockWorkspace` in me
 
 ## Rubbish bin
 
-The **Rubbish bin** uses `TrashEntry`, `ListTrash`, and `RestoreEntry`. Items remain restorable for 30 days from the time they were moved into the bin. Source modification times do not set the deadline. The server persists deadlines and resumes background cleanup after a restart. Restoring an item before cleanup removes it from the expiry queue; trashing it again starts a new 30-day period.
+The **Rubbish bin** uses `TrashEntry`, `ListTrash`, and `RestoreEntry`. By default, items remain restorable for 30 days from the time they were moved into the bin. Source modification times do not set the deadline. The server persists deadlines and resumes background cleanup after a restart. Restoring an item before cleanup removes it from the expiry queue; trashing it again starts a new 30-day period.
+
+**Clean trash** snapshots all pages in the current workspace’s visible rubbish bin and asks for confirmation. It calls `DeleteTrashEntry` for each confirmed ID and revision. The server verifies that the item is still a top-level bin entry and that the caller can change its entire subtree. Successful removal immediately ends restore eligibility and uses the same durable staging and background disk cleanup as expiry.
 
 Expired items are permanently removed. Cleanup first moves an expired item into private staging and records its removal, then deletes staged contents in bounded background steps through confined filesystem handles. An interrupted purge resumes after restart. Legacy bin items without a recorded deadline receive a persisted 30-day grace period when this version first sees them.
 

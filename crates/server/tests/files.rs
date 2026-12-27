@@ -92,6 +92,39 @@ async fn root(app: &Router) -> Value {
 }
 
 #[tokio::test]
+async fn confirmed_trash_deletion_removes_the_reviewed_folder_and_keeps_new_items() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let files = fixture.data.join("files");
+    fs::create_dir(files.join("archive")).unwrap();
+    fs::write(files.join("archive/report.txt"), "synthetic report").unwrap();
+    fs::write(files.join("later.txt"), "another item").unwrap();
+    let mut targets = Vec::new();
+    for name in ["archive", "later.txt"] {
+        let entry = file(&app, "GetEntry", json!({"path": [name]})).await;
+        let item = &entry["entry"];
+        let trash = file(
+            &app,
+            "TrashEntry",
+            json!({"entryId": item["entryId"], "expectedRevision": item["revision"]}),
+        )
+        .await;
+        let item = &trash["entry"];
+        targets.push(json!({"entryId": item["entryId"], "expectedRevision": item["revision"]}));
+    }
+    file(&app, "DeleteTrashEntry", targets[0].clone()).await;
+    assert_eq!(
+        rpc(&app, "FileService", "RestoreEntry", targets[0].clone())
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let remaining = file(&app, "ListTrash", json!({})).await;
+    assert_eq!(remaining["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["entries"][0]["entryId"], targets[1]["entryId"]);
+}
+
+#[tokio::test]
 async fn named_entries_merge_recursively_after_confirming_current_files() {
     let fixture = Fixture::new();
     let app = fixture.app();

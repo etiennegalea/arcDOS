@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Code, ConnectError } from '@connectrpc/connect';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
@@ -51,7 +52,7 @@
 
   type Clipboard = { mode: 'move' | 'copy'; entries: Entry[] };
   type Dialog = { kind: 'create-folder' | 'create-file' } | { kind: 'rename'; entry: Entry }
-    | { kind: 'trash'; entries: Entry[] };
+    | { kind: 'trash'; entries: Entry[] } | { kind: 'clean-trash' };
 
   let token = $state('');
   let filter = $state('');
@@ -81,6 +82,7 @@
   let infoPath = $state('');
   let openedPhoto = $state.raw<Entry | null>(null);
   let dialog = $state.raw<Dialog | null>(null);
+  let trashTargets = $state.raw<Pick<Entry, 'entryId' | 'revision'>[] | null>(null);
   let dialogElement = $state<HTMLDialogElement>();
   let dialogName = $state('');
   let dialogError = $state('');
@@ -161,7 +163,7 @@
   const canCreateEntries = $derived(writable && (section !== 'photos' || !photoSection));
   const dialogTitle = $derived(dialog?.kind === 'create-folder' ? 'New folder'
     : dialog?.kind === 'create-file' ? 'Create file'
-    : dialog?.kind === 'rename' ? 'Rename item' : 'Move to trash');
+    : dialog?.kind === 'rename' ? 'Rename item' : dialog?.kind === 'clean-trash' ? 'Clean trash?' : 'Move to trash');
   const pageOptions = $derived(section === 'photos' ? 'Newest day first' : section === 'recent' ? 'Recently opened' : 'Name A–Z');
   const previewMaximum = $derived(Math.min(maxPreviewWidth,
     Math.max(minPreviewWidth, windowWidth - sidebarActualWidth - minFileListWidth)));
@@ -281,6 +283,26 @@
 
   $effect(() => {
     if (dialog && dialogElement && !dialogElement.open) dialogElement.showModal();
+  });
+
+  $effect(() => {
+    const client = drive.client;
+    if (dialog?.kind !== 'clean-trash' || !client) return;
+    if (section !== 'trash') { dialog = null; return; }
+    const request = new AbortController();
+    trashTargets = null;
+    void (async () => {
+      const items: Pick<Entry, 'entryId' | 'revision'>[] = [];
+      let pageToken = '';
+      do {
+        const batch = await client.files.listTrash({ pageSize: 500, pageToken }, rpcOptions(request.signal));
+        if (request.signal.aborted) return;
+        items.push(...batch.entries.map(({ entryId, revision }) => ({ entryId, revision })));
+        pageToken = batch.nextPageToken;
+      } while (pageToken);
+      trashTargets = items;
+    })().catch((error) => { if (!request.signal.aborted) dialogError = fileError(error); });
+    return () => { request.abort(); trashTargets = null; };
   });
 
   async function connect(event: SubmitEvent) {
@@ -681,10 +703,35 @@
     }, disabled ? `${label} paused. Existing results are kept.` : `${label} enabled.`);
   }
 
+  async function cleanTrash() {
+    const targets = trashTargets;
+    if (section !== 'trash' || !targets?.length) return;
+    let removed = 0;
+    let firstError = '';
+    const done = await runOperation(async (client, signal) => {
+      for (const { entryId, revision } of targets) {
+        try {
+          await client.files.deleteTrashEntry({ entryId, expectedRevision: revision }, rpcOptions(signal));
+          removed++;
+        } catch (error) {
+          firstError ||= fileError(error);
+          const code = ConnectError.from(error).code;
+          if (code !== Code.NotFound && code !== Code.Aborted && code !== Code.FailedPrecondition) break;
+        }
+      }
+      if (firstError) throw new Error(`${removed} of ${targets.length} items permanently deleted. ${firstError}`);
+    }, 'Trash cleaned.');
+    if (done || removed > 0) {
+      if (!done && dialogError) notify(dialogError, true);
+      dialog = null;
+    }
+  }
+
   async function submitDialog(event: SubmitEvent) {
     event.preventDefault();
     const active = dialog;
     if (!active || operationBusy) return;
+    if (active.kind === 'clean-trash') { await cleanTrash(); return; }
     if ((active.kind === 'create-file' || active.kind === 'create-folder') && !canCreateEntries) return;
     const name = dialogName;
     const parent = drive.folder;
@@ -1087,7 +1134,11 @@
         {/if}
 
         {#if section === 'trash'}
-          <p class="drive-bin-notice">Items are permanently deleted after 30 days.</p>
+          <div class="drive-bin-notice">
+            <span>Items are permanently deleted after 30 days.</span>
+            <button type="button" class="drive-primary drive-danger" disabled={operationBusy || drive.loading || !drive.entries.length}
+              onclick={() => pickDialog({ kind: 'clean-trash' })}>Clean trash</button>
+          </div>
         {/if}
         <div class="drive-subheader" class:drive-photo-subheader={Boolean(photos)}>
         {#if photos && compact}
@@ -1273,7 +1324,13 @@
       oncancel={(event) => { event.preventDefault(); if (!operationBusy) dialog = null; }}>
       <form onsubmit={submitDialog}>
         <h2 id="drive-dialog-title">{dialogTitle}</h2>
-        {#if dialog.kind === 'trash'}
+        {#if dialog.kind === 'clean-trash'}
+          {#if trashTargets}
+            <p>Permanently delete {trashTargets.length} {trashTargets.length === 1 ? 'item' : 'items'} from this workspace’s rubbish bin, including folder contents? This cannot be undone.</p>
+          {:else if !dialogError}
+            <p role="status">Counting items in the rubbish bin…</p>
+          {/if}
+        {:else if dialog.kind === 'trash'}
           <p>{dialog.entries.length === 1 ? `Move “${dialog.entries[0].name}” to trash?` : `Move ${dialog.entries.length} items to trash?`} Items are permanently deleted after 30 days. You can restore them before then.</p>
         {:else}
           <label for="drive-entry-name">{dialog.kind === 'create-folder' ? 'Folder name' : dialog.kind === 'create-file' ? 'File name' : 'Name'}</label>
@@ -1282,9 +1339,9 @@
         {#if dialogError}<p class="drive-gate-error" role="alert">{dialogError}</p>{/if}
         <div class="drive-dialog-actions">
           <button type="button" disabled={operationBusy} onclick={() => { dialog = null; }}>Cancel</button>
-          <button type="submit" class:drive-danger={dialog.kind === 'trash'} class="drive-primary" disabled={operationBusy}>
+          <button type="submit" class:drive-danger={dialog.kind === 'trash' || dialog.kind === 'clean-trash'} class="drive-primary" disabled={operationBusy || (dialog.kind === 'clean-trash' && !trashTargets?.length)}>
             {operationBusy ? 'Working…' : dialog.kind === 'create-folder' ? 'Create folder'
-              : dialog.kind === 'create-file' ? 'Create file' : dialog.kind === 'rename' ? 'Save name' : 'Move to trash'}
+              : dialog.kind === 'create-file' ? 'Create file' : dialog.kind === 'rename' ? 'Save name' : dialog.kind === 'clean-trash' ? 'Delete permanently' : 'Move to trash'}
           </button>
         </div>
       </form>

@@ -1342,6 +1342,38 @@ impl Store {
         self.mutate(intent)
     }
 
+    pub fn delete_trash_entry(&self, id: &str, expected: &str) -> Result<()> {
+        let source = self.get(id)?;
+        check_revision(expected, &source.revision)?;
+        if !source.trashed() || source.location.path != source.id || source.origin.is_none() {
+            return Err(Error::Invalid("select a rubbish-bin item"));
+        }
+        self.check_subtree_visibility(&source)?;
+        let intent = Intent {
+            id: source.id,
+            from: source.location,
+            to: Location::new(Area::Stage, format!("purge-{}", new_id())),
+            identity: Identity::new(&source.entry),
+            action: Action::Purged,
+            origin: None,
+            upload_id: None,
+            preserve_hidden: false,
+            preserve_processing: (false, false),
+        };
+        if !self
+            .catalog
+            .begin_purge(&intent, super::catalog::unix_seconds())?
+        {
+            return Err(Error::Stale);
+        }
+        let renamed = self
+            .trash
+            .rename(&intent.from.path, &self.stage, &intent.to.path);
+        self.recover()?;
+        renamed?;
+        Ok(())
+    }
+
     pub fn prepare_expired_trash(&self, now: i64) -> Result<bool> {
         // Expiry is derived from the durable trash timestamp, never source mtime.
         // A bounded batch of renames releases the Store lock before tree removal.
@@ -1378,7 +1410,7 @@ impl Store {
                 preserve_hidden: false,
                 preserve_processing: (false, false),
             };
-            if !self.catalog.begin_expired_purge(&intent, now)? {
+            if !self.catalog.begin_purge(&intent, now)? {
                 continue;
             }
             if let Err(error) = self

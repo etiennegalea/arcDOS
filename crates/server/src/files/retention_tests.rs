@@ -52,6 +52,36 @@ fn finish_cleanup(store: &Store) {
 }
 
 #[test]
+fn confirmed_purge_requires_visible_current_trash_and_survives_restart() {
+    let (data, store, file) = fixture();
+    assert!(store.delete_trash_entry(&file.id, &file.revision).is_err());
+    store
+        .set_entries_hidden(std::slice::from_ref(&file.id), true)
+        .unwrap();
+    let item = store.trash(&file.id, &file.revision).unwrap();
+    assert!(
+        store
+            .with_vault_access(false, |s| s.delete_trash_entry(&item.id, &item.revision))
+            .is_err()
+    );
+    assert!(store.delete_trash_entry(&item.id, "stale").is_err());
+    assert!(expiry(&store, &item.id) > unix_seconds());
+    store.delete_trash_entry(&item.id, &item.revision).unwrap();
+    assert_eq!(store.list_trash(10, "").unwrap().total, 0);
+    assert!(store.restore(&item.id, &item.revision, &[]).is_err());
+    drop(store);
+    let reopened = Store::open(data.path()).unwrap();
+    assert!(reopened.next_purge_job().unwrap().is_some());
+    finish_cleanup(&reopened);
+    assert_eq!(
+        fs::read_dir(data.path().join("state/staging"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
 fn rubbish_bin_retention_starts_at_trash_time_and_enforces_exact_deadline() {
     let (data, store, item) = fixture();
     File::open(data.path().join("files/note.txt"))
@@ -191,7 +221,7 @@ fn crash_after_expired_trash_rename_recovers_before_physical_cleanup() {
     assert!(
         store
             .catalog
-            .begin_expired_purge(&intent, super::super::catalog::unix_seconds())
+            .begin_purge(&intent, super::super::catalog::unix_seconds())
             .unwrap()
     );
     store
@@ -304,12 +334,7 @@ fn purge_rollback_recovers_crashes_before_and_after_the_return_rename() {
             preserve_hidden: false,
             preserve_processing: (false, false),
         };
-        assert!(
-            store
-                .catalog
-                .begin_expired_purge(&intent, deadline)
-                .unwrap()
-        );
+        assert!(store.catalog.begin_purge(&intent, deadline).unwrap());
         store
             .trash
             .rename(&intent.from.path, &store.stage, &intent.to.path)
@@ -375,12 +400,7 @@ async fn blocked_physical_cleanup_does_not_starve_healthy_jobs_and_persists_retr
             preserve_hidden: false,
             preserve_processing: (false, false),
         };
-        assert!(
-            store
-                .catalog
-                .begin_expired_purge(&intent, unix_seconds())
-                .unwrap()
-        );
+        assert!(store.catalog.begin_purge(&intent, unix_seconds()).unwrap());
         store
             .trash
             .rename(&intent.from.path, &store.stage, &intent.to.path)

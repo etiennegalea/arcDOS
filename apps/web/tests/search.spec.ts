@@ -9,6 +9,7 @@ import { mockStorageDiscovery } from './storage-fixture';
 test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } });
 test.beforeEach(({ page }) => mockStorageDiscovery(page));
 import {
+  DeleteTrashEntryRequestSchema, DeleteTrashEntryResponseSchema, ListTrashRequestSchema, ListTrashResponseSchema,
   EntryKind, EntrySchema, GetEntryRequestSchema, GetEntryResponseSchema, ListChangesResponseSchema,
   ListEntriesRequestSchema, ListEntriesResponseSchema, CopyEntryRequestSchema, CopyEntryResponseSchema,
   MoveEntryRequestSchema, MoveEntryResponseSchema, TrashEntryRequestSchema, TrashEntryResponseSchema
@@ -66,6 +67,41 @@ async function mockWorkspace(page: Page, baseURL: string) {
     body: 'synthetic', contentType: 'text/plain'
   }));
 }
+
+test('Clean trash confirms the whole paged bin and deletes only confirmed revisions', async ({ page, baseURL }) => {
+  await mockWorkspace(page, baseURL!);
+  const items = ['first.txt', 'second.txt'].map(name => ({
+    ...file, entryId: name, name, revision: `rev-${name}`, trashed: true
+  }));
+  const deleted: string[] = [];
+  await page.route('**/arcdos.files.v1.FileService/ListTrash', route => {
+    const { pageToken } = fromBinary(ListTrashRequestSchema, route.request().postDataBuffer()!);
+    const available = items.filter(item => !deleted.includes(item.entryId));
+    return route.fulfill(wire(ListTrashResponseSchema, {
+      entries: pageToken ? available.slice(1) : available.slice(0, 1),
+      nextPageToken: !pageToken && available.length > 1 ? 'second' : '',
+      totalEntries: BigInt(available.length)
+    }));
+  });
+  await page.route('**/arcdos.files.v1.FileService/DeleteTrashEntry', route => {
+    const item = fromBinary(DeleteTrashEntryRequestSchema, route.request().postDataBuffer()!);
+    expect(item.expectedRevision).toBe(`rev-${item.entryId}`);
+    deleted.push(item.entryId);
+    return route.fulfill(wire(DeleteTrashEntryResponseSchema));
+  });
+  await page.goto('/files/?view=trash');
+  const clean = page.getByRole('button', { name: 'Clean trash', exact: true });
+  await clean.click();
+  const dialog = page.getByRole('dialog', { name: 'Clean trash?' });
+  await expect(dialog).toContainText('Permanently delete 2 items');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(deleted).toEqual([]);
+  await clean.click();
+  await dialog.getByRole('button', { name: 'Delete permanently' }).click();
+  await expect(clean).toBeDisabled();
+  await expect(dialog).toHaveCount(0);
+  expect(deleted).toEqual(['first.txt', 'second.txt']);
+});
 
 async function openSearch(page: Page) {
   await page.getByRole('searchbox', { name: 'Search workspace', exact: true }).click();

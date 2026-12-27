@@ -134,6 +134,8 @@ Keep exact supported-child totals separate from paged entries. Return them as ad
 
 Extend the existing trash/restore mechanism with persisted 30-day deadlines set when an item enters the rubbish bin. Give legacy items a fresh persisted grace period. Expiry uses restart-safe staging and removal records before bounded physical cleanup outside the catalog lock. Never follow symlinks or cross a nested mount during purge, and never expire restored/live items. [Rubbish bin behavior](../api/files-v1.md#rubbish-bin)
 
+An explicitly confirmed rubbish-bin cleanup records a manual purge intent for each authorized top-level item and its reviewed revision. It uses the same durable removal queue as expiry.
+
 ## ADR 017 · Publish tested container images and deployment bundles through GitHub
 
 **Status** Accepted

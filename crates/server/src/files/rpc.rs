@@ -35,6 +35,7 @@ pub(super) fn router(api: Arc<FileApi>) -> axum::Router {
         service::FILE_SERVICE_MOVE_ENTRY_SPEC.procedure,
         service::FILE_SERVICE_COPY_ENTRY_SPEC.procedure,
         service::FILE_SERVICE_TRASH_ENTRY_SPEC.procedure,
+        service::FILE_SERVICE_DELETE_TRASH_ENTRY_SPEC.procedure,
         service::FILE_SERVICE_RESTORE_ENTRY_SPEC.procedure,
         service::FILE_SERVICE_LIST_TRASH_SPEC.procedure,
         service::FILE_SERVICE_LIST_CHANGES_SPEC.procedure,
@@ -896,6 +897,19 @@ impl service::FileService for FileApi {
             entry: to_entry(entry).into(),
             ..Default::default()
         })
+    }
+
+    async fn delete_trash_entry(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, pb::DeleteTrashEntryRequest>,
+    ) -> ServiceResult<pb::DeleteTrashEntryResponse> {
+        let request = request.to_owned_message();
+        self.run_visible(&ctx, move |store| {
+            store.delete_trash_entry(&request.entry_id, &request.expected_revision)
+        })
+        .await?;
+        Response::ok(pb::DeleteTrashEntryResponse::default())
     }
 
     async fn restore_entry(
