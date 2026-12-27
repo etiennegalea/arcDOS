@@ -41,6 +41,29 @@ async function openFolder(page: Page, name: string) {
 test.describe('file manager against synthetic storage', () => {
   test.skip(!token && !withoutAuth, 'Set ARCDOS_E2E_DEV_TOKEN or ARCDOS_E2E_AUTH_DISABLED=true for synthetic file API tests.');
 
+  test('right-click permanently deletes selected items returned by the rubbish bin', async ({ page }) => {
+    await connect(page);
+    const names = [newName(), newName()];
+    for (const name of names) await createFolder(page, name);
+    const item = (name: string) => page.getByRole('button', { name, exact: true });
+    await item(names[0]).click();
+    await item(names[1]).click({ modifiers: ['ControlOrMeta'] });
+    await page.getByRole('button', { name: 'Trash', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Move to trash' }).getByRole('button', { name: 'Move to trash' }).click();
+    await expect(item(names[0])).toHaveCount(0);
+    await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Rubbish bin' }).click();
+    await item(names[0]).click();
+    await item(names[1]).click({ modifiers: ['ControlOrMeta'] });
+    await item(names[1]).click({ button: 'right' });
+    const action = page.getByRole('menuitem', { name: 'Delete permanently', exact: true });
+    await expect(action).toBeEnabled();
+    await action.click();
+    const confirmation = page.getByRole('dialog', { name: 'Delete permanently?' });
+    await expect(confirmation).toContainText('2 selected items');
+    await confirmation.getByRole('button', { name: 'Delete permanently' }).click();
+    for (const name of names) await expect(item(name)).toHaveCount(0);
+  });
+
   test('uploads, shows file info, downloads, copies, renames, trashes and restores files', async ({ page }) => {
     test.setTimeout(60_000);
     await connect(page, true);

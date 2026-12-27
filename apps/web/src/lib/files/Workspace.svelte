@@ -586,6 +586,12 @@
     openCanvasMenu({ anchor: event.currentTarget, point: { x: event.clientX, y: event.clientY } });
   }
 
+  function confirmTrashSelection(targets: Entry[]) {
+    if (section === 'trash' && !operationBusy && targets.length && targets.every((item) => item.trashed)) {
+      pickDialog({ kind: 'clean-trash', selection: targets });
+    }
+  }
+
   function runEntryAction(action: EntryAction, entry: Entry, items?: Entry[]) {
     entryMenu = undefined;
     searchOpen = false;
@@ -594,12 +600,8 @@
     else if (action === 'cut' || action === 'copy') stash(action === 'cut' ? 'move' : 'copy', items ?? [entry]);
     else if (action === 'hide' || action === 'unhide') void setHidden(items ?? [entry], action === 'hide');
     else if (action === 'indexing' || action === 'face-matching') void setProcessing(entry, action);
-    else if (action === 'delete-permanently') {
-      const targets = items ?? [entry];
-      if (section === 'trash' && !operationBusy && targets.length && targets.every((item) => item.trashed)) {
-        pickDialog({ kind: 'clean-trash', selection: targets });
-      }
-    } else if (!entry.trashed && !operationBusy) {
+    else if (action === 'delete-permanently') confirmTrashSelection(items ?? [entry]);
+    else if (!entry.trashed && !operationBusy) {
       pickDialog(action === 'rename' ? { kind: 'rename', entry } : { kind: 'trash', entries: [entry] });
     }
   }
@@ -1143,8 +1145,14 @@
         {#if section === 'trash'}
           <div class="drive-bin-notice">
             <span>Items are permanently deleted after 30 days.</span>
-            <button type="button" class="drive-primary drive-danger" disabled={operationBusy || drive.loading || !drive.entries.length}
-              onclick={() => pickDialog({ kind: 'clean-trash' })}>Clean trash</button>
+            <div class="drive-file-actions" role="group" aria-label="Rubbish bin actions">
+              <button type="button" class="drive-primary drive-danger" disabled={operationBusy || !selection.length}
+                title="Permanently delete selected items" onclick={() => confirmTrashSelection(selection)}>
+                <Icon name="trash" size={16} /> Delete permanently
+              </button>
+              <button type="button" disabled={operationBusy || drive.loading || !drive.entries.length}
+                onclick={() => pickDialog({ kind: 'clean-trash' })}>Clean trash</button>
+            </div>
           </div>
         {/if}
         <div class="drive-subheader" class:drive-photo-subheader={Boolean(photos)}>

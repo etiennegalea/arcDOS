@@ -149,6 +149,38 @@ test('rubbish-bin context menu deletes only the confirmed selection or right-cli
   await expect(row('keep.txt')).toBeVisible();
 });
 
+for (const width of [1280, 390]) {
+  test(`rubbish bin shows a permanent delete button at ${width}px`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockWorkspace(page, baseURL!);
+    const items = ['discard.txt', 'keep.txt'].map(name => ({
+      ...file, entryId: name, name, revision: `rev-${name}`, trashed: true
+    }));
+    const deleted: string[] = [];
+    await page.route('**/arcdos.files.v1.FileService/ListTrash', route =>
+      route.fulfill(wire(ListTrashResponseSchema, { entries: items.filter(item => !deleted.includes(item.entryId)) })));
+    await page.route('**/arcdos.files.v1.FileService/DeleteTrashEntry', route => {
+      const { entryId, expectedRevision } = fromBinary(DeleteTrashEntryRequestSchema, route.request().postDataBuffer()!);
+      expect(expectedRevision).toBe('rev-discard.txt');
+      deleted.push(entryId);
+      return route.fulfill(wire(DeleteTrashEntryResponseSchema));
+    });
+    await page.goto('/files/?view=trash');
+    const button = page.getByRole('group', { name: 'Rubbish bin actions' }).getByRole('button', { name: 'Delete permanently' });
+    await expect(button).toBeInViewport();
+    await expect(button).toBeDisabled();
+    await page.getByRole('button', { name: 'discard.txt', exact: true }).click();
+    await button.click();
+    const dialog = page.getByRole('dialog', { name: 'Delete permanently?' });
+    await expect(dialog).toContainText('“discard.txt”');
+    expect(deleted).toEqual([]);
+    await dialog.getByRole('button', { name: 'Delete permanently' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(deleted).toEqual(['discard.txt']);
+    await expect(page.getByRole('button', { name: 'keep.txt', exact: true })).toBeVisible();
+  });
+}
+
 async function openSearch(page: Page) {
   await page.getByRole('searchbox', { name: 'Search workspace', exact: true }).click();
   return page.getByRole('dialog', { name: 'Search workspace' });
